@@ -776,17 +776,13 @@ function renderizarContasTopbar() {
     ? `${prontas.length} ${prontas.length === 1 ? 'IA' : 'IAs'}`
     : 'Sem IA';
   bar.innerHTML = `
-    <button class="ias-summary-pill" id="btn-topbar-ias" type="button" title="${prontas.length ? 'Ver contas de IA conectadas' : 'Conectar IA em Agentes'}">
+    <button class="ias-summary-pill" id="btn-topbar-ias" type="button" title="Ver e gerenciar IAs conectadas">
       <span class="ias-dots">${dots}</span>
       <span>${lbl}</span>
     </button>
   `;
   $('btn-topbar-ias').onclick = e => {
     e.stopPropagation();
-    if (!lista.length) {
-      alternarSuperficie('config', 'pane-motores');
-      return;
-    }
     const pop = $('pop-topbar-ias');
     if (!pop) return;
     const abrir = !pop.classList.contains('aberto');
@@ -802,24 +798,65 @@ function renderizarPopoverTopbarIas() {
   if (!body) return;
   const lista = Object.values(contas);
   if (cnt) cnt.textContent = `${lista.length} ${lista.length === 1 ? 'IA' : 'IAs'}`;
+
+  const instaladas = (clisDetectadas || []).filter(c => c.instalado);
+  let html = '';
+
   if (!lista.length) {
-    body.innerHTML = '<div style="padding:14px 12px;font-size:12px;color:var(--cfg-muted);text-align:center">Nenhuma IA conectada ainda.</div>';
-    return;
-  }
-  body.innerHTML = lista.map(c => `
-    <div class="topbar-ias-item">
-      <div style="display:flex;align-items:center;gap:9px;min-width:0">
-        <span class="badge-conta" style="background:${esc(c.cor || '#64748b')}">${esc(c.id)}</span>
-        <div style="min-width:0">
-          <div style="font-size:12.5px;font-weight:600;color:#fafafa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nome)} <span class="badge-beta">${esc((c.adapter || 'cli').toUpperCase())}</span></div>
-          <div class="mono" style="font-size:10.5px;color:var(--cfg-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.modelo || c.comando || 'padrao')} · ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok</div>
+    html += '<div style="padding:10px 6px 8px;font-size:12px;color:var(--cfg-muted);text-align:center">Nenhuma IA conectada ainda.</div>';
+  } else {
+    html += lista.map(c => `
+      <div class="topbar-ias-item">
+        <div style="display:flex;align-items:center;gap:9px;min-width:0">
+          <span class="badge-conta" style="background:${esc(c.cor || '#64748b')}">${esc(c.id)}</span>
+          <div style="min-width:0">
+            <div style="font-size:12.5px;font-weight:600;color:#fafafa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nome)} <span class="badge-beta">${esc((c.adapter || 'cli').toUpperCase())}</span></div>
+            <div class="mono" style="font-size:10.5px;color:var(--cfg-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.modelo || c.comando || 'padrao')} · ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok</div>
+          </div>
         </div>
+        <button class="cfg-btn ghost-danger" type="button" data-ias-desconectar="${esc(c.id)}" style="padding:3px 8px;font-size:11px">Desconectar</button>
       </div>
-      <button class="cfg-btn" type="button" data-ias-cfg style="padding:3px 8px;font-size:11px">Editar</button>
-    </div>
-  `).join('');
-  body.querySelectorAll('[data-ias-cfg]').forEach(b => {
-    b.onclick = () => { $('pop-topbar-ias').classList.remove('aberto'); alternarSuperficie('config', 'pane-motores'); };
+    `).join('');
+  }
+
+  // Lista rápida de CLIs instaladas na máquina para ativar/desativar sem sair da Cidade
+  if (instaladas.length) {
+    const ativasIds = new Set(lista.map(c => c.cliId || c.comando));
+    const naoAtivas = instaladas.filter(it => !ativasIds.has(it.id) && !ativasIds.has(it.comando));
+    if (naoAtivas.length) {
+      html += `<div style="font-size:10.5px;color:var(--cfg-muted);padding:8px 6px 4px;border-top:1px solid rgba(255,255,255,0.06);margin-top:4px">CLIs instaladas nesta máquina</div>`;
+      html += naoAtivas.map(it => `
+        <div class="topbar-ias-item">
+          <div style="min-width:0">
+            <div style="font-size:12px;font-weight:500;color:#e4e4e7">${esc(it.nome)}</div>
+            <div class="mono" style="font-size:10.5px;color:var(--cfg-muted)">${esc(it.comando)}</div>
+          </div>
+          <button class="cfg-btn" type="button" data-ias-ativar-cli="${esc(it.id)}" style="padding:3px 9px;font-size:11px">Ativar</button>
+        </div>
+      `).join('');
+    }
+  }
+
+  body.innerHTML = html;
+
+  body.querySelectorAll('[data-ias-ativar-cli]').forEach(b => {
+    b.onclick = () => {
+      const it = instaladas.find(x => x.id === b.dataset.iasAtivarCli);
+      if (it) alternarCliComoConta(it, true);
+    };
+  });
+  body.querySelectorAll('[data-ias-desconectar]').forEach(b => {
+    b.onclick = () => {
+      if (!rascunho) inicializarRascunhoConfig();
+      if (!rascunho) return;
+      const idx = rascunho.contas.findIndex(x => x.id === b.dataset.iasDesconectar);
+      if (idx >= 0) {
+        rascunho.contas.splice(idx, 1);
+        renderizarClisDetectadas();
+        renderizarConfigAgentes();
+        marcarAlteracaoConfig();
+      }
+    };
   });
 }
 
@@ -829,7 +866,6 @@ $('btn-pop-ias-cfg')?.addEventListener('click', () => {
 });
 $('btn-pop-ias-add')?.addEventListener('click', () => {
   $('pop-topbar-ias')?.classList.remove('aberto');
-  alternarSuperficie('config', 'pane-motores');
   abrirModalConectarIA('cli');
 });
 

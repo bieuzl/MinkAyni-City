@@ -3353,20 +3353,27 @@ body.config-aberta #cfg-term-drawer { bottom: 26px; }
 }
 .topbar-ias-pop {
   position: fixed;
-  top: 52px;
-  right: 170px;
-  width: 340px;
-  background: #111112;
+  top: 50px;
+  right: 120px;
+  width: 348px;
+  background: rgba(12, 12, 16, 0.88);
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 11px;
+  border-radius: 12px;
   padding: 12px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.72);
   z-index: 95;
   display: none;
   color: var(--cfg-tx);
   animation: popRise 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 .topbar-ias-pop.aberto { display: block; }
+#pop-topbar-ias-body {
+  max-height: 300px;
+  overflow-y: auto;
+  margin: 6px 0 8px;
+}
 .topbar-ias-item {
   display: flex;
   align-items: center;
