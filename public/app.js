@@ -194,48 +194,8 @@ $('tab-btn-config').onclick = () => alternarSuperficie('config');
 $('btn-voltar-app').onclick = () => alternarSuperficie('campus');
 $('btn-fechar-config').onclick = () => alternarSuperficie('campus');
 
-// Controle de Iluminação Solar (Automático / Manhã / Fim de tarde / Noite)
-let modoIluminacao = 'auto';
-let ultimoSolar = obterEstadoSolar('auto');
-
-function atualizarUiIluminacao() {
-  const sol = obterEstadoSolar(modoIluminacao);
-  ultimoSolar = sol;
-  const lblHora = $('clima-hora-lbl');
-  if (lblHora) {
-    const ag = new Date();
-    lblHora.textContent = `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}`;
-  }
-  const slot = $('clima-ico-slot');
-  if (slot) slot.innerHTML = icone(sol.night >= 0.55 ? 'moon' : 'sun', 14);
-  const btn = $('btn-clima');
-  if (btn) {
-    const nomes = { auto: `Automático (${sol.fase} · ${sol.horaFmt})`, manha: 'Manhã (08:15)', tarde: 'Fim de tarde (17:15)', noite: 'Noite (21:45)' };
-    btn.title = `Iluminação: ${nomes[modoIluminacao] || nomes.auto}`;
-  }
-  document.querySelectorAll('#pop-clima .clima-opt').forEach(b => {
-    b.classList.toggle('ativa', b.dataset.clima === modoIluminacao);
-  });
-}
-
-$('btn-clima')?.addEventListener('click', e => {
-  e.stopPropagation();
-  atualizarUiIluminacao();
-  $('pop-clima')?.classList.toggle('aberto');
-});
-document.querySelectorAll('#pop-clima .clima-opt').forEach(b => {
-  b.addEventListener('click', e => {
-    e.stopPropagation();
-    modoIluminacao = b.dataset.clima || 'auto';
-    atualizarUiIluminacao();
-    $('pop-clima')?.classList.remove('aberto');
-    enviar({ t: 'definirIluminacao', valor: modoIluminacao });
-  });
-});
-document.addEventListener('click', e => {
-  if (!e.target.closest('.clima-wrap')) $('pop-clima')?.classList.remove('aberto');
-});
-atualizarUiIluminacao();
+// Ciclo solar sempre automático acompanhando o relógio real do sistema
+const modoIluminacao = 'auto';
 
 function ativarPaneConfig(paneId) {
   if ($('cfg-busca-input').value.trim()) {
@@ -439,10 +399,6 @@ function conecta() {
       if (m.ipLan) ipLan = m.ipLan;
       if (m.hostname) hostnameLocal = m.hostname;
 
-      if (configServidor.sistema?.iluminacao && ['auto', 'manha', 'tarde', 'noite'].includes(configServidor.sistema.iluminacao)) {
-        modoIluminacao = configServidor.sistema.iluminacao;
-        atualizarUiIluminacao();
-      }
       atribuirPosicoesAgentesCidade(ag, projetos);
       if (primeiraVez && projetoAtivoId) {
         if (configServidor.orquestracao?.revisaoPadrao !== undefined) {
@@ -6115,7 +6071,6 @@ function tick(t) {
     ctx.scale(cam.z, cam.z);
 
     const solar = obterEstadoSolar(modoIluminacao);
-    ultimoSolar = solar;
 
     ctx.drawImage(entornoUrbano, -MAP_PAD_X, -MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H);
     ctx.drawImage(cidadeBase, 0, 0);
@@ -6257,26 +6212,6 @@ palco.addEventListener('wheel', e => {
   limitarCamera();
 }, { passive: false });
 
-$('btn-fit').onclick = () => focarPredio(projetoAtivoId, true);
-$('btn-zin').onclick = () => {
-  const r = palco.getBoundingClientRect();
-  const mx = r.width / 2, my = r.height / 2;
-  const novoZ = Math.min(2.2, cam.z * 1.2);
-  cam.x = mx - ((mx - cam.x) / cam.z) * novoZ;
-  cam.y = my - ((my - cam.y) / cam.z) * novoZ;
-  cam.z = novoZ;
-  if (cam.z >= 0.36) { modoVisaoCidade = false; $('btn-visao-cidade').classList.remove('ativa'); }
-  limitarCamera();
-};
-$('btn-zout').onclick = () => {
-  const r = palco.getBoundingClientRect();
-  const mx = r.width / 2, my = r.height / 2;
-  const novoZ = Math.max(obterMinZoom(), cam.z / 1.2);
-  cam.x = mx - ((mx - cam.x) / cam.z) * novoZ;
-  cam.y = my - ((my - cam.y) / cam.z) * novoZ;
-  cam.z = novoZ;
-  limitarCamera();
-};
 $('btn-som').onclick = () => {
   somAtivo = !somAtivo;
   $('btn-som').innerHTML = icone(somAtivo ? 'volumeOn' : 'volumeOff', 14);
