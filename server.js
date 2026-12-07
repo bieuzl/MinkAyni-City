@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.8.0';
+const VERSAO = 'v1.9.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const PUB_DIR = path.join(ROOT, 'public');
@@ -2825,6 +2825,11 @@ wss.on('connection', ws => {
     } else if (d.t === 'definirManterAtivo') {
       const v = ['ativado', 'agente', 'desativado'].includes(d.valor) ? d.valor : 'agente';
       cfg.sistema = { ...sis(), manterAtivo: v };
+      persistirConfigDisco();
+      snap();
+    } else if (d.t === 'definirIluminacao') {
+      const v = ['auto', 'manha', 'tarde', 'noite'].includes(d.valor) ? d.valor : 'auto';
+      cfg.sistema = { ...sis(), iluminacao: v };
       persistirConfigDisco();
       snap();
     } else if (d.t === 'atualizarProjeto' && d.projetoId) {

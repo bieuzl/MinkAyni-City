@@ -4,9 +4,10 @@ import {
   criarCanvasCidadeBase, criarCanvasEntornoUrbano, obterCanvasInteriorPredio, obterCanvasTelhadoPredio,
   obterGeometriaPredio, desenharJanelasAcesasFachada, desenharTerrenoDisponivel,
   desenharDetalhesDinamicosPredio, calcularRotaNoPredio, atribuirPosicoesAgentesCidade,
-  desenharSpritePersonagem, gerarRetratoDataURL
-} from './world.js?v=1.8.0';
-import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=1.8.0';
+  desenharSpritePersonagem, gerarRetratoDataURL,
+  obterEstadoSolar, desenharSombrasDinamicasCidade, desenharIluminacaoEAnimacoesCidade
+} from './world.js?v=1.9.0';
+import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=1.9.0';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -98,6 +99,24 @@ function focarPredio(projId, suave = true) {
   else { cam.x = nx; cam.y = ny; cam.z = z; cam.alvoX = cam.alvoY = cam.alvoZ = null; }
 }
 
+function enquadrarVistaInicialAcolhedora() {
+  modoVisaoCidade = false;
+  $('btn-visao-cidade')?.classList.remove('ativa');
+  const r = palco.getBoundingClientRect();
+  const offsetEsq = $('painel-esq')?.classList.contains('recolhido') ? 45 : 284;
+  const offsetDir = $('painel-cmd')?.classList.contains('recolhido') ? 45 : 368;
+  const utilW = Math.max(360, r.width - offsetEsq - offsetDir);
+  const utilH = Math.max(260, r.height - 60);
+  const z = 0.38;
+  const alvoMundoX = CITY_W * 0.5;
+  const alvoMundoY = 1020; // Boulevard central + lotes do meio + rotatória com fonte
+  cam.z = z;
+  cam.x = offsetEsq + utilW / 2 - alvoMundoX * z;
+  cam.y = utilH / 2 - alvoMundoY * z;
+  cam.alvoX = cam.alvoY = cam.alvoZ = null;
+  limitarCamera();
+}
+
 function mostrarVisaoPanoramicaCidade(suave = true) {
   modoVisaoCidade = true;
   $('btn-visao-cidade').classList.add('ativa');
@@ -169,10 +188,54 @@ function alternarSuperficie(qual, subPane = null, focarAgId = null) {
   }
 }
 
+$('ayllu-brand')?.addEventListener('click', () => alternarSuperficie('campus'));
 $('tab-btn-campus').onclick = () => alternarSuperficie('campus');
 $('tab-btn-config').onclick = () => alternarSuperficie('config');
 $('btn-voltar-app').onclick = () => alternarSuperficie('campus');
 $('btn-fechar-config').onclick = () => alternarSuperficie('campus');
+
+// Controle de Iluminação Solar (Automático / Manhã / Fim de tarde / Noite)
+let modoIluminacao = 'auto';
+let ultimoSolar = obterEstadoSolar('auto');
+
+function atualizarUiIluminacao() {
+  const sol = obterEstadoSolar(modoIluminacao);
+  ultimoSolar = sol;
+  const lblHora = $('clima-hora-lbl');
+  if (lblHora) {
+    const ag = new Date();
+    lblHora.textContent = `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}`;
+  }
+  const slot = $('clima-ico-slot');
+  if (slot) slot.innerHTML = icone(sol.night >= 0.55 ? 'moon' : 'sun', 14);
+  const btn = $('btn-clima');
+  if (btn) {
+    const nomes = { auto: `Automático (${sol.fase} · ${sol.horaFmt})`, manha: 'Manhã (08:15)', tarde: 'Fim de tarde (17:15)', noite: 'Noite (21:45)' };
+    btn.title = `Iluminação: ${nomes[modoIluminacao] || nomes.auto}`;
+  }
+  document.querySelectorAll('#pop-clima .clima-opt').forEach(b => {
+    b.classList.toggle('ativa', b.dataset.clima === modoIluminacao);
+  });
+}
+
+$('btn-clima')?.addEventListener('click', e => {
+  e.stopPropagation();
+  atualizarUiIluminacao();
+  $('pop-clima')?.classList.toggle('aberto');
+});
+document.querySelectorAll('#pop-clima .clima-opt').forEach(b => {
+  b.addEventListener('click', e => {
+    e.stopPropagation();
+    modoIluminacao = b.dataset.clima || 'auto';
+    atualizarUiIluminacao();
+    $('pop-clima')?.classList.remove('aberto');
+    enviar({ t: 'definirIluminacao', valor: modoIluminacao });
+  });
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('.clima-wrap')) $('pop-clima')?.classList.remove('aberto');
+});
+atualizarUiIluminacao();
 
 function ativarPaneConfig(paneId) {
   if ($('cfg-busca-input').value.trim()) {
@@ -376,14 +439,18 @@ function conecta() {
       if (m.ipLan) ipLan = m.ipLan;
       if (m.hostname) hostnameLocal = m.hostname;
 
+      if (configServidor.sistema?.iluminacao && ['auto', 'manha', 'tarde', 'noite'].includes(configServidor.sistema.iluminacao)) {
+        modoIluminacao = configServidor.sistema.iluminacao;
+        atualizarUiIluminacao();
+      }
       atribuirPosicoesAgentesCidade(ag, projetos);
       if (primeiraVez && projetoAtivoId) {
         if (configServidor.orquestracao?.revisaoPadrao !== undefined) {
           $('rev').checked = Boolean(configServidor.orquestracao.revisaoPadrao);
         }
         focarPredio(projetoAtivoId, false);
-      } else if (!projetos.length) {
-        mostrarVisaoPanoramicaCidade(false);
+      } else if (primeiraVez && !projetos.length) {
+        enquadrarVistaInicialAcolhedora();
       }
 
       sincronizarSeletorProjetosTopbar();
@@ -5824,8 +5891,9 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
   ctx.restore();
 }
 
-function desenharTrafegoCidade(t) {
+function desenharTrafegoCidade(t, solar = null) {
   if (configServidor.simulacao?.mostrarCarros === false) return;
+  const night = solar?.night || 0;
   const faixas = [
     { y: 978, vel: 0.065, dir: 1, cor: '#9f2c3f', teto: '#d97789' },
     { y: 1044, vel: 0.052, dir: -1, cor: '#2b548a', teto: '#6d98cf' },
@@ -5837,6 +5905,25 @@ function desenharTrafegoCidade(t) {
     for (const defasagem of [0, 2200, 4400]) {
       const pos = ((t * f.vel + defasagem + i * 700) % (CITY_W + 240)) - 120;
       const cx = f.dir > 0 ? pos : (CITY_W - pos);
+      // Cones de farol branco/quente à frente no crepúsculo e à noite
+      if (night > 0.06) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const fx = f.dir > 0 ? cx + 45 : cx + 1;
+        const reach = 74 * (0.4 + 0.6 * night);
+        const g = ctx.createLinearGradient(fx, f.y + 9, fx + f.dir * reach, f.y + 9);
+        g.addColorStop(0, `rgba(254, 249, 195, ${(0.42 * night).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(254, 249, 195, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(fx, f.y + 2);
+        ctx.lineTo(fx + f.dir * reach, f.y - 14);
+        ctx.lineTo(fx + f.dir * reach, f.y + 32);
+        ctx.lineTo(fx, f.y + 16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
       // Sombra suave no asfalto
       ctx.fillStyle = 'rgba(0,0,0,0.34)';
       ctx.fillRect(cx - 2, f.y + 7, 50, 17);
@@ -5853,12 +5940,10 @@ function desenharTrafegoCidade(t) {
       ctx.fillRect(cx + 14, f.y + 3, 18, 10);
       ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
       ctx.fillRect(f.dir > 0 ? cx + 32 : cx + 9, f.y + 3, 5, 10);
-      // Faróis dianteiros sutis + lanternas traseiras
+      // Faróis dianteiros + lanternas traseiras
       ctx.fillStyle = '#fef3c7';
       ctx.fillRect(f.dir > 0 ? cx + 44 : cx, f.y + 2, 2, 4);
       ctx.fillRect(f.dir > 0 ? cx + 44 : cx, f.y + 12, 2, 4);
-      ctx.fillStyle = 'rgba(254, 243, 199, 0.16)';
-      ctx.fillRect(f.dir > 0 ? cx + 46 : cx - 14, f.y + 1, 14, 16);
       ctx.fillStyle = '#f87171';
       ctx.fillRect(f.dir > 0 ? cx : cx + 44, f.y + 3, 2, 4);
       ctx.fillRect(f.dir > 0 ? cx : cx + 44, f.y + 11, 2, 4);
@@ -6029,14 +6114,18 @@ function tick(t) {
     ctx.translate(cam.x, cam.y);
     ctx.scale(cam.z, cam.z);
 
+    const solar = obterEstadoSolar(modoIluminacao);
+    ultimoSolar = solar;
+
     ctx.drawImage(entornoUrbano, -MAP_PAD_X, -MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H);
     ctx.drawImage(cidadeBase, 0, 0);
+    desenharSombrasDinamicasCidade(ctx, solar, projetos);
 
     // Desenhar os 6 quarteirões: edifícios com Telhado Inteligente ou terrenos livres
     for (const lt of LOTES_CIDADE) {
       const proj = projetos.find(x => x.lote === lt.idx);
       if (!proj) {
-        desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx, cam.z);
+        desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx, cam.z, solar);
         continue;
       }
 
@@ -6075,7 +6164,8 @@ function tick(t) {
       }
     }
 
-    desenharTrafegoCidade(t);
+    desenharTrafegoCidade(t, solar);
+    desenharIluminacaoEAnimacoesCidade(ctx, t, solar);
     ctx.restore();
     renderizarMinimapa(t);
   }

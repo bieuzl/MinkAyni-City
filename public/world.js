@@ -1537,8 +1537,17 @@ export function obterGeometriaPredio(loteIdx = 0, porte = 'sede') {
   };
 }
 
+// Metadados estáticos coletados 1 vez para iluminação dinâmica 60fps (sombras, janelas, postes, fontes)
+export const CIDADE_ILUM_META = {
+  predios: [],
+  postes: [],
+  fontes: []
+};
+
 // Pré-renderização da Base Urbana da Cidade (ruas, cruzamentos, calçadas, rotatória central e parques)
 export function criarCanvasCidadeBase() {
+  CIDADE_ILUM_META.postes = [];
+  CIDADE_ILUM_META.fontes = [];
   const c = document.createElement('canvas');
   c.width = CITY_W;
   c.height = CITY_H;
@@ -1680,29 +1689,42 @@ export function criarCanvasCidadeBase() {
     ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#e0f2fe';
     ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+    CIDADE_ILUM_META.fontes.push({ cx, cy, r: 20 });
   }
 
-  // Postes delicados, árvores variadas e arbustos nas bordas dos quarteirões
+  // Postes delicados + aglomerados orgânicos de vegetação nos cantos dos quarteirões (zero "fila de soldados")
   for (const lt of LOTES_CIDADE) {
-    for (let px = lt.x + 180; px < lt.x + lt.w - 140; px += 380) {
+    for (let px = lt.x + 220; px < lt.x + lt.w - 160; px += 440) {
       const py = lt.y + lt.h - 4;
-      R(ctx, 'rgba(0,0,0,0.22)', px + 2, py - 2, 12, 4);
-      R(ctx, '#272c38', px - 2, py - 22, 4, 24);
-      R(ctx, '#fef3c7', px - 4, py - 25, 8, 4);
-      haloLuz(ctx, px, py - 22, 38, 'rgba(254, 243, 199, 0.16)');
+      R(ctx, 'rgba(0,0,0,0.24)', px + 2, py - 2, 12, 4);
+      R(ctx, '#272c38', px - 2, py - 24, 4, 26);
+      R(ctx, '#fef3c7', px - 4, py - 27, 8, 4);
+      CIDADE_ILUM_META.postes.push({ x: px, y: py - 22 });
     }
-    let idxArv = lt.idx;
-    for (let tx = lt.x + 90; tx < lt.x + lt.w - 80; tx += 220, idxArv++) {
-      desenharArvoreTopDown(tx, lt.y + 42, idxArv % 3);
-      if (idxArv % 2 === 0 && tx + 110 < lt.x + lt.w - 90) {
-        // Arbusto ornamental discreto entre árvores
-        ctx.fillStyle = 'rgba(10, 22, 12, 0.24)';
-        ctx.beginPath(); ctx.ellipse(tx + 112, lt.y + 46, 12, 7, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#2f5a30';
-        ctx.beginPath(); ctx.arc(tx + 110, lt.y + 42, 9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#477c45';
-        ctx.beginPath(); ctx.arc(tx + 108, lt.y + 40, 5, 0, Math.PI * 2); ctx.fill();
-      }
+    const clusters = [
+      [lt.x + 68, lt.y + 56, lt.idx % 3],
+      [lt.x + 114, lt.y + 42, (lt.idx + 1) % 3],
+      [lt.x + 84, lt.y + 98, (lt.idx + 2) % 3],
+      [lt.x + lt.w - 76, lt.y + 54, (lt.idx + 1) % 3],
+      [lt.x + lt.w - 122, lt.y + 42, (lt.idx + 2) % 3],
+      [lt.x + lt.w - 86, lt.y + 96, lt.idx % 3],
+      [lt.x + 74, lt.y + lt.h - 56, (lt.idx + 2) % 3],
+      [lt.x + lt.w - 78, lt.y + lt.h - 56, (lt.idx + 1) % 3]
+    ];
+    for (const [tx, ty, v] of clusters) {
+      desenharArvoreTopDown(tx, ty, v);
+    }
+    const arbustos = [
+      [lt.x + 148, lt.y + 52], [lt.x + lt.w - 156, lt.y + 52],
+      [lt.x + 116, lt.y + lt.h - 46], [lt.x + lt.w - 118, lt.y + lt.h - 46]
+    ];
+    for (const [ax, ay] of arbustos) {
+      ctx.fillStyle = 'rgba(10, 22, 12, 0.24)';
+      ctx.beginPath(); ctx.ellipse(ax + 2, ay + 4, 13, 8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2d5830';
+      ctx.beginPath(); ctx.arc(ax, ay, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#477c45';
+      ctx.beginPath(); ctx.arc(ax - 2, ay - 2, 6, 0, Math.PI * 2); ctx.fill();
     }
   }
 
@@ -1718,6 +1740,7 @@ export const MAP_FULL_W = CITY_W + MAP_PAD_X * 2;
 export const MAP_FULL_H = CITY_H + MAP_PAD_Y * 2;
 
 export function criarCanvasEntornoUrbano() {
+  CIDADE_ILUM_META.predios = [];
   const S = 0.5; // 1px offscreen = 2px mundo (pixel art nítido + 4x menos memória)
   const W = Math.ceil(MAP_FULL_W * S);
   const H = Math.ceil(MAP_FULL_H * S);
@@ -1777,59 +1800,89 @@ export function criarCanvasEntornoUrbano() {
   };
 
   const desenharCasa = (wx, wy, bw, bh, seed) => {
-    const telhados = ['#7c4a3a', '#4e5d70', '#6d5843', '#49665c', '#63536b', '#805b3b'];
+    const telhados = ['#7c4a3a', '#4e5d70', '#6d5843', '#49665c', '#5e5068', '#7b5839'];
     const corT = telhados[Math.floor(hash(wx, wy, seed) * telhados.length)];
-    const corB = '#353a44';
-    // Quintal com cerca discreta
-    rect('#3f6b35', wx - 16, wy - 14, bw + 32, bh + 28);
-    rect('rgba(10,18,12,0.34)', wx + 8, wy + 10, bw, bh);
-    // Volume + telhado 2 águas
-    rect(corB, wx, wy + bh - 26, bw, 26);
-    rect(corT, wx, wy, bw, bh - 22);
-    rect('rgba(255,255,255,0.10)', wx + 8, wy + 8, bw - 16, ((bh - 22) >> 1) - 6);
-    rect('rgba(0,0,0,0.16)', wx + 6, wy + ((bh - 22) >> 1), bw - 12, 4);
-    // Chaminé e janelas
-    rect('#4b5563', wx + bw - 26, wy + 14, 14, 14);
-    for (let jx = wx + 18; jx < wx + bw - 26; jx += 34) {
-      rect('#1e293b', jx, wy + bh - 18, 16, 10);
-      rect('#94a3b8', jx + 2, wy + bh - 16, 12, 6);
+    const corFach = '#3a404c';
+    const fachH = Math.min(44, Math.max(30, Math.round(bh * 0.30)));
+    const roofH = bh - fachH;
+    rect('#3d6436', wx - 16, wy - 14, bw + 32, bh + 28);
+    // Fachada frontal 2.5D (perspectiva 3/4) + base térrea
+    rect(corFach, wx, wy + roofH, bw, fachH);
+    rect('#2a2f3a', wx, wy + bh - 8, bw, 8);
+    rect('rgba(0,0,0,0.22)', wx, wy + roofH, bw, 4);
+    // Telhado 2 águas com volume e cumeeira
+    rect('#252a34', wx - 2, wy - 2, bw + 4, roofH + 4);
+    rect(corT, wx, wy, bw, roofH);
+    rect('rgba(255,255,255,0.12)', wx + 6, wy + 6, bw - 12, Math.max(8, (roofH >> 1) - 6));
+    rect('rgba(0,0,0,0.18)', wx + 4, wy + (roofH >> 1), bw - 8, 4);
+    rect('#4b5563', wx + bw - 26, wy + 12, 14, 14);
+    const portaX = wx + (bw >> 1) - 10;
+    rect('#1f2937', portaX, wy + bh - 20, 20, 20);
+    rect('#7f4f24', portaX - 4, wy + bh - 24, 28, 5);
+    const janelas = [];
+    for (let jx = wx + 14; jx < wx + bw - 24; jx += 34) {
+      if (Math.abs(jx - portaX) < 22) continue;
+      const jy = wy + roofH + 10;
+      rect('#161d29', jx, jy, 16, 12);
+      rect('#334155', jx + 2, jy + 2, 12, 8);
+      rect('#64748b', jx, jy + 12, 16, 2);
+      janelas.push({ x: jx + 2, y: jy + 2, w: 12, h: 8, seed: hash(jx, jy, seed + 19) });
     }
+    CIDADE_ILUM_META.predios.push({ x: wx, y: wy, w: bw, h: bh, altura: 0.72, janelas });
   };
 
   const desenharPredioComercial = (wx, wy, bw, bh, seed) => {
-    const tons = ['#343a46', '#3d4452', '#323c44', '#3f3d48', '#38404c'];
-    const cor = tons[Math.floor(hash(wx, wy, seed + 5) * tons.length)];
-    // Sombra direcional projetada na calçada
-    rect('rgba(8,14,10,0.42)', wx + 12, wy + 14, bw, bh);
-    // Platibanda / borda do telhado
-    rect('#242933', wx, wy, bw, bh);
-    rect(cor, wx + 8, wy + 8, bw - 16, bh - 42);
-    rect('rgba(255,255,255,0.06)', wx + 10, wy + 10, bw - 20, 4);
-    // Unidades de ar-condicionado + claraboia + antena / painéis solares
-    rect('#1f2630', wx + 22, wy + 22, 42, 28);
-    rect('#4b5563', wx + 26, wy + 26, 34, 20);
-    rect('#18202c', wx + 32, wy + 31, 10, 10);
-    if (bw > 175) {
-      // Claraboia de vidro
-      rect('#1e293b', wx + bw - 82, wy + 22, 56, 36);
-      rect('#356684', wx + bw - 76, wy + 28, 44, 24);
-      rect('rgba(255,255,255,0.16)', wx + bw - 74, wy + 30, 18, 20);
+    const tonsRoof = ['#313743', '#39404e', '#2f3942', '#3c3a46', '#353d4a'];
+    const tonsFach = ['#282e39', '#2f3644', '#263038', '#312f3b', '#2b3340'];
+    const idxCor = Math.floor(hash(wx, wy, seed + 5) * tonsRoof.length);
+    const corRoof = tonsRoof[idxCor];
+    const corFach = tonsFach[idxCor];
+    const fachH = Math.min(72, Math.max(46, Math.round(bh * 0.36)));
+    const roofH = bh - fachH;
+
+    // 1. Fachada Frontal 2.5D (perspectiva 3/4 com múltiplos andares + térreo)
+    rect(corFach, wx, wy + roofH, bw, fachH);
+    rect('rgba(0,0,0,0.28)', wx, wy + roofH, bw, 5);
+    rect('#1c212b', wx, wy + bh - 12, bw, 12);
+
+    const andares = fachH >= 60 ? 2 : 1;
+    const janelas = [];
+    for (let and = 0; and < andares; and++) {
+      const jy = wy + roofH + 10 + and * 22;
+      if (and > 0) rect('rgba(255,255,255,0.06)', wx + 4, jy - 4, bw - 8, 2);
+      for (let jx = wx + 16; jx < wx + bw - 26; jx += 28) {
+        rect('#111827', jx, jy, 18, 13);
+        rect('#273549', jx + 2, jy + 2, 14, 9);
+        rect('rgba(255,255,255,0.08)', jx, jy + 13, 18, 2);
+        janelas.push({ x: jx + 2, y: jy + 2, w: 14, h: 9, seed: hash(jx, jy, seed + 31) });
+      }
     }
-    if (bh > 150 && hash(wx, wy, seed + 13) > 0.45) {
-      // Painéis solares no terraço
-      rect('#0f172a', wx + 24, wy + 64, 58, 30);
-      rect('#1e3a5f', wx + 27, wy + 67, 52, 24);
-      rect('#3b6fa0', wx + 27, wy + 78, 52, 2);
+    const entX = wx + (bw >> 1) - 18;
+    rect('#0f172a', entX, wy + bh - 16, 36, 16);
+    rect('#334155', entX + 4, wy + bh - 13, 28, 13);
+    rect('#475569', entX - 6, wy + bh - 20, 48, 4);
+
+    // 2. Cobertura / Telhado 2.5D com platibanda e detalhes técnicos
+    rect('#1e232d', wx - 1, wy - 1, bw + 2, roofH + 2);
+    rect(corRoof, wx + 7, wy + 7, bw - 14, Math.max(18, roofH - 14));
+    rect('rgba(255,255,255,0.09)', wx + 7, wy + 7, bw - 14, 3);
+    rect('#1a202b', wx + 18, wy + 18, 38, 24);
+    rect('#475569', wx + 22, wy + 22, 30, 16);
+    rect('#0f172a', wx + 28, wy + 26, 9, 9);
+    if (bw > 170) {
+      rect('#1e293b', wx + bw - 78, wy + 18, 52, 30);
+      rect('#2d5a78', wx + bw - 73, wy + 23, 42, 20);
+      rect('rgba(255,255,255,0.16)', wx + bw - 71, wy + 25, 16, 16);
     }
-    // Antena discreta no canto
-    rect('#64748b', wx + bw - 20, wy + 14, 3, 18);
-    rect('#94a3b8', wx + bw - 24, wy + 16, 11, 2);
-    // Fachada frontal sóbria
-    rect('#2c323e', wx, wy + bh - 34, bw, 34);
-    for (let jx = wx + 18; jx < wx + bw - 24; jx += 32) {
-      rect('#151c27', jx, wy + bh - 24, 18, 12);
-      if (hash(jx, wy, 9) > 0.58) rect('#94a3b8', jx + 2, wy + bh - 22, 14, 8);
+    if (roofH > 72 && hash(wx, wy, seed + 13) > 0.42) {
+      rect('#0f172a', wx + 20, wy + 52, 56, 26);
+      rect('#1e3a5f', wx + 23, wy + 55, 50, 20);
+      rect('#3b6fa0', wx + 23, wy + 64, 50, 2);
     }
+    rect('#64748b', wx + bw - 18, wy + 12, 3, 16);
+    rect('#94a3b8', wx + bw - 22, wy + 14, 11, 2);
+
+    CIDADE_ILUM_META.predios.push({ x: wx, y: wy, w: bw, h: bh, altura: 1.15, janelas });
   };
 
   const desenharEstacionamento = (wx, wy, bw, bh, seed) => {
@@ -1867,11 +1920,12 @@ export function criarCanvasEntornoUrbano() {
     // Bancos de madeira nos caminhos
     rect('#6b4c32', cx - 28, wy + 26, 8, 22);
     rect('#6b4c32', cx + 20, bh + wy - 48, 8, 22);
-    // Chafariz central
+    // Chafariz central (registrado para animação de água 60fps)
     rect('#8a8579', cx - 30, cy - 30, 60, 60);
     rect('#2f6e91', cx - 22, cy - 22, 44, 44);
     rect('#67c2ee', cx - 10, cy - 10, 20, 20);
     rect('#e0f2fe', cx - 4, cy - 4, 8, 8);
+    CIDADE_ILUM_META.fontes.push({ cx, cy, r: 22 });
     // Árvores nos 4 quadrantes
     desenharArvoreDecor(wx + 50, wy + 50, 1.05);
     desenharArvoreDecor(wx + bw - 54, wy + 50, 0.95);
@@ -2192,35 +2246,61 @@ export function desenharJanelasAcesasFachada(ctx, geom, trabalhandoQtd, t) {
   }
 }
 
-export function desenharTerrenoDisponivel(ctx, lote, focado = false, zoom = 1) {
-  const x = lote.x + 220, y = lote.y + 130, w = lote.w - 440, h = lote.h - 220;
+export function desenharTerrenoDisponivel(ctx, lote, focado = false, zoom = 1, solar = null) {
+  const x = lote.x + 210, y = lote.y + 124, w = lote.w - 420, h = lote.h - 210;
+  const night = solar?.night || 0;
 
   ctx.save();
-  // Área interna sutilmente cuidada + marcação arquitetônica limpa
-  R(ctx, focado ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.025)', x, y, w, h);
+  // Base arquitetônica discreta + filete perimetral de pedra clara
+  R(ctx, focado ? 'rgba(255, 255, 255, 0.085)' : 'rgba(255, 255, 255, 0.025)', x, y, w, h);
+  ctx.strokeStyle = 'rgba(214, 208, 196, 0.22)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x - 12, y - 12, w + 24, h + 24);
 
-  ctx.strokeStyle = focado ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.30)';
-  ctx.lineWidth = focado ? 4 : 2.5;
+  // Marcação arquitetônica tracejada + brilho sutil no hover
+  if (focado) {
+    ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
+    ctx.shadowBlur = 18;
+  }
+  ctx.strokeStyle = focado ? 'rgba(255, 255, 255, 0.90)' : 'rgba(255, 255, 255, 0.30)';
+  ctx.lineWidth = focado ? 3.5 : 2.2;
   ctx.setLineDash([16, 12]);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
+  ctx.shadowColor = 'transparent';
 
-  // Estacas arquitetônicas / marcos de canto nos 4 vértices do terreno
+  // Mira arquitetônica sutil no centro do terreno
+  const cx = lote.x + (lote.w >> 1), cy = lote.y + (lote.h >> 1);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 34, cy); ctx.lineTo(cx + 34, cy);
+  ctx.moveTo(cx, cy - 26); ctx.lineTo(cx, cy + 26);
+  ctx.stroke();
+
+  // 4 Balizadores arquitetônicos baixos nas quinas (emitem luz quente sutil no crepúsculo/noite)
   const marcos = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
   for (const [mx, my] of marcos) {
-    R(ctx, 'rgba(0, 0, 0, 0.30)', mx - 6, my - 4, 16, 14);
+    if (night > 0.06) {
+      const g = ctx.createRadialGradient(mx, my, 2, mx, my, 46);
+      g.addColorStop(0, `rgba(254, 240, 138, ${(0.42 * night).toFixed(3)})`);
+      g.addColorStop(0.45, `rgba(251, 191, 36, ${(0.16 * night).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(mx, my, 46, 0, Math.PI * 2); ctx.fill();
+    }
+    R(ctx, 'rgba(0, 0, 0, 0.34)', mx - 6, my - 3, 16, 14);
     R(ctx, focado ? '#fafafa' : '#d6d0c4', mx - 8, my - 8, 16, 16);
-    R(ctx, focado ? '#09090b' : '#57534e', mx - 4, my - 4, 8, 8);
+    R(ctx, night > 0.15 ? '#fde68a' : (focado ? '#09090b' : '#57534e'), mx - 4, my - 4, 8, 8);
   }
 
   // Pill translúcida monocromática legível em qualquer zoom ("Lote X · + Fundar")
-  const cx = lote.x + (lote.w >> 1), cy = lote.y + (lote.h >> 1);
   const esc = Math.min(3.0, Math.max(0.95, 1 / Math.max(0.28, zoom)));
   const pw = 172 * esc;
   const ph = 36 * esc;
   const rad = 18 * esc;
   const px = cx - pw / 2;
-  const py = cy - ph / 2 - (focado ? 2 * esc : 0);
+  const py = cy - ph / 2 - (focado ? 3 * esc : 0);
 
   ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
   ctx.shadowBlur = 16 * esc;
@@ -2228,7 +2308,7 @@ export function desenharTerrenoDisponivel(ctx, lote, focado = false, zoom = 1) {
 
   ctx.beginPath();
   ctx.roundRect(px, py, pw, ph, rad);
-  ctx.fillStyle = focado ? 'rgba(250, 250, 250, 0.96)' : 'rgba(10, 10, 12, 0.80)';
+  ctx.fillStyle = focado ? 'rgba(250, 250, 250, 0.96)' : 'rgba(10, 10, 12, 0.72)';
   ctx.fill();
 
   ctx.shadowColor = 'transparent';
@@ -2566,4 +2646,161 @@ export function gerarRetratoDataURL(id, visual) {
   const url = c.toDataURL();
   cacheRetratos.set(chave, url);
   return url;
+}
+
+// ============================================================================
+// CICLO REAL DO SOL & ILUMINAÇÃO DIA/NOITE CONTÍNUA (5 FASES · 60 FPS)
+// ============================================================================
+
+function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
+function lerpRgba(c1, c2, t) {
+  const k = Math.max(0, Math.min(1, t));
+  return `rgba(${Math.round(lerp(c1[0], c2[0], k))},${Math.round(lerp(c1[1], c2[1], k))},${Math.round(lerp(c1[2], c2[2], k))},${lerp(c1[3], c2[3], k).toFixed(3)})`;
+}
+
+export function obterEstadoSolar(modo = 'auto', agora = new Date()) {
+  let horaNum = agora.getHours() + agora.getMinutes() / 60 + agora.getSeconds() / 3600;
+  if (modo === 'manha') horaNum = 8.25;
+  else if (modo === 'tarde') horaNum = 17.25;
+  else if (modo === 'noite') horaNum = 21.75;
+
+  const hh = String(Math.floor(horaNum) % 24).padStart(2, '0');
+  const mm = String(Math.floor((horaNum % 1) * 60)).padStart(2, '0');
+  const horaFmt = `${hh}:${mm}`;
+
+  // Sombras solares: longas para oeste de manhã, curtas ao meio-dia, longas para leste no fim de tarde
+  const diaProgresso = Math.max(0, Math.min(1, (horaNum - 5.5) / 13.5)); // 05:30 -> 19:00
+  const ehDiaSol = horaNum >= 5.5 && horaNum <= 19.25;
+  const sunDx = ehDiaSol ? lerp(-34, 38, diaProgresso) : 14;
+  const sunDy = ehDiaSol ? lerp(20, 10, Math.sin(diaProgresso * Math.PI)) : 16;
+
+  // 5 fases contínuas
+  const cNoite = [10, 15, 34, 0.56];
+  const cAmanhecer = [251, 146, 120, 0.16];
+  const cDia = [15, 23, 42, 0.03];
+  const cTarde = [245, 130, 56, 0.22];
+  const cCrepusculo = [30, 34, 82, 0.42];
+
+  let fase = 'Noite', tintColor = lerpRgba(cNoite, cNoite, 0), night = 1, golden = 0, shadowAlpha = 0.22;
+
+  if (horaNum >= 5.5 && horaNum < 7.5) {
+    // 1. Amanhecer (05:30 - 07:30)
+    const k = (horaNum - 5.5) / 2.0;
+    fase = 'Amanhecer';
+    tintColor = k < 0.5 ? lerpRgba(cNoite, cAmanhecer, k * 2) : lerpRgba(cAmanhecer, cDia, (k - 0.5) * 2);
+    night = Math.max(0, 1 - k * 1.6);
+    golden = Math.sin(k * Math.PI) * 0.75;
+    shadowAlpha = lerp(0.24, 0.34, k);
+  } else if (horaNum >= 7.5 && horaNum < 15.5) {
+    // 2. Dia (07:30 - 15:30)
+    fase = 'Dia';
+    tintColor = lerpRgba(cDia, cDia, 0);
+    night = 0;
+    golden = 0;
+    shadowAlpha = 0.32;
+  } else if (horaNum >= 15.5 && horaNum < 18.25) {
+    // 3. Fim de Tarde / Golden Hour (15:30 - 18:15)
+    const k = (horaNum - 15.5) / 2.75;
+    fase = 'Fim de tarde';
+    tintColor = lerpRgba(cDia, cTarde, k);
+    night = Math.max(0, (k - 0.65) * 0.45);
+    golden = Math.sin(k * Math.PI * 0.85);
+    shadowAlpha = lerp(0.32, 0.42, k);
+  } else if (horaNum >= 18.25 && horaNum < 19.5) {
+    // 4. Crepúsculo (18:15 - 19:30)
+    const k = (horaNum - 18.25) / 1.25;
+    fase = 'Crepúsculo';
+    tintColor = k < 0.5 ? lerpRgba(cTarde, cCrepusculo, k * 2) : lerpRgba(cCrepusculo, cNoite, (k - 0.5) * 2);
+    night = lerp(0.16, 1, k);
+    golden = Math.max(0, (1 - k * 1.8) * 0.65);
+    shadowAlpha = lerp(0.40, 0.24, k);
+  } else {
+    // 5. Noite (19:30 - 05:30)
+    fase = 'Noite';
+    tintColor = lerpRgba(cNoite, cNoite, 0);
+    night = 1;
+    golden = 0;
+    shadowAlpha = 0.22;
+  }
+
+  return { fase, horaFmt, horaNum, sunDx, sunDy, shadowAlpha, tintColor, night, golden };
+}
+
+export function desenharSombrasDinamicasCidade(ctx, solar, projetos = []) {
+  if (!solar) return;
+  ctx.save();
+  ctx.fillStyle = `rgba(6, 10, 18, ${solar.shadowAlpha.toFixed(3)})`;
+  for (const p of CIDADE_ILUM_META.predios) {
+    const dx = solar.sunDx * p.altura;
+    const dy = solar.sunDy * p.altura;
+    ctx.fillRect(p.x + dx, p.y + dy, p.w, p.h);
+  }
+  for (const proj of projetos) {
+    const geom = obterGeometriaPredio(proj.lote, proj.porte);
+    const b = geom.predioBox;
+    ctx.fillRect(b.x + solar.sunDx * 1.4, b.y + solar.sunDy * 1.4, b.w, b.h);
+  }
+  ctx.restore();
+}
+
+export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar) {
+  if (!solar) return;
+
+  // 1. Animação suave de água nas fontes das praças e rotatórias (60fps)
+  ctx.save();
+  for (let i = 0; i < CIDADE_ILUM_META.fontes.length; i++) {
+    const f = CIDADE_ILUM_META.fontes[i];
+    const phase = ((t * 0.0008 + i * 0.37) % 1);
+    ctx.strokeStyle = `rgba(224, 242, 254, ${(0.55 * (1 - phase)).toFixed(3)})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(f.cx, f.cy, 4 + phase * (f.r - 4), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 2. Realce quente nos telhados no Amanhecer / Golden Hour
+  if (solar.golden > 0.05) {
+    ctx.save();
+    ctx.fillStyle = `rgba(253, 186, 116, ${(0.18 * solar.golden).toFixed(3)})`;
+    for (const p of CIDADE_ILUM_META.predios) {
+      ctx.fillRect(p.x + 6, p.y + 6, p.w - 12, 4);
+    }
+    ctx.restore();
+  }
+
+  // 3. Banho atmosférico contínuo do horário (Amanhecer / Dia / Golden Hour / Crepúsculo / Noite)
+  ctx.save();
+  ctx.fillStyle = solar.tintColor;
+  ctx.fillRect(-MAP_PAD_X, -MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H);
+  ctx.restore();
+
+  // 4. Luzes urbanas noturnas e de crepúsculo (janelas orgânicas estáveis + halos aditivos dos postes)
+  if (solar.night > 0.04) {
+    const n = solar.night;
+    ctx.save();
+    // Janelas acesas de forma orgânica (seed fixa por janela — nunca piscam)
+    for (const p of CIDADE_ILUM_META.predios) {
+      for (const j of p.janelas) {
+        if (j.seed < 0.36) continue; // ~36% ficam apagadas para naturalidade
+        const quente = j.seed > 0.56;
+        ctx.fillStyle = quente
+          ? `rgba(253, 224, 130, ${(0.88 * n).toFixed(3)})`
+          : `rgba(186, 230, 253, ${(0.68 * n).toFixed(3)})`;
+        ctx.fillRect(j.x, j.y, j.w, j.h);
+      }
+    }
+    // Halos radiais quentes nos postes iluminando calçadas e faixas
+    ctx.globalCompositeOperation = 'lighter';
+    for (const ps of CIDADE_ILUM_META.postes) {
+      const r = 115;
+      const g = ctx.createRadialGradient(ps.x, ps.y, 3, ps.x, ps.y, r);
+      g.addColorStop(0, `rgba(254, 240, 138, ${(0.42 * n).toFixed(3)})`);
+      g.addColorStop(0.35, `rgba(251, 191, 36, ${(0.18 * n).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(ps.x, ps.y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
 }
