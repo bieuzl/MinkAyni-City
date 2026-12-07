@@ -3,119 +3,116 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>MinkAyni — Orquestrador Visual de Agentes</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' rx='3' fill='%2314171f'/%3E%3Crect x='3' y='2' width='10' height='12' fill='%23eab308'/%3E%3Crect x='4' y='3' width='8' height='10' fill='%23ca8a04'/%3E%3Crect x='5' y='4' width='2' height='2' fill='%23fef08a'/%3E%3Crect x='9' y='4' width='2' height='2' fill='%23fef08a'/%3E%3Crect x='5' y='7' width='2' height='2' fill='%23fef08a'/%3E%3Crect x='9' y='7' width='2' height='2' fill='%23fef08a'/%3E%3Crect x='6.5' y='10' width='3' height='4' fill='%2314171f'/%3E%3C/svg%3E">
+  <title>Ayllu — Orquestrador Visual de Agentes</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%2309090b'/%3E%3Cpath d='M8 3.2 12.6 12.6h-1.9l-1-2.2H6.3l-1 2.2H3.4L8 3.2Zm0 3.2-1.1 2.4h2.2L8 6.4Z' fill='%23fafafa'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <!-- Barra Superior do Campus -->
+  <!-- Barra Superior Monocromática (Ayllu) -->
   <header id="topbar">
-    <div class="brand">
-      <div class="brand-icon" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 16 16" shape-rendering="crispEdges">
-          <rect x="2" y="2" width="12" height="13" fill="#eab308"/>
-          <rect x="3" y="3" width="10" height="11" fill="#ca8a04"/>
-          <rect x="4" y="4" width="2" height="2" fill="#fef08a"/><rect x="7" y="4" width="2" height="2" fill="#fef08a"/><rect x="10" y="4" width="2" height="2" fill="#fef08a"/>
-          <rect x="4" y="7" width="2" height="2" fill="#fef08a"/><rect x="7" y="7" width="2" height="2" fill="#fef08a"/><rect x="10" y="7" width="2" height="2" fill="#fef08a"/>
-          <rect x="6" y="11" width="4" height="4" fill="#422006"/>
+    <div class="tb-left">
+      <div class="brand" id="ayllu-brand" title="Conectando ao servidor local…">
+        <svg class="brand-mark" width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="0.75" y="0.75" width="14.5" height="14.5" rx="3.5" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+          <path d="M8 3.4 12.1 12.2h-1.6l-.85-1.95H6.35L5.5 12.2H3.9L8 3.4Zm0 2.9-1 2.35h2L8 6.3Z" fill="#fafafa"/>
         </svg>
+        <span class="brand-title">Ayllu</span>
+        <i id="st-dot" class="st-dot-mini off" aria-label="Status do servidor"></i>
       </div>
-      <div>
-        <div class="brand-title">MinkAyni</div>
-        <div class="brand-sub">
-          <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v1.6.0</span>
-        </div>
+
+      <span class="tb-sep" aria-hidden="true"></span>
+
+      <nav class="main-tabs" aria-label="Superfície principal">
+        <button class="main-tab ativa" id="tab-btn-campus" type="button">Cidade</button>
+        <button class="main-tab" id="tab-btn-config" type="button">Configurações</button>
+      </nav>
+    </div>
+
+    <div class="tb-center">
+      <div class="proj-switcher" id="proj-switcher-wrap">
+        <select id="sel-projeto-hud" aria-label="Selecionar projeto da cidade"></select>
+        <button class="btn-cidade-visao" id="btn-visao-cidade" type="button" title="Alternar visão panorâmica">Panorâmica</button>
+      </div>
+
+      <div class="kpis" aria-label="Indicadores da cidade">
+        <span class="kpi-inline mono" id="k-resumo-cidade">0 prédios · 0 agentes</span>
+        <span class="kpi-pill-live" id="box-trab" style="display:none"><b id="k-trab">0</b> trabalhando</span>
+        <span class="kpi-pill-warn" id="box-prec" style="display:none" title="Clique para ir ao prédio com aprovação pendente"><b id="k-prec">0</b> revisão</span>
       </div>
     </div>
-
-    <nav class="main-tabs" aria-label="Superfície principal">
-      <button class="main-tab ativa" id="tab-btn-campus" type="button">
-        <span data-ico="building" data-sz="14"></span> Cidade
-      </button>
-      <button class="main-tab" id="tab-btn-config" type="button">
-        <span data-ico="sliders" data-sz="14"></span> Configurações
-      </button>
-    </nav>
-
-    <div class="proj-switcher" id="proj-switcher-wrap">
-      <span data-ico="map" data-sz="13" style="color:var(--mt)"></span>
-      <select id="sel-projeto-hud" aria-label="Selecionar edifício da cidade"></select>
-      <button class="btn-cidade-visao" id="btn-visao-cidade" type="button" title="Alternar visão panorâmica dos telhados da cidade">
-        Panorâmica
-      </button>
-    </div>
-
-    <div class="kpis" aria-label="Indicadores da cidade">
-      <div class="kpi"><b id="k-salas">0</b><span>prédios</span></div>
-      <div class="kpi"><b id="k-agentes">0</b><span>agentes</span></div>
-      <div class="kpi" id="box-trab"><b id="k-trab">0</b><span>trabalhando</span></div>
-      <div class="kpi"><b id="k-dorm">0</b><span>dormindo</span></div>
-      <div class="kpi" id="box-prec" title="Clique para ir ao prédio com aprovação pendente"><b id="k-prec">0</b><span>precisam de você</span></div>
-    </div>
-
-    <div class="contas-bar" id="contas-bar"></div>
 
     <div class="toolbar">
-      <button class="btn-primario" id="btn-foco-cmd" type="button" title="Despachar novo pedido (Atalho: /)">
-        <span data-ico="plus" data-sz="14"></span> Novo pedido
-      </button>
-      <div class="tool-group" id="grupo-zoom">
-        <button class="icon-btn" id="btn-fit" type="button" aria-label="Ajustar edifício ativo na tela" title="Focar edifício ativo"><span data-ico="maximize" data-sz="14"></span></button>
-        <button class="icon-btn" id="btn-zout" type="button" aria-label="Diminuir zoom" title="Diminuir zoom"><span data-ico="minus" data-sz="14"></span></button>
-        <button class="icon-btn" id="btn-zin" type="button" aria-label="Aumentar zoom" title="Aumentar zoom"><span data-ico="plus" data-sz="14"></span></button>
+      <div class="zoom-pill" id="grupo-zoom">
+        <button class="ghost-btn" id="btn-zout" type="button" aria-label="Diminuir zoom" title="Diminuir zoom"><span data-ico="minus" data-sz="13"></span></button>
+        <span class="zoom-pct mono" id="top-zoom-pct">100%</span>
+        <button class="ghost-btn" id="btn-zin" type="button" aria-label="Aumentar zoom" title="Aumentar zoom"><span data-ico="plus" data-sz="13"></span></button>
+        <span class="zoom-sep" aria-hidden="true"></span>
+        <button class="ghost-btn" id="btn-fit" type="button" aria-label="Enquadrar" title="Enquadrar na tela"><span data-ico="maximize" data-sz="13"></span></button>
       </div>
-      <button class="icon-btn" id="btn-som" type="button" aria-label="Alternar áudio" title="Alternar áudio"><span data-ico="volumeOff" data-sz="14"></span></button>
-      <button class="icon-btn" id="btn-cidade-term" type="button" aria-label="Abrir terminal embutido" title="Terminal embutido (⌘K)"><span data-ico="terminal" data-sz="14"></span></button>
-      <button class="icon-btn" id="btn-arqs" type="button" aria-label="Arquivos e artefatos do edifício atual" title="Arquivos do projeto"><span data-ico="folder" data-sz="14"></span></button>
-      <button class="icon-btn" id="btn-cfg" type="button" aria-label="Abrir configurações" title="Configurações"><span data-ico="settings" data-sz="14"></span></button>
-      <button class="icon-btn" id="btn-ajuda" type="button" aria-label="Guia operacional" title="Guia operacional"><span data-ico="help" data-sz="14"></span></button>
+
+      <button class="ghost-btn" id="btn-som" type="button" aria-label="Alternar áudio" title="Alternar áudio"><span data-ico="volumeOff" data-sz="14"></span></button>
+      <button class="ghost-btn" id="btn-arqs" type="button" aria-label="Abrir pasta e arquivos" title="Arquivos do projeto" style="display:none"><span data-ico="folder" data-sz="14"></span></button>
+      <button class="ghost-btn" id="btn-cidade-term" type="button" aria-label="Painel de terminal embutido" title="Terminal embutido"><span data-ico="terminal" data-sz="14"></span></button>
+      <button class="ghost-btn" id="btn-ajuda" type="button" aria-label="Atalhos e guia" title="Atalhos (?)"><span data-ico="help" data-sz="14"></span></button>
+
+      <span class="tb-sep" aria-hidden="true"></span>
+
+      <div class="contas-bar" id="contas-bar"></div>
+
+      <button class="btn-primario-white" id="btn-foco-cmd" type="button" title="Despachar novo pedido (Atalho: /)">
+        <span data-ico="plus" data-sz="13"></span> Novo pedido
+      </button>
     </div>
   </header>
 
   <!-- Popover Multi-IA da Barra Superior da Cidade -->
-  <div class="topbar-ias-pop" id="pop-topbar-ias" role="dialog" aria-label="Contas e motores de IA ativos">
+  <div class="topbar-ias-pop" id="pop-topbar-ias" role="dialog" aria-label="Agentes e contas de IA">
     <div class="sb-pop-head">
-      <b>Motores de IA Ativos</b>
-      <span class="ag-sb-count" id="pop-ias-count">2 IAs</span>
+      <b>Agentes & Contas de IA</b>
+      <span class="ag-sb-count" id="pop-ias-count">0 IAs</span>
     </div>
     <div id="pop-topbar-ias-body"></div>
     <div class="sb-pop-foot" style="display:flex;gap:6px">
-      <button class="cfg-btn-primary" id="btn-pop-ias-add" type="button" style="flex:1;justify-content:center;padding:6px 10px;font-size:12px"><span data-ico="plus" data-sz="12"></span> Adicionar IA</button>
-      <button class="cfg-btn" id="btn-pop-ias-cfg" type="button" style="flex:1;justify-content:center;padding:6px 10px;font-size:12px">Configurar</button>
+      <button class="cfg-btn-primary" id="btn-pop-ias-add" type="button" style="flex:1;justify-content:center;padding:6px 10px;font-size:12px"><span data-ico="plus" data-sz="12"></span> Conectar IA</button>
+      <button class="cfg-btn" id="btn-pop-ias-cfg" type="button" style="flex:1;justify-content:center;padding:6px 10px;font-size:12px">Agentes</button>
     </div>
   </div>
 
   <!-- ==================== SUPERFÍCIE 1: CIDADE MULTI-PROJETO ==================== -->
   <main id="palco">
-    <canvas id="c" aria-label="Mapa urbano interativo dos edifícios e agentes do MinkAyni"></canvas>
+    <canvas id="c" aria-label="Mapa urbano interativo dos edifícios e agentes do Ayllu"></canvas>
   </main>
+
+  <!-- Botão flutuante discreto para reabrir a sidebar quando recolhida -->
+  <button class="reopen-esq-btn" id="btn-reabrir-esq" type="button" aria-label="Abrir painel lateral" title="Abrir painel lateral" style="display:none">
+    <span data-ico="chevronRight" data-sz="15"></span>
+  </button>
 
   <!-- Minimapa Urbano no Canto -->
   <aside id="minimapa-card" aria-label="Minimapa urbano">
     <div class="mini-head">
-      <span><span data-ico="map" data-sz="12"></span> Minimapa Urbano</span>
+      <span><span data-ico="map" data-sz="12"></span> Minimapa</span>
       <span id="mini-zoom-lbl" class="mono" style="color:var(--mt);font-size:10px">100%</span>
     </div>
     <canvas id="c-mini" width="206" height="76"></canvas>
     <div class="mini-legenda">
       <span><i class="mini-dot" style="background:#34d399"></i> ativo</span>
       <span><i class="mini-dot" style="background:#f59e0b"></i> revisão</span>
-      <span><i class="mini-dot" style="border:1px dashed #94a3b8"></i> lote livre</span>
+      <span><i class="mini-dot" style="border:1px dashed #71717a"></i> lote livre</span>
     </div>
   </aside>
 
   <aside id="painel-esq" aria-label="Lista de setores e agentes">
     <div class="painel-head">
-      <b id="painel-esq-titulo">Escritório</b>
-      <button class="icon-btn" id="btn-toggle-esq" type="button" style="width:24px;height:24px" aria-label="Recolher ou expandir lista" title="Recolher ou expandir">
+      <b id="painel-esq-titulo">Cidade</b>
+      <button class="ghost-btn" id="btn-toggle-esq" type="button" style="width:26px;height:26px" aria-label="Recolher painel lateral" title="Recolher painel">
         <span data-ico="chevronLeft" data-sz="14"></span>
       </button>
     </div>
-    <div class="busca-box">
+    <div class="busca-box" id="esq-busca-box">
       <div class="busca-wrap-hud">
         <span data-ico="search" data-sz="13"></span>
         <input id="busca" type="search" placeholder="Buscar agente, setor ou conta">
@@ -136,7 +133,7 @@
         <div id="ins-papel" style="font-size:11px;color:var(--mt)"></div>
         <div id="ins-sala" style="font-size:10.5px;color:var(--mt)"></div>
       </div>
-      <button class="icon-btn" id="ins-fechar" type="button" style="width:24px;height:24px" aria-label="Fechar inspetor">
+      <button class="ghost-btn" id="ins-fechar" type="button" style="width:26px;height:26px" aria-label="Fechar inspetor">
         <span data-ico="close" data-sz="13"></span>
       </button>
     </div>
@@ -154,39 +151,43 @@
     </div>
   </section>
 
+  <!-- Backdrop sutil para o Modo Expandido do Editor do Diretor Geral -->
+  <div id="cmd-backdrop" aria-hidden="true"></div>
+
   <div id="dock-inf">
-    <section id="painel-ativ" aria-label="Registro de atividade">
+    <section id="painel-ativ" class="minimizado" aria-label="Registro de atividade">
       <div class="ativ-head" id="ativ-toggle" role="button" tabindex="0" aria-label="Alternar painel de atividade">
-        <b>Atividade</b>
-        <span id="ativ-seta" style="color:var(--mt)"><span data-ico="chevronDown" data-sz="14"></span></span>
+        <span style="display:inline-flex;align-items:center;gap:7px"><b>Atividade</b> <span id="ativ-count-lbl" class="mono" style="font-size:10.5px;color:var(--mt)"></span></span>
+        <span id="ativ-seta" style="color:var(--mt)"><span data-ico="chevronUp" data-sz="14"></span></span>
       </div>
       <div id="log" aria-live="polite"></div>
     </section>
 
     <section id="painel-cmd" aria-label="Despacho de tarefas">
       <div class="cmd-topo">
-        <b id="cmd-titulo"><span data-ico="crown" data-sz="13"></span> <span id="cmd-titulo-txt">Sala do Diretor Geral</span></b>
-        <select id="sala-alvo" aria-label="Setor preferencial">
-          <option value="auto">Roteamento automático</option>
-          <option value="core">Engenharia - Core</option>
-          <option value="frontend">Produto - Interface & UI</option>
-          <option value="dados">Arquitetura & Dados</option>
-          <option value="entrega">Integração & Releases</option>
-          <option value="devops">Infra & Segurança</option>
-        </select>
+        <b id="cmd-titulo"><span data-ico="crown" data-sz="13"></span> <span id="cmd-titulo-txt">Diretor Geral</span></b>
+        <div style="display:flex;align-items:center;gap:6px">
+          <select id="sala-alvo" aria-label="Setor preferencial">
+            <option value="auto">Roteamento automático</option>
+          </select>
+          <button class="ghost-btn" id="btn-cmd-expandir" type="button" style="width:26px;height:26px" aria-label="Expandir editor de prompt" title="Expandir editor">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>
+          </button>
+        </div>
       </div>
       <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
-      <textarea id="t" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
+      <textarea id="t" rows="2" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
       <div class="cmd-acoes">
-        <button class="btn-primario" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
+        <button class="btn-primario-white" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
         <label><input type="checkbox" id="rev" checked> revisar prompt antes de codar</label>
-        <button class="btn-stop" id="par" type="button"><span data-ico="stop" data-sz="12"></span> Parar execução</button>
+        <span id="cmd-aviso-pronto" style="font-size:11px;color:#71717a;margin-left:auto"></span>
+        <button class="btn-stop" id="par" type="button" style="display:none"><span data-ico="stop" data-sz="12"></span> Parar execução</button>
       </div>
     </section>
   </div>
 
-  <!-- ==================== SUPERFÍCIE 2: CONFIGURAÇÕES (OBSIDIANA v0.8.0) ==================== -->
-  <section id="aba-config" aria-label="Configurações do MinkAyni">
+  <!-- ==================== SUPERFÍCIE 2: CONFIGURAÇÕES ==================== -->
+  <section id="aba-config" aria-label="Configurações do Ayllu">
     <div class="cfg-upper">
       <!-- Barra Lateral Esquerda (11 itens enxutos + Início) -->
       <aside class="cfg-sidebar">
@@ -310,7 +311,7 @@
               <div class="cfg-page-head">
                 <div>
                   <h2>Início</h2>
-                  <p>Acompanhe a prontidão operacional da sua Cidade MinkAyni e conclua os passos essenciais.</p>
+                  <p>Acompanhe a prontidão operacional do Ayllu e conclua os passos essenciais.</p>
                 </div>
                 <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--cfg-sub);cursor:pointer">
                   Ocultar da barra lateral quando concluir
@@ -961,7 +962,7 @@
                       <div class="cfg-row-title">Prefixo da mensagem de commit</div>
                       <div class="cfg-row-desc">Texto anteposto ao resumo do pedido nos commits automáticos.</div>
                     </div>
-                    <div class="cfg-row-ctrl"><input class="cfg-input mono-in" id="ws-prefixo" style="width:160px" placeholder="minkayni: "></div>
+                    <div class="cfg-row-ctrl"><input class="cfg-input mono-in" id="ws-prefixo" style="width:160px" placeholder="ayllu: "></div>
                   </div>
                   <div class="cfg-row">
                     <div class="cfg-row-info">
@@ -1357,7 +1358,7 @@
                   <div class="cfg-group">
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">MinkAyni City <span class="st-tag mono" id="sobre-versao-lbl">v1.6.0</span></div>
+                        <div class="cfg-row-title">Ayllu <span class="st-tag mono" id="sobre-versao-lbl">v1.7.0</span></div>
                         <div class="cfg-row-desc" id="sobre-status-txt">Orquestrador local multi-agente com execução 100% em disco e loopback (127.0.0.1).</div>
                       </div>
                       <div class="cfg-row-ctrl">
@@ -1632,7 +1633,7 @@
   </section>
 
   <!-- Gaveta Global Unificada de Terminal Embutido (Cidade + Configurações) -->
-  <section id="cfg-term-drawer" aria-label="Terminal embutido do MinkAyni">
+  <section id="cfg-term-drawer" aria-label="Terminal embutido do Ayllu">
     <div class="term-resize-handle" id="term-resize-handle" title="Arraste para redimensionar"></div>
     <div class="term-drawer-bar">
       <div class="term-tabs" id="term-drawer-tabs">
@@ -1649,7 +1650,7 @@
     </div>
     <div class="term-drawer-out" id="term-drawer-out"></div>
     <div class="term-drawer-in">
-      <span id="term-prompt-lbl">minkayni@cidade $</span>
+      <span id="term-prompt-lbl">ayllu@cidade $</span>
       <input id="term-drawer-input" type="text" placeholder="Execute comandos reais na pasta do projeto (ex.: ls, git status, npm test) ou help…" autocomplete="off">
     </div>
   </section>
@@ -1757,7 +1758,7 @@
   <div class="modal-bg" id="modal-ajuda" role="dialog" aria-modal="true" aria-labelledby="ajuda-title">
     <div class="modal-card">
       <div class="modal-head">
-        <h3 id="ajuda-title"><span data-ico="help" data-sz="16"></span> Arquitetura Operacional do MinkAyni</h3>
+        <h3 id="ajuda-title"><span data-ico="help" data-sz="16"></span> Arquitetura Operacional do Ayllu</h3>
         <button class="cfg-close-btn" data-close="modal-ajuda" type="button" aria-label="Fechar"><span data-ico="close" data-sz="14"></span></button>
       </div>
       <div class="guia-lista">

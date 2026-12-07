@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.6.0';
+const VERSAO = 'v1.7.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -519,7 +519,7 @@ function criarConfigLimpa() {
   return {
     porta: 4760,
     checkpointGit: false,
-    prefixoCommit: 'minkayni: ',
+    prefixoCommit: 'ayllu: ',
     permitirEscritaApi: true,
     orquestracao: {
       tetoTokensPadrao: 0,
@@ -904,7 +904,7 @@ function coletarRecursosSistema() {
     procMb,
     filhosAtivos: filhos.size,
     uptimeSeg: Math.round(process.uptime()),
-    portas: [{ porta: cfg.porta, processo: 'MinkAyni Server', bind: '127.0.0.1', status: 'ativo' }]
+    portas: [{ porta: cfg.porta, processo: 'Ayllu Server', bind: '127.0.0.1', status: 'ativo' }]
   };
 }
 
@@ -1492,7 +1492,7 @@ const snap = () => {
       porta: cfg.porta,
       pasta: primeiro.pasta || '',
       checkpointGit: Boolean(cfg.checkpointGit),
-      prefixoCommit: cfg.prefixoCommit || 'minkayni: ',
+      prefixoCommit: cfg.prefixoCommit || 'ayllu: ',
       permitirEscritaApi: cfg.permitirEscritaApi !== false,
       orquestracao: orq(),
       simulacao: sim(),
@@ -2081,7 +2081,7 @@ async function executarPedidoProjeto(rt, item, sig) {
     fs.writeFileSync(rt.ARQ_ESTADO, mdProjeto(rt));
     if ((rt.checkpointGit || cfg.checkpointGit) && fs.existsSync(path.join(rt.WD, '.git'))) {
       await sh(rt.WD, 'git', ['add', '-A']);
-      await sh(rt.WD, 'git', ['commit', '-m', (cfg.prefixoCommit || 'minkayni: ') + texto.slice(0, 60)]);
+      await sh(rt.WD, 'git', ['commit', '-m', (cfg.prefixoCommit || 'ayllu: ') + texto.slice(0, 60)]);
     }
     snap();
   } catch (e) {
@@ -2246,7 +2246,7 @@ wss.on('connection', ws => {
       try {
         const nc = d.cfg;
         cfg.checkpointGit = Boolean(nc.checkpointGit);
-        cfg.prefixoCommit = String(nc.prefixoCommit || 'minkayni: ').slice(0, 40);
+        cfg.prefixoCommit = String(nc.prefixoCommit || 'ayllu: ').slice(0, 40);
         cfg.permitirEscritaApi = nc.permitirEscritaApi !== false;
         cfg.orquestracao = { ...orq(), ...(nc.orquestracao || {}) };
         if (nc.simulacao && typeof nc.simulacao === 'object') {
@@ -2401,7 +2401,7 @@ wss.on('connection', ws => {
             return;
           }
           if (!token) throw new Error('Informe um Personal Access Token do GitHub');
-          const r = await fetch('https://api.github.com/user', { headers: { authorization: `Bearer ${token}`, 'user-agent': 'MinkAyni' }, signal: ctrl.signal });
+          const r = await fetch('https://api.github.com/user', { headers: { authorization: `Bearer ${token}`, 'user-agent': 'Ayllu' }, signal: ctrl.signal });
           const j = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(j.message ? `GitHub (${r.status}): ${j.message}` : `GitHub HTTP ${r.status}`);
           clearTimeout(tmr);
@@ -2679,4 +2679,4 @@ wss.on('connection', ws => {
 });
 
 Promise.all([escanearClisSistema(), escanearIntegracoesSistema(), atualizarGitInfoCidade()]).then(() => snap());
-srv.listen(porta, '127.0.0.1', () => console.log(`MinkAyni City ${VERSAO} em http://127.0.0.1:${porta}`));
+srv.listen(porta, '127.0.0.1', () => console.log(`Ayllu ${VERSAO} em http://127.0.0.1:${porta}`));

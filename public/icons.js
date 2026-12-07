@@ -1,4 +1,4 @@
-// Sistema de ícones vetoriais monocromáticos 16x16 do MinkAyni
+// Sistema de ícones vetoriais monocromáticos 16x16 do Ayllu
 // Traço uniforme 1.6px, zero emojis, mesma família geométrica em todo o produto.
 
 const PATHS = {

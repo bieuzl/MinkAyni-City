@@ -1,4 +1,4 @@
-// Motor gráfico 2D em Pixel Art 16-bit Artesanal do Campus MinkAyni
+// Motor gráfico 2D em Pixel Art 16-bit Artesanal da Cidade Ayllu
 // 10 Setores Temáticos Exclusivos · Suíte Executiva da Presidência · Iluminação & Detalhes Dinâmicos
 
 export const WORLD_W = 2096;
@@ -1450,7 +1450,7 @@ function desenharCanteiroFlores(ctx, x, y, w, h) {
 }
 
 // ============================================================================
-// MALHA URBANA DA CIDADE MINKAYNI (6 QUARTEIRÕES · 3 PORTES · TELHADOS INTELIGENTES)
+// MALHA URBANA DA CIDADE AYLLU (6 QUARTEIRÕES · 3 PORTES · TELHADOS INTELIGENTES)
 // ============================================================================
 
 export const CITY_W = 6740;
@@ -1858,13 +1858,24 @@ export function criarCanvasEntornoUrbano() {
     }
   }
 
-  // 4. Sombra/vinheta atmosférica sutil nas bordas extremas (mantém foco total no centro)
-  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.34, W / 2, H / 2, Math.max(W, H) * 0.62);
-  vg.addColorStop(0, 'rgba(9, 12, 16, 0)');
-  vg.addColorStop(0.75, 'rgba(9, 12, 16, 0.22)');
-  vg.addColorStop(1, 'rgba(9, 12, 16, 0.56)');
+  // 4. Dessaturação discreta nas quadras externas + vinheta atmosférica nas bordas (foco nos 6 lotes centrais)
+  const padX = Math.round(MAP_PAD_X * S);
+  const padY = Math.round(MAP_PAD_Y * S);
+  const cityW = Math.round(CITY_W * S);
+  const cityH = Math.round(CITY_H * S);
+  ctx.save();
+  ctx.fillStyle = 'rgba(9, 11, 15, 0.24)';
+  ctx.fillRect(0, 0, W, Math.max(0, padY - 6));
+  ctx.fillRect(0, padY + cityH + 6, W, padY);
+  ctx.fillRect(0, Math.max(0, padY - 6), Math.max(0, padX - 6), cityH + 12);
+  ctx.fillRect(padX + cityW + 6, Math.max(0, padY - 6), padX, cityH + 12);
+  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.30, W / 2, H / 2, Math.max(W, H) * 0.60);
+  vg.addColorStop(0, 'rgba(9, 9, 11, 0)');
+  vg.addColorStop(0.72, 'rgba(9, 9, 11, 0.28)');
+  vg.addColorStop(1, 'rgba(9, 9, 11, 0.64)');
   ctx.fillStyle = vg;
   ctx.fillRect(0, 0, W, H);
+  ctx.restore();
 
   return c;
 }
@@ -2080,48 +2091,51 @@ export function desenharJanelasAcesasFachada(ctx, geom, trabalhandoQtd, t) {
   }
 }
 
-export function desenharTerrenoDisponivel(ctx, lote, focado = false) {
-  const x = lote.x + 260, y = lote.y + 150, w = lote.w - 520, h = lote.h - 260;
+export function desenharTerrenoDisponivel(ctx, lote, focado = false, zoom = 1) {
+  const x = lote.x + 220, y = lote.y + 130, w = lote.w - 440, h = lote.h - 220;
 
-  // Demarcação tracejada arquitetônica no gramado
   ctx.save();
-  ctx.strokeStyle = focado ? '#fde047' : 'rgba(255, 255, 255, 0.42)';
+  // Demarcação tracejada limpa no gramado
+  ctx.strokeStyle = focado ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.36)';
   ctx.lineWidth = focado ? 5 : 3;
   ctx.setLineDash([18, 14]);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
 
   if (focado) {
-    R(ctx, 'rgba(250, 204, 21, 0.09)', x, y, w, h);
+    R(ctx, 'rgba(255, 255, 255, 0.08)', x, y, w, h);
   }
 
-  // Estacas de madeira nos 4 cantos com fitas vermelhas
-  for (const [sx, sy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
-    R(ctx, '#78350f', sx - 5, sy - 18, 10, 24);
-    R(ctx, '#ef4444', sx + 5, sy - 16, 12, 6);
-  }
-
-  // Paletes de madeira/tijolos decorativos + placa central de Lote Disponível
+  // Pill monocromática legível em qualquer zoom ("Lote X · + Fundar")
   const cx = lote.x + (lote.w >> 1), cy = lote.y + (lote.h >> 1);
-  R(ctx, '#92400e', cx - 180, cy + 40, 64, 38);
-  R(ctx, '#b45309', cx - 176, cy + 34, 56, 32);
-  R(ctx, '#475569', cx + 120, cy + 44, 58, 34);
+  const esc = Math.min(3.1, Math.max(0.95, 1 / Math.max(0.28, zoom)));
+  const pw = 168 * esc;
+  const ph = 36 * esc;
+  const rad = 18 * esc;
+  const px = cx - pw / 2;
+  const py = cy - ph / 2;
 
-  // Placa urbana elegante no centro do terreno
-  R(ctx, 'rgba(0,0,0,0.28)', cx - 196, cy - 52, 400, 84);
-  R(ctx, '#18181b', cx - 200, cy - 58, 400, 84);
-  ctx.strokeStyle = focado ? '#facc15' : '#52525b';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(cx - 200, cy - 58, 400, 84);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = 14 * esc;
+  ctx.shadowOffsetY = 4 * esc;
 
-  ctx.fillStyle = '#facc15';
-  ctx.font = '700 18px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.beginPath();
+  ctx.roundRect(px, py, pw, ph, rad);
+  ctx.fillStyle = focado ? '#fafafa' : 'rgba(9, 9, 11, 0.90)';
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 1.4 * esc;
+  ctx.strokeStyle = focado ? '#ffffff' : 'rgba(255, 255, 255, 0.22)';
+  ctx.stroke();
+
+  ctx.fillStyle = focado ? '#09090b' : '#fafafa';
+  ctx.font = `600 ${Math.round(13 * esc)}px "Plus Jakarta Sans", system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText(`TERRENO URBANO · LOTE ${lote.idx + 1}`, cx, cy - 22);
-  ctx.fillStyle = '#e4e4e7';
-  ctx.font = '500 14px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Clique para fundar novo edifício de projeto', cx, cy + 6);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`Lote ${lote.idx + 1} · + Fundar`, cx, cy + 0.5 * esc);
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
 

@@ -1,7 +1,7 @@
 {
   "porta": 4760,
   "checkpointGit": false,
-  "prefixoCommit": "minkayni: ",
+  "prefixoCommit": "ayllu: ",
   "permitirEscritaApi": true,
   "orquestracao": {
     "tetoTokensPadrao": 0,
@@ -69,6 +69,16 @@
     "salvarArtefatosHistorico": true
   },
   "perfisCli": {
+    "agy": {
+      "comando": "agy",
+      "args": [
+        "-p",
+        "--mode",
+        "accept-edits"
+      ],
+      "modoPermissao": "accept-edits",
+      "descricao": "Antigravity / Gemini CLI com sessão local autenticada"
+    },
     "claude": {
       "comando": "claude",
       "args": [
@@ -101,6 +111,54 @@
       "modoPermissao": "auto_edit",
       "descricao": "Google Gemini CLI headless"
     },
+    "copilot": {
+      "comando": "copilot",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "GitHub Copilot CLI não-interativo"
+    },
+    "kimi": {
+      "comando": "kimi",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Kimi CLI não-interativo"
+    },
+    "cursor-agent": {
+      "comando": "cursor-agent",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Cursor CLI headless"
+    },
+    "grok": {
+      "comando": "grok",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Grok CLI"
+    },
+    "qwen": {
+      "comando": "qwen",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Qwen Code CLI"
+    },
+    "vibe": {
+      "comando": "vibe",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Mistral Vibe CLI"
+    },
     "aider": {
       "comando": "aider",
       "args": [
@@ -110,6 +168,136 @@
       ],
       "modoPermissao": "yes-always",
       "descricao": "Aider pair programming CLI"
+    },
+    "cline": {
+      "comando": "cline",
+      "args": [
+        "-y"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Cline autonomous coding CLI"
+    },
+    "opencode": {
+      "comando": "opencode",
+      "args": [
+        "run"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "OpenCode CLI"
+    },
+    "amp": {
+      "comando": "amp",
+      "args": [
+        "-x"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Sourcegraph Amp CLI"
+    },
+    "droid": {
+      "comando": "droid",
+      "args": [
+        "exec"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Factory Droid CLI"
+    },
+    "kiro-cli": {
+      "comando": "kiro-cli",
+      "args": [
+        "chat"
+      ],
+      "modoPermissao": "ask",
+      "descricao": "Kiro CLI coding agent"
+    },
+    "hermes": {
+      "comando": "hermes",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Hermes CLI"
+    },
+    "mimo": {
+      "comando": "mimo",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "ask",
+      "descricao": "MiMo Code CLI"
+    },
+    "goose": {
+      "comando": "goose",
+      "args": [
+        "run",
+        "-t"
+      ],
+      "modoPermissao": "ask",
+      "descricao": "Block Goose autonomous agent CLI"
+    },
+    "ollama": {
+      "comando": "ollama",
+      "args": [
+        "run",
+        "qwen2.5-coder:7b"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Runtime local de modelos abertos"
+    },
+    "cn": {
+      "comando": "cn",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Continue CLI"
+    },
+    "qodercli": {
+      "comando": "qodercli",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Qoder CLI"
+    },
+    "kilo": {
+      "comando": "kilo",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Kilo Code CLI"
+    },
+    "trae": {
+      "comando": "trae",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Trae Agent CLI"
+    },
+    "codebuff": {
+      "comando": "codebuff",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "CodeBuff CLI"
+    },
+    "roo": {
+      "comando": "roo",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "Roo Code CLI"
+    },
+    "deepseek": {
+      "comando": "deepseek",
+      "args": [
+        "-p"
+      ],
+      "modoPermissao": "padrao",
+      "descricao": "DeepSeek CLI"
     }
   },
   "notificacoes": {
@@ -229,5 +417,83 @@
       "global": false,
       "nativa": true
     }
-  ]
+  ],
+  "seguranca": {
+    "restringirPastaProjeto": true,
+    "bloquearDestrutivos": true,
+    "padroesBloqueados": [
+      "rm -rf /",
+      "rm -rf ~",
+      "git push --force",
+      "git push -f",
+      "drop database",
+      "drop table",
+      "mkfs",
+      ":(){"
+    ],
+    "aprovarComandosTerminal": false
+  },
+  "integracoes": {
+    "github": {
+      "metodo": "",
+      "email": "",
+      "usuario": "",
+      "org": "",
+      "host": "",
+      "token": ""
+    },
+    "gitlab": {
+      "metodo": "",
+      "email": "",
+      "usuario": "",
+      "org": "",
+      "host": "",
+      "token": ""
+    },
+    "bitbucket": {
+      "metodo": "",
+      "email": "",
+      "usuario": "",
+      "org": "",
+      "host": "",
+      "token": ""
+    },
+    "azure": {
+      "metodo": "",
+      "email": "",
+      "usuario": "",
+      "org": "",
+      "host": "",
+      "token": ""
+    },
+    "linear": {
+      "metodo": "",
+      "email": "",
+      "usuario": "",
+      "org": "",
+      "host": "",
+      "token": ""
+    }
+  },
+  "agentesConfig": {
+    "abrirComo": "chat",
+    "permissoesPadrao": "ask",
+    "hooksStatus": true,
+    "confiarPastaAuto": true,
+    "gerarTitulosAuto": true,
+    "cronometroCachePrompt": false,
+    "agentePadrao": "agy",
+    "preferencias": {
+      "agy": {
+        "modo": "chat",
+        "comando": "agy",
+        "modelo": "",
+        "effort": "",
+        "authMethod": "cli",
+        "extraArgs": [],
+        "permissoes": "herdar",
+        "env": {}
+      }
+    }
+  }
 }

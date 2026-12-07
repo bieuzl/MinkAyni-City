@@ -22,7 +22,7 @@ const entornoUrbano = criarCanvasEntornoUrbano();
 const ag = {};
 const alphaTelhado = {}; // projId -> 0..1
 let projetos = [], projetoAtivoId = '', modoVisaoCidade = false;
-let contas = {}, clisDetectadas = [], agentProfiles = {}, integracoesStatus = {}, iaConectada = false;
+let contas = {}, clisDetectadas = [], agentProfiles = {}, integracoesStatus = {}, iaConectada = false, versaoAtual = 'v1.7.0';
 const instalacaoCliEstado = {}; // cliId -> { estado, detalhe }
 let permDdAbertoId = ''; // 'global' | cliId
 let configServidor = { orquestracao: {}, simulacao: {}, ambiente: {}, confirmacoes: {}, fluxos: {}, perfisCli: {}, notificacoes: {}, aparencia: {}, sistema: {}, comandosRapidos: [] };
@@ -155,6 +155,7 @@ $('confirm-ok').onclick = () => { $('modal-confirm').style.display = 'none'; res
 function alternarSuperficie(qual, subPane = null, focarAgId = null) {
   const ehCfg = qual === 'config';
   $('aba-config').classList.toggle('aberta', ehCfg);
+  document.body.classList.toggle('config-aberta', ehCfg);
   $('tab-btn-campus').classList.toggle('ativa', !ehCfg);
   $('tab-btn-config').classList.toggle('ativa', ehCfg);
   if (ehCfg) {
@@ -170,7 +171,6 @@ function alternarSuperficie(qual, subPane = null, focarAgId = null) {
 
 $('tab-btn-campus').onclick = () => alternarSuperficie('campus');
 $('tab-btn-config').onclick = () => alternarSuperficie('config');
-$('btn-cfg').onclick = () => alternarSuperficie($('aba-config').classList.contains('aberta') ? 'campus' : 'config');
 $('btn-voltar-app').onclick = () => alternarSuperficie('campus');
 $('btn-fechar-config').onclick = () => alternarSuperficie('campus');
 
@@ -344,10 +344,13 @@ $('btn-salvar-manual').onclick = () => {
 // =========================================================================
 function conecta() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
-  ws.onopen = () => { $('st-pill').classList.remove('off'); $('st-txt').textContent = 'Conectado'; };
+  ws.onopen = () => {
+    $('st-dot')?.classList.remove('off');
+    if ($('ayllu-brand')) $('ayllu-brand').title = `Servidor local conectado · ${versaoAtual}`;
+  };
   ws.onclose = () => {
-    $('st-pill').classList.add('off');
-    $('st-txt').textContent = 'Reconectando';
+    $('st-dot')?.classList.add('off');
+    if ($('ayllu-brand')) $('ayllu-brand').title = 'Servidor desconectado · reconectando…';
     $('modal-rev').style.display = 'none';
     setTimeout(conecta, 2000);
   };
@@ -355,8 +358,9 @@ function conecta() {
     const m = JSON.parse(e.data);
     if (m.t === 'snap') {
       const primeiraVez = projetos.length === 0;
-      $('ver').textContent = m.versao || 'v1.3.0';
-      if ($('sobre-versao-lbl')) $('sobre-versao-lbl').textContent = m.versao || 'v1.3.0';
+      versaoAtual = m.versao || 'v1.7.0';
+      if ($('ayllu-brand')) $('ayllu-brand').title = `Servidor local conectado · ${versaoAtual}`;
+      if ($('sobre-versao-lbl')) $('sobre-versao-lbl').textContent = versaoAtual;
       iaConectada = Boolean(m.iaConectada);
       projetos = m.projetos || [];
       if (!projetoAtivoId || !projetos.some(p => p.id === projetoAtivoId)) {
@@ -411,10 +415,10 @@ function conecta() {
       }
       if (!m.projetoId || m.projetoId === projetoAtivoId) adicionarLinhaLog(m, true);
       if (m.tipo === 'ok') {
-        if (configServidor.notificacoes?.tarefaConcluida !== false) dispararNotificacao(`Entrega concluída · ${p?.nome || 'MinkAyni'}`, m.msg || 'Tarefa finalizada.');
+        if (configServidor.notificacoes?.tarefaConcluida !== false) dispararNotificacao(`Entrega concluída · ${p?.nome || 'Ayllu'}`, m.msg || 'Tarefa finalizada.');
         else beep(660, 0.08, 'triangle');
       } else if (m.msg?.includes('Bastão')) {
-        if (configServidor.notificacoes?.passagemBastao) dispararNotificacao(`Passagem de Bastão · ${p?.nome || 'MinkAyni'}`, m.msg);
+        if (configServidor.notificacoes?.passagemBastao) dispararNotificacao(`Passagem de Bastão · ${p?.nome || 'Ayllu'}`, m.msg);
         else { beep(440, 0.07, 'square'); setTimeout(() => beep(660, 0.11, 'triangle'), 85); }
       }
     } else if (m.t === 'passagem') {
@@ -553,14 +557,14 @@ function sincronizarSeletorProjetosTopbar() {
   if (!projetos.length) {
     const op = document.createElement('option');
     op.value = '';
-    op.textContent = 'Nenhum projeto (6 lotes livres)';
+    op.textContent = '6 lotes livres';
     sel.append(op);
     return;
   }
   for (const p of projetos) {
     const op = document.createElement('option');
     op.value = p.id;
-    const tagTrab = p.trabalhandoQtd > 0 ? ` (${p.trabalhandoQtd} ativos)` : '';
+    const tagTrab = p.trabalhandoQtd > 0 ? ` (${p.trabalhandoQtd})` : '';
     op.textContent = `${p.nome}${tagTrab}`;
     if (p.id === projetoAtivoId) op.selected = true;
     sel.append(op);
@@ -606,18 +610,32 @@ function sincronizarContextoProjetoUI() {
   renderizarLogs();
 }
 
+function atualizarEstadoCaixaComando() {
+  const p = projetoAtivo();
+  const rodando = Boolean(p && ((p.trabalhandoQtd > 0) || (p.filaTamanho > 0) || p.revisaoAtiva));
+  const podeEnviar = Boolean(p && iaConectada);
+  if ($('env')) $('env').disabled = !podeEnviar;
+  if ($('par')) $('par').style.display = rodando ? 'inline-flex' : 'none';
+  if ($('cmd-aviso-pronto')) {
+    if (!p) $('cmd-aviso-pronto').textContent = 'Funde um projeto local para enviar';
+    else if (!iaConectada) $('cmd-aviso-pronto').textContent = 'Conecte uma IA em Agentes para enviar';
+    else $('cmd-aviso-pronto').textContent = '';
+  }
+}
+
 function atualizarTopbarCidade() {
   const todosAg = Object.values(ag);
   const trab = todosAg.filter(a => a.estado === 'trabalhando').length;
-  const dorm = todosAg.filter(a => a.estado === 'dormindo').length;
   const prec = projetos.reduce((s, p) => s + (p.precisamDeVoce || 0), 0);
-  $('k-salas').textContent = projetos.length;
-  $('k-agentes').textContent = todosAg.length;
-  $('k-trab').textContent = trab;
-  $('k-dorm').textContent = dorm;
-  $('k-prec').textContent = prec;
-  $('box-trab').classList.toggle('ativo', trab > 0);
-  $('box-prec').classList.toggle('alerta', prec > 0);
+  if ($('k-resumo-cidade')) {
+    $('k-resumo-cidade').textContent = `${projetos.length} ${projetos.length === 1 ? 'prédio' : 'prédios'} · ${todosAg.length} ${todosAg.length === 1 ? 'agente' : 'agentes'}`;
+  }
+  if ($('k-trab')) $('k-trab').textContent = trab;
+  if ($('box-trab')) $('box-trab').style.display = trab > 0 ? 'inline-flex' : 'none';
+  if ($('k-prec')) $('k-prec').textContent = prec;
+  if ($('box-prec')) $('box-prec').style.display = prec > 0 ? 'inline-flex' : 'none';
+  if ($('btn-arqs')) $('btn-arqs').style.display = projetos.length > 0 ? 'inline-grid' : 'none';
+  atualizarEstadoCaixaComando();
 }
 
 // Abrir Modal de Construção em Lote Livre
@@ -680,20 +698,23 @@ function renderizarContasTopbar() {
   const lista = Object.values(contas);
   const prontas = lista.filter(c => c.pronta);
   const dots = prontas.length
-    ? prontas.slice(0, 6).map(c => `<i style="background:${esc(c.cor || '#34d399')}"></i>`).join('')
+    ? '<i style="background:#34d399"></i>'
     : '<i style="background:#f59e0b"></i>';
   const lbl = prontas.length
-    ? `${prontas.length} ${prontas.length === 1 ? 'IA conectada' : 'IAs conectadas'}`
-    : 'Sem IA conectada';
+    ? `${prontas.length} ${prontas.length === 1 ? 'IA' : 'IAs'}`
+    : 'Sem IA';
   bar.innerHTML = `
-    <button class="ias-summary-pill" id="btn-topbar-ias" type="button" title="Ver ou conectar contas de IA">
+    <button class="ias-summary-pill" id="btn-topbar-ias" type="button" title="${prontas.length ? 'Ver contas de IA conectadas' : 'Conectar IA em Agentes'}">
       <span class="ias-dots">${dots}</span>
       <span>${lbl}</span>
-      ${icone('chevronDown', 12)}
     </button>
   `;
   $('btn-topbar-ias').onclick = e => {
     e.stopPropagation();
+    if (!lista.length) {
+      alternarSuperficie('config', 'pane-motores');
+      return;
+    }
     const pop = $('pop-topbar-ias');
     if (!pop) return;
     const abrir = !pop.classList.contains('aberto');
@@ -788,9 +809,29 @@ function iconePorStatusTipo(tipo) {
 
 function renderizarSidebar() {
   const cont = $('lista-salas');
+  const buscaBox = $('esq-busca-box');
+  const filtrosBar = $('filtros-bar');
   cont.innerHTML = '';
   const p = projetoAtivo();
-  if (!p) return;
+  if (!p) {
+    if (buscaBox) buscaBox.style.display = 'none';
+    if (filtrosBar) filtrosBar.style.display = 'none';
+    cont.innerHTML = `
+      <div class="esq-empty">
+        <b>Cidade pronta</b>
+        <p>Funde um projeto local em um dos lotes para montar sua equipe.</p>
+        <div class="esq-empty-actions">
+          <button class="cfg-btn-primary" type="button" id="btn-esq-fundar">${icone('plus', 13)} Fundar projeto</button>
+          <button class="cfg-btn" type="button" id="btn-esq-agentes">Configurar agentes</button>
+        </div>
+      </div>
+    `;
+    cont.querySelector('#btn-esq-fundar')?.addEventListener('click', () => abrirModalConstruirLote(0));
+    cont.querySelector('#btn-esq-agentes')?.addEventListener('click', () => alternarSuperficie('config', 'pane-motores'));
+    return;
+  }
+  if (buscaBox) buscaBox.style.display = '';
+  if (filtrosBar) filtrosBar.style.display = '';
   const q = termoBusca.toLowerCase().trim();
   const salasOrd = [...(p.salas || [])].sort((a, b) => (a.id === 'presidencia' ? -1 : b.id === 'presidencia' ? 1 : 0));
 
@@ -894,6 +935,7 @@ function renderizarLogs() {
   el.innerHTML = '';
   const p = projetoAtivo();
   const lista = p?.logs || [];
+  if ($('ativ-count-lbl')) $('ativ-count-lbl').textContent = lista.length ? `(${lista.length})` : '';
   if (!lista.length) {
     el.innerHTML = '<div style="padding:18px 12px;text-align:center;font-size:12px;color:var(--mt)">Nenhuma atividade registrada ainda.</div>';
     return;
@@ -1001,7 +1043,7 @@ function inicializarRascunhoConfig() {
     porta: configServidor.porta || 4760,
     pasta: p?.pasta || configServidor.pasta || './projeto',
     checkpointGit: Boolean(p?.checkpointGit ?? configServidor.checkpointGit),
-    prefixoCommit: configServidor.prefixoCommit || 'minkayni: ',
+    prefixoCommit: configServidor.prefixoCommit || 'ayllu: ',
     permitirEscritaApi: configServidor.permitirEscritaApi !== false,
     orquestracao: structuredClone(configServidor.orquestracao || {}),
     simulacao: structuredClone(configServidor.simulacao || {}),
@@ -1152,7 +1194,7 @@ function renderizarChecklist() {
     <div class="inicio-hero-top">
       <div>
         <div style="font-size:15px;font-weight:650;color:#fafafa">${concluidos} de ${itens.length} concluídos</div>
-        <div style="font-size:12px;color:var(--cfg-sub);margin-top:2px">${concluidos === itens.length ? 'Cidade 100% pronta para operação em paralelo.' : 'Complete os passos abaixo para extrair o máximo do MinkAyni.'}</div>
+        <div style="font-size:12px;color:var(--cfg-sub);margin-top:2px">${concluidos === itens.length ? 'Cidade 100% pronta para operação em paralelo.' : 'Complete os passos abaixo para extrair o máximo do Ayllu.'}</div>
       </div>
       <span class="st-tag ${concluidos === itens.length ? 'ok' : ''} mono">${pct}%</span>
     </div>
@@ -1267,7 +1309,7 @@ function preencherCamposFixos() {
   $('ws-pasta-desc').textContent = pSel ? `Edifício selecionado (${pSel.nome}): ${pSel.pasta}` : 'Nenhum projeto selecionado ainda';
   $('ws-escrita').checked = rascunho.permitirEscritaApi !== false;
   $('ws-git').checked = Boolean(rascunho.checkpointGit);
-  $('ws-prefixo').value = rascunho.prefixoCommit || 'minkayni: ';
+  $('ws-prefixo').value = rascunho.prefixoCommit || 'ayllu: ';
 
   $('orq-prompter').checked = o.usarPrompter !== false;
   $('orq-revisao').checked = o.revisaoPadrao !== false;
@@ -1353,7 +1395,7 @@ function coletarCamposFixosNoRascunho() {
   rascunho.pasta = $('ws-pasta').value.trim() || './projeto';
   rascunho.permitirEscritaApi = $('ws-escrita').checked;
   rascunho.checkpointGit = $('ws-git').checked;
-  rascunho.prefixoCommit = $('ws-prefixo').value || 'minkayni: ';
+  rascunho.prefixoCommit = $('ws-prefixo').value || 'ayllu: ';
 
   o.usarPrompter = $('orq-prompter').checked;
   o.revisaoPadrao = $('orq-revisao').checked;
@@ -4064,7 +4106,7 @@ $('btn-export-json')?.addEventListener('click', () => {
   coletarCamposFixosNoRascunho();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(rascunho, null, 2)], { type: 'application/json' }));
-  a.download = 'minkayni-city-backup.json';
+  a.download = 'ayllu-backup.json';
   a.click();
 });
 $('inp-import-json')?.addEventListener('change', async e => {
@@ -4145,7 +4187,7 @@ function atualizarPermissaoNotifUI() {
 
 $('btn-ouvir-som')?.addEventListener('click', () => tocarChime($('ntf-som')?.value || 'triunfo', true));
 $('btn-testar-notif')?.addEventListener('click', () => {
-  dispararNotificacao('MinkAyni · Notificação de Teste', 'Os alertas da Cidade e o timbre sonoro selecionado estão ativos.', true);
+  dispararNotificacao('Ayllu · Notificação de Teste', 'Os alertas da Cidade e o timbre sonoro selecionado estão ativos.', true);
 });
 
 // Comandos Rápidos (Settings + Campus Dock)
@@ -4392,7 +4434,7 @@ $('btn-mob-copiar-ip')?.addEventListener('click', async () => {
 $('btn-verificar-updates')?.addEventListener('click', () => {
   const btn = $('btn-verificar-updates');
   const st = $('sobre-status-txt');
-  const verAtual = $('ver')?.textContent || 'v1.3.0';
+  const verAtual = versaoAtual || 'v1.7.0';
   if (btn) btn.disabled = true;
   if (st) st.textContent = 'Verificando versão local…';
   setTimeout(() => {
@@ -5060,7 +5102,7 @@ function renderizarPopoverRecursos() {
     const lanStr = `${d.ipLan || ipLan}:${p0.porta}`;
     body.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 4px;font-size:12px">
-        <span>MinkAyni Server</span>
+        <span>Ayllu Server</span>
         <span class="st-tag ok mono">:${esc(p0.porta)}</span>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 4px;font-size:12px;color:var(--cfg-sub)">
@@ -5138,7 +5180,7 @@ document.addEventListener('click', e => {
 let termAbaAtiva = 'console', termTabSeq = 1;
 const termHistorico = {
   console: [
-    'MinkAyni Console v0.6.0 · conectado em 127.0.0.1:4760',
+    `Ayllu Console · conectado em 127.0.0.1:4760`,
     'Digite "help" para listar comandos locais ou "run <pedido>" para despachar ao Diretor Geral.'
   ],
   cli: [
@@ -5156,7 +5198,7 @@ function renderizarSessoesTerminal() {
     row.className = 'term-sess-row';
     row.innerHTML = `
       <span class="term-dot-on" style="background:${p.trabalhandoQtd > 0 ? '#34d399' : '#71717a'}"></span>
-      <span class="mono" style="color:var(--cfg-tx);min-width:160px">minkayni/${esc(p.id)}</span>
+      <span class="mono" style="color:var(--cfg-tx);min-width:160px">ayllu/${esc(p.id)}</span>
       <span class="mono" style="color:var(--cfg-muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.pasta)} · ${p.trabalhandoQtd > 0 ? `${p.trabalhandoQtd} ativo(s)` : 'pronto'}</span>
       <button class="sb-btn" type="button" title="Abrir console neste edifício">${icone('terminal', 12)}</button>
     `;
@@ -5200,7 +5242,7 @@ function renderizarSaidaTerminal() {
     out.innerHTML = ansiParaHtmlSeguro((termHistorico[termAbaAtiva] || []).join('\n'));
   }
   out.scrollTop = out.scrollHeight;
-  if ($('term-prompt-lbl')) $('term-prompt-lbl').textContent = `minkayni@${projetoAtivo()?.id || 'cidade'} $`;
+  if ($('term-prompt-lbl')) $('term-prompt-lbl').textContent = `ayllu@${projetoAtivo()?.id || 'cidade'} $`;
 }
 
 // Redimensionamento suave por arrasto da gaveta de Terminal
@@ -5661,7 +5703,9 @@ function renderizarMinimapa(t) {
   miniCtx.strokeStyle = '#fde047';
   miniCtx.lineWidth = 1.2;
   miniCtx.strokeRect(vx, vy, vw, vh);
-  $('mini-zoom-lbl').textContent = `${Math.round(cam.z * 100)}%`;
+  const pctZoom = `${Math.round(cam.z * 100)}%`;
+  if ($('mini-zoom-lbl')) $('mini-zoom-lbl').textContent = pctZoom;
+  if ($('top-zoom-pct')) $('top-zoom-pct').textContent = pctZoom;
 }
 
 miniCanvas.addEventListener('click', e => {
@@ -5710,7 +5754,7 @@ function tick(t) {
     for (const lt of LOTES_CIDADE) {
       const proj = projetos.find(x => x.lote === lt.idx);
       if (!proj) {
-        desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx);
+        desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx, cam.z);
         continue;
       }
 
@@ -5861,17 +5905,75 @@ $('btn-zout').onclick = () => {
   cam.z = novoZ;
   limitarCamera();
 };
-$('btn-foco-cmd').onclick = () => { alternarSuperficie('campus'); $('t').focus(); };
+$('btn-foco-cmd').onclick = () => {
+  if (!projetoAtivo()) {
+    alternarSuperficie('campus');
+    abrirModalConstruirLote(0);
+    return;
+  }
+  if (!iaConectada) {
+    alternarSuperficie('config', 'pane-motores');
+    return;
+  }
+  alternarSuperficie('campus');
+  $('t')?.focus();
+};
 $('btn-som').onclick = () => {
   somAtivo = !somAtivo;
   $('btn-som').innerHTML = icone(somAtivo ? 'volumeOn' : 'volumeOff', 14);
   if (somAtivo) beep(660, 0.08, 'triangle');
 };
-$('btn-toggle-esq').onclick = () => {
+function definirSidebarEsqRecolhida(recolher) {
   const p = $('painel-esq');
-  p.classList.toggle('recolhido');
-  $('btn-toggle-esq').innerHTML = icone(p.classList.contains('recolhido') ? 'chevronRight' : 'chevronLeft', 14);
-};
+  const btnReabrir = $('btn-reabrir-esq');
+  if (!p) return;
+  p.classList.toggle('recolhido', Boolean(recolher));
+  document.body.classList.toggle('esq-recolhido', Boolean(recolher));
+  if (btnReabrir) btnReabrir.style.display = recolher ? 'grid' : 'none';
+}
+$('btn-toggle-esq').onclick = () => definirSidebarEsqRecolhida(true);
+$('btn-reabrir-esq')?.addEventListener('click', () => definirSidebarEsqRecolhida(false));
+
+function ajustarAlturaPromptDiretor() {
+  const ta = $('t');
+  const card = $('painel-cmd');
+  if (!ta || !card) return;
+  if (card.classList.contains('expandido')) {
+    ta.style.height = '';
+    return;
+  }
+  ta.style.height = '48px';
+  const nova = Math.min(280, Math.max(48, ta.scrollHeight));
+  ta.style.height = `${nova}px`;
+}
+
+function alternarExpandirPrompt(forcar = null) {
+  const card = $('painel-cmd');
+  const bg = $('cmd-backdrop');
+  const btn = $('btn-cmd-expandir');
+  if (!card) return;
+  const abrir = forcar !== null ? Boolean(forcar) : !card.classList.contains('expandido');
+  card.classList.toggle('expandido', abrir);
+  document.body.classList.toggle('cmd-expandido', abrir);
+  bg?.classList.toggle('aberto', abrir);
+  if (btn) {
+    btn.title = abrir ? 'Restaurar tamanho' : 'Expandir editor';
+    btn.innerHTML = abrir
+      ? '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h4V2M6 10H2v4M14 2l-4 4M2 14l4-4"/></svg>'
+      : '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>';
+  }
+  ajustarAlturaPromptDiretor();
+  if (abrir) $('t')?.focus();
+}
+
+$('t')?.addEventListener('input', ajustarAlturaPromptDiretor);
+$('btn-cmd-expandir')?.addEventListener('click', () => alternarExpandirPrompt());
+$('cmd-backdrop')?.addEventListener('click', () => alternarExpandirPrompt(false));
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('painel-cmd')?.classList.contains('expandido')) {
+    alternarExpandirPrompt(false);
+  }
+});
 $('ativ-toggle').onclick = () => {
   const p = $('painel-ativ');
   p.classList.toggle('minimizado');
@@ -5920,6 +6022,8 @@ const enviarPedido = async () => {
     agenteAlvo: agenteAlvoDireto
   });
   $('t').value = '';
+  ajustarAlturaPromptDiretor();
+  if ($('painel-cmd')?.classList.contains('expandido')) alternarExpandirPrompt(false);
   agenteAlvoDireto = '';
   $('cmd-titulo-txt').textContent = `${projetoAtivo()?.nome || ''} · Diretor Geral`;
 };
