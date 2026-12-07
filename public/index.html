@@ -27,7 +27,7 @@
         <div class="brand-title">MinkAyni</div>
         <div class="brand-sub">
           <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v1.1.0</span>
+          <span id="ver" class="mono">v1.2.0</span>
         </div>
       </div>
     </div>
@@ -233,7 +233,7 @@
           <button class="cfg-nav-item" data-pane="pane-mcps" type="button">
             <span data-ico="plug" data-sz="15"></span>
             <span class="nav-lbl">MCPs</span>
-            <span class="cfg-nav-count" id="nav-mcp-count">0</span>
+            <span class="cfg-nav-count" id="nav-mcp-count" style="display:none"></span>
           </button>
 
           <div class="cfg-nav-group-title">PROJETOS & CÓDIGO</div>
@@ -368,7 +368,7 @@
                     <h3 class="cfg-sec-title">CLIs de IA</h3>
                     <button class="cfg-btn" id="btn-rescan-clis" type="button"><span data-ico="refresh" data-sz="13"></span> Re-escanear</button>
                   </div>
-                  <div class="cfg-group" id="cli-ia-group"></div>
+                  <div id="cli-ia-group"></div>
                 </div>
 
                 <div class="cfg-sec-wrap">
@@ -639,7 +639,7 @@
               </div>
             </div>
 
-            <!-- PANE 5: MCPs (NOVA TELA FUNCIONAL) -->
+            <!-- PANE 5: MCPs -->
             <div class="cfg-pane" id="pane-mcps" data-titulo="MCPs">
               <div class="cfg-pane-banner-busca">MCPs</div>
               <div class="cfg-page-head">
@@ -647,10 +647,18 @@
                   <h2>MCPs</h2>
                   <p>Servidores Model Context Protocol persistidos no config.json, exportados em .minkayni/mcps.json e injetados nos agentes compatíveis.</p>
                 </div>
-                <button class="cfg-btn-primary" id="btn-novo-mcp" type="button"><span data-ico="plus" data-sz="13"></span> Adicionar MCP</button>
+                <button class="cfg-btn-primary" id="btn-novo-mcp" type="button"><span data-ico="plus" data-sz="13"></span> MCP personalizado</button>
               </div>
 
-              <div class="mcp-list" id="mcp-lista-box"></div>
+              <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Ativos no sistema (<span id="mcp-ativos-qtd">0</span>)</h3></div>
+                <div class="mcp-list" id="mcp-lista-box"></div>
+              </div>
+
+              <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Catálogo disponível para ativar</h3></div>
+                <div class="mcp-list" id="mcp-catalogo-box"></div>
+              </div>
             </div>
 
             <!-- PANE 6: PROJETOS (Unifica os 6 Lotes + Edição Inline + Worktrees) -->
@@ -1240,11 +1248,10 @@
     <!-- Barra de Status Inferior (26px) -->
     <footer id="cfg-statusbar">
       <div class="sb-side">
-        <button class="sb-btn" id="sb-btn-uso" type="button" title="Ver uso detalhado das contas">
-          <span id="sb-uso-contas">Sem IA conectada</span>
+        <button class="sb-btn" id="sb-btn-uso" type="button" title="Ver status e uso detalhado das contas de IA">
+          <span id="sb-uso-contas"><i class="sb-dot-warn"></i> Sem IA conectada</span>
         </button>
-        <span class="sb-sep" id="sb-sep-uso"></span>
-        <span class="sb-item" id="sb-aviso-modo"><i class="sb-dot-warn" id="sb-ia-dot"></i> Sem IA conectada</span>
+        <span class="sb-sep"></span>
         <button class="sb-btn" id="sb-btn-refresh" type="button" title="Reescanear CLIs instaladas">
           <span data-ico="refresh" data-sz="12"></span>
         </button>

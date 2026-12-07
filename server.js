@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.1.0';
+const VERSAO = 'v1.2.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -40,10 +40,15 @@ const DEFAULTS_FLUXOS = {
 };
 
 const DEFAULTS_PERFIS_CLI = {
+  agy: { comando: 'agy', args: ['-p', '--mode', 'accept-edits'], modoPermissao: 'accept-edits', descricao: 'Antigravity / Gemini CLI com sessão local autenticada' },
+  gemini: { comando: 'gemini', args: ['-p', '--approval-mode', 'auto_edit'], modoPermissao: 'auto_edit', descricao: 'Google Gemini CLI headless' },
   claude: { comando: 'claude', args: ['-p', '--permission-mode', 'acceptEdits'], modoPermissao: 'acceptEdits', descricao: 'Anthropic Claude Code headless' },
   codex: { comando: 'codex', args: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], modoPermissao: 'workspace-write', descricao: 'OpenAI Codex CLI não-interativo' },
-  gemini: { comando: 'gemini', args: ['-p', '--approval-mode', 'auto_edit'], modoPermissao: 'auto_edit', descricao: 'Google Gemini CLI headless' },
-  aider: { comando: 'aider', args: ['--yes-always', '--no-pretty', '--message'], modoPermissao: 'yes-always', descricao: 'Aider pair programming CLI' }
+  copilot: { comando: 'copilot', args: ['-p'], modoPermissao: 'padrao', descricao: 'GitHub Copilot CLI não-interativo' },
+  kimi: { comando: 'kimi', args: ['-p'], modoPermissao: 'padrao', descricao: 'Kimi CLI não-interativo' },
+  aider: { comando: 'aider', args: ['--yes-always', '--no-pretty', '--message'], modoPermissao: 'yes-always', descricao: 'Aider pair programming CLI' },
+  opencode: { comando: 'opencode', args: ['run'], modoPermissao: 'padrao', descricao: 'OpenCode CLI' },
+  grok: { comando: 'grok', args: ['-p'], modoPermissao: 'padrao', descricao: 'Grok CLI' }
 };
 
 const EDITORES_VALIDOS = new Set(['vscode', 'cursor', 'zed', 'finder', 'terminal']);
@@ -63,10 +68,15 @@ const DIRETRIZES_SETOR = {
 const MOTORES_SISTEMA_BLOQUEADOS = new Set(['git', 'gh', 'node', 'code', 'cursor', 'zed']);
 
 const CATALOGO_CLIS = [
+  { id: 'agy', nome: 'Antigravity (Gemini)', comando: 'agy', categoria: 'agente-cli', installCmd: 'Instale o app Antigravity e habilite o comando agy no PATH', presetArgs: ['-p', '--mode', 'accept-edits'], descricao: 'Antigravity / Gemini CLI com sessão local autenticada' },
+  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', installCmd: 'npm i -g @google/gemini-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
   { id: 'claude', nome: 'Claude Code', comando: 'claude', categoria: 'agente-cli', installCmd: 'npm i -g @anthropic-ai/claude-code', presetArgs: ['-p', '--permission-mode', 'acceptEdits'], descricao: 'Anthropic Claude Code headless' },
   { id: 'codex', nome: 'OpenAI Codex', comando: 'codex', categoria: 'agente-cli', installCmd: 'npm i -g @openai/codex', presetArgs: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], descricao: 'OpenAI Codex CLI não-interativo' },
-  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', installCmd: 'npm i -g @google/gemini-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
+  { id: 'copilot', nome: 'GitHub Copilot CLI', comando: 'copilot', categoria: 'agente-cli', installCmd: 'brew install copilot-cli', presetArgs: ['-p'], descricao: 'GitHub Copilot CLI oficial no terminal' },
+  { id: 'kimi', nome: 'Kimi CLI', comando: 'kimi', categoria: 'agente-cli', installCmd: 'brew install kimi-cli', presetArgs: ['-p'], descricao: 'Kimi CLI para agentes de código' },
   { id: 'aider', nome: 'Aider', comando: 'aider', categoria: 'agente-cli', installCmd: 'pip install aider-chat', presetArgs: ['--yes-always', '--no-pretty', '--message'], descricao: 'Aider pair programming CLI' },
+  { id: 'opencode', nome: 'OpenCode', comando: 'opencode', categoria: 'agente-cli', installCmd: 'curl -fsSL https://opencode.ai/install | bash', presetArgs: ['run'], descricao: 'OpenCode CLI open-source' },
+  { id: 'grok', nome: 'Grok CLI', comando: 'grok', categoria: 'agente-cli', installCmd: 'npm i -g @vibe-kit/grok-cli', presetArgs: ['-p'], descricao: 'Grok CLI para desenvolvimento' },
   { id: 'ollama', nome: 'Ollama', comando: 'ollama', categoria: 'agente-cli', installCmd: 'brew install ollama', presetArgs: ['run', 'qwen2.5-coder:7b'], descricao: 'Runtime local de modelos abertos' },
   { id: 'git', nome: 'Git', comando: 'git', categoria: 'sistema', presetArgs: [], descricao: 'Controle de versão e isolamento por worktrees' },
   { id: 'gh', nome: 'GitHub CLI', comando: 'gh', categoria: 'sistema', presetArgs: [], descricao: 'Automação de PRs e repositórios' },
@@ -599,7 +609,7 @@ function contaEstaPronta(c) {
     return Boolean(procurarBinarioNoSistema(cmd));
   }
   if (c.adapter === 'gemini' || c.adapter === 'openai') {
-    return Boolean(c.chaveEnv && process.env[c.chaveEnv]);
+    return Boolean((c.apiKey && String(c.apiKey).trim()) || (c.chaveEnv && process.env[c.chaveEnv]));
   }
   if (c.adapter === 'ollama') {
     return Boolean(c.url && c.modelo);
@@ -833,14 +843,19 @@ function obterDiretoriosPath() {
     ? [
         process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
         process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Antigravity', 'bin') : '',
         process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps') : '',
         HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.antigravity', 'bin') : '',
         HOME_DIR ? path.join(HOME_DIR, '.cargo', 'bin') : '',
         HOME_DIR ? path.join(HOME_DIR, '.bun', 'bin') : ''
       ].filter(Boolean)
     : [
         '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin',
         HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.antigravity', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.gemini', 'antigravity', 'bin') : '',
+        '/Applications/Antigravity.app/Contents/Resources/app/bin',
         HOME_DIR ? path.join(HOME_DIR, '.npm-global', 'bin') : '',
         HOME_DIR ? path.join(HOME_DIR, '.volta', 'bin') : '',
         HOME_DIR ? path.join(HOME_DIR, '.asdf', 'shims') : '',
@@ -1024,10 +1039,11 @@ function serializarProjeto(rt) {
 const snap = () => {
   const projs = [...PROJETOS.values()].sort((a, b) => a.lote - b.lote).map(serializarProjeto);
   const primeiro = projs[0] || {};
-  const contasSnap = Object.values(CONTAS).map(c => ({
+  const contasSnap = Object.values(CONTAS).map(({ apiKey, ...c }) => ({
     ...c,
-    chaveDefinida: c.chaveEnv ? Boolean(process.env[c.chaveEnv]) : true,
-    pronta: contaEstaPronta(c)
+    temApiKeyLocal: Boolean(apiKey && String(apiKey).trim()),
+    chaveDefinida: Boolean((apiKey && String(apiKey).trim()) || (c.chaveEnv ? Boolean(process.env[c.chaveEnv]) : true)),
+    pronta: contaEstaPronta({ ...c, apiKey })
   }));
   const iaConectada = contasSnap.some(c => c.pronta);
   send({
@@ -1174,12 +1190,17 @@ const cfgEfetiva = a => {
     partes.push(DIRETRIZES_SETOR[a.sala]);
   }
   const promptSis = partes.join('\n\n');
+  const adEf = a.adapter || c.adapter || '';
+  const urlPadrao = adEf === 'gemini'
+    ? 'https://generativelanguage.googleapis.com/v1beta'
+    : (adEf === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434');
   return {
     contaId: c.id || a.conta || '',
-    adapter: a.adapter || c.adapter || '',
+    adapter: adEf,
     modelo: a.modelo || c.modelo || '',
-    chaveEnv: a.chaveEnv || c.chaveEnv || 'GEMINI_API_KEY',
-    url: a.url || c.url || 'http://localhost:11434',
+    chaveEnv: a.chaveEnv || c.chaveEnv || (adEf === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY'),
+    apiKey: String(a.apiKey || c.apiKey || '').trim(),
+    url: a.url || c.url || urlPadrao,
     comando: a.comando || c.comando || '',
     args: a.args || c.args || [],
     temperatura: a.temperatura ?? c.temperatura ?? 0.3,
@@ -1191,36 +1212,41 @@ const cfgEfetiva = a => {
 
 const ad = {
   async gemini(a, p, sig, ef) {
-    const chave = process.env[ef.chaveEnv];
-    if (!chave) throw new Error(`Variável ${ef.chaveEnv} ausente no ambiente`);
+    const chave = String(ef.apiKey || (ef.chaveEnv ? process.env[ef.chaveEnv] : '') || '').trim();
+    if (!chave) throw new Error(`Chave ausente: cole sua API Key na conta ou defina ${ef.chaveEnv || 'GEMINI_API_KEY'} no ambiente`);
+    const modelo = (ef.modelo || 'gemini-2.5-flash').trim();
+    const baseRaw = String(ef.url || '').trim();
+    const base = (baseRaw && /^https?:\/\//i.test(baseRaw) && !baseRaw.includes('localhost:11434')
+      ? baseRaw
+      : 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
     const body = {
       contents: [{ parts: [{ text: p }] }],
       generationConfig: { temperature: Number(ef.temperatura ?? 0.3), maxOutputTokens: Number(ef.maxTokens ?? 8192) }
     };
     if (ef.promptSistema) body.systemInstruction = { parts: [{ text: ef.promptSistema }] };
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${ef.modelo}:generateContent`, {
+    const r = await fetch(`${base}/models/${encodeURIComponent(modelo)}:generateContent`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': chave },
       body: JSON.stringify(body), signal: sig
     });
     if (r.status === 429) throw new Limite();
-    if (!r.ok) throw new Error('Gemini HTTP ' + r.status);
-    const j = await r.json();
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message ? `Gemini (${r.status}): ${j.error.message}` : `Gemini HTTP ${r.status}`);
     return { texto: j.candidates?.[0]?.content?.parts?.map(x => x.text).join('') ?? '', tokens: j.usageMetadata?.totalTokenCount ?? Math.ceil(p.length / 4) };
   },
   async openai(a, p, sig, ef) {
-    const chave = process.env[ef.chaveEnv] || '';
-    const base = (ef.url || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const chave = String(ef.apiKey || (ef.chaveEnv ? process.env[ef.chaveEnv] : '') || '').trim();
+    const base = (ef.url && !ef.url.includes('localhost:11434') ? ef.url : 'https://api.openai.com/v1').replace(/\/+$/, '');
     const msgs = ef.promptSistema ? [{ role: 'system', content: ef.promptSistema }, { role: 'user', content: p }] : [{ role: 'user', content: p }];
     const headers = { 'content-type': 'application/json' };
     if (chave) headers.authorization = `Bearer ${chave}`;
     const r = await fetch(`${base}/chat/completions`, {
       method: 'POST', headers,
-      body: JSON.stringify({ model: ef.modelo, messages: msgs, temperature: Number(ef.temperatura ?? 0.3), max_tokens: Number(ef.maxTokens ?? 4096) }),
+      body: JSON.stringify({ model: ef.modelo || 'gpt-4o-mini', messages: msgs, temperature: Number(ef.temperatura ?? 0.3), max_tokens: Number(ef.maxTokens ?? 4096) }),
       signal: sig
     });
     if (r.status === 429) throw new Limite();
-    if (!r.ok) throw new Error('OpenAI HTTP ' + r.status);
-    const j = await r.json();
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message ? `OpenAI (${r.status}): ${j.error.message}` : `OpenAI HTTP ${r.status}`);
     return { texto: j.choices?.[0]?.message?.content ?? '', tokens: j.usage?.total_tokens ?? Math.ceil(p.length / 4) };
   },
   async ollama(a, p, sig, ef) {
@@ -1742,7 +1768,14 @@ wss.on('connection', ws => {
         if (nc.seguranca && typeof nc.seguranca === 'object') cfg.seguranca = normalizarSeguranca(nc.seguranca);
         cfg.contas = (Array.isArray(nc.contas) ? nc.contas : [])
           .filter(c => c && c.adapter && c.adapter !== 'demo')
-          .filter(c => !(c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())));
+          .filter(c => !(c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())))
+          .map(c => {
+            const ant = CONTAS[c.id];
+            const { temApiKeyLocal, chaveDefinida, pronta, limparApiKey, ...limpo } = c;
+            if (limparApiKey) limpo.apiKey = '';
+            else if (!limpo.apiKey && ant?.apiKey) limpo.apiKey = ant.apiKey;
+            return limpo;
+          });
 
         if (nc.projetoEditadoId && Array.isArray(nc.agentes)) {
           const pAlvo = cfg.projetos.find(p => p.id === nc.projetoEditadoId);
@@ -1764,14 +1797,40 @@ wss.on('connection', ws => {
         ws.send(JSON.stringify({ t: 'configSalva', ok: false, erro: err.message }));
       }
     } else if (d.t === 'testarConta' && d.conta) {
-      const c = d.conta, ini = Date.now(), ctrl = new AbortController();
+      const cRaw = d.conta;
+      const c = { ...cRaw, apiKey: String(cRaw.apiKey || CONTAS[cRaw.id]?.apiKey || '').trim() };
+      const ini = Date.now(), ctrl = new AbortController();
       const tmr = setTimeout(() => ctrl.abort(new Error('Timeout (15s)')), 15000);
       try {
-        const fn = ad[c.adapter];
-        if (!fn) throw new Error('Adaptador inválido. Escolha CLI Local, Gemini, OpenAI ou Ollama.');
-        const r = await fn({ nome: 'Teste', papel: 'codador' }, 'Responda apenas: CONECTADO', ctrl.signal, c, ROOT);
-        clearTimeout(tmr);
-        ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: r.texto.trim().slice(0, 140) }));
+        if (c.adapter === 'cli') {
+          const cmd = String(c.comando || '').trim();
+          if (!cmd || MOTORES_SISTEMA_BLOQUEADOS.has(cmd)) throw new Error(`Executável CLI inválido: "${cmd}"`);
+          const bin = procurarBinarioNoSistema(cmd);
+          if (!bin) throw new Error(`Binário "${cmd}" não encontrado no PATH`);
+          const ver = await new Promise((ok, no) => {
+            execFile(bin, ['--version'], { env: montarEnvCli(), timeout: 8000, shell: false }, (err, out, errOut) => {
+              if (err && !out && !errOut) return no(new Error(`Falha ao invocar ${cmd}: ${err.message}`));
+              ok(String(out || errOut || '').split(/\r?\n/)[0].trim().slice(0, 80));
+            });
+          });
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: `Conectado · ${bin}${ver ? ' (' + ver + ')' : ''}` }));
+        } else if (c.adapter === 'ollama') {
+          const base = (c.url || 'http://localhost:11434').replace(/\/+$/, '');
+          const r = await fetch(`${base}/api/tags`, { signal: ctrl.signal });
+          if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
+          const j = await r.json().catch(() => ({}));
+          const qtd = Array.isArray(j.models) ? j.models.length : 0;
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: `Conectado · Ollama ativo (${qtd} modelo(s) local)` }));
+        } else if (c.adapter === 'gemini' || c.adapter === 'openai') {
+          const fn = ad[c.adapter];
+          const r = await fn({ nome: 'Teste', papel: 'codador' }, 'Responda apenas: CONECTADO', ctrl.signal, { ...c, maxTokens: 32 }, ROOT);
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: `Conectado · ${r.texto.trim().slice(0, 90) || (c.modelo || c.adapter)}` }));
+        } else {
+          throw new Error('Adaptador inválido. Escolha CLI Local, Gemini, OpenAI ou Ollama.');
+        }
       } catch (err) {
         clearTimeout(tmr);
         ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: false, ms: Date.now() - ini, detalhe: err.message }));

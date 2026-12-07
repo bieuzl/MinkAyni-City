@@ -502,11 +502,11 @@ function conecta() {
         });
       } else if (m.tipo === 'sem-projeto') {
         pedirConfirmacao('Nenhum projeto ativo', m.mensagem + '\n\nDeseja abrir Projetos agora?').then(ok => {
-          if (ok) alternarSuperficie('config', 'pane-projetos');
+          if (ok) alternarSuperficie('config', 'pane-workspaces');
         });
       } else if (m.tipo === 'sem-agentes') {
         pedirConfirmacao('Equipe vazia', m.mensagem + '\n\nDeseja abrir Equipes agora?').then(ok => {
-          if (ok) alternarSuperficie('config', 'pane-equipe');
+          if (ok) alternarSuperficie('config', 'pane-agentes');
         });
       }
     } else if (m.t === 'estadoResetado') {
@@ -1072,19 +1072,22 @@ function renderizarLotesCidadeSettings() {
 
 function atualizarStatusBarConfig() {
   const listaContas = Object.values(contas);
-  const resumoContas = !listaContas.length
-    ? 'Sem IA conectada'
-    : listaContas.length > 2
-      ? `Usado · ${listaContas.length} IAs · ${listaContas.map(c => `${c.id} ${(c.tokensUsados || 0).toLocaleString('pt-BR')}`).join(' · ')} tok`
-      : `Usado · ${listaContas.map(c => `${c.nome} ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok`).join(' · ')}`;
-  if ($('sb-uso-contas')) $('sb-uso-contas').textContent = resumoContas;
-  if ($('sb-aviso-modo')) {
-    $('sb-aviso-modo').innerHTML = iaConectada
-      ? '<i class="sb-dot-ok" id="sb-ia-dot"></i> IA conectada'
-      : '<i class="sb-dot-warn" id="sb-ia-dot"></i> Sem IA conectada';
+  const totalTok = listaContas.reduce((s, c) => s + (c.tokensUsados || 0), 0);
+  if ($('sb-uso-contas')) {
+    if (!iaConectada) {
+      $('sb-uso-contas').innerHTML = '<i class="sb-dot-warn"></i> Sem IA conectada';
+    } else {
+      const prontas = listaContas.filter(c => c.pronta).length;
+      $('sb-uso-contas').innerHTML = `<i class="sb-dot-ok"></i> ${prontas} ${prontas === 1 ? 'IA conectada' : 'IAs conectadas'} · ${totalTok.toLocaleString('pt-BR')} tok`;
+    }
   }
   const clisAg = clisDetectadas.filter(c => c.categoria === 'agente-cli');
-  if ($('nav-cli-count')) $('nav-cli-count').textContent = `${clisAg.filter(c => c.instalado).length}/${clisAg.length || 5}`;
+  if ($('nav-cli-count')) $('nav-cli-count').textContent = `${clisAg.filter(c => c.instalado).length}/${clisAg.length || 10}`;
+  const mcpsAtivosQtd = (rascunho?.mcps || configServidor?.mcps || []).filter(m => m.ativo).length;
+  if ($('nav-mcp-count')) {
+    $('nav-mcp-count').textContent = mcpsAtivosQtd > 0 ? String(mcpsAtivosQtd) : '';
+    $('nav-mcp-count').style.display = mcpsAtivosQtd > 0 ? '' : 'none';
+  }
   if ($('sb-clis-lbl')) $('sb-clis-lbl').textContent = `${clisDetectadas.filter(c => c.instalado).length} CLIs`;
   if ($('sb-agentes-lbl')) $('sb-agentes-lbl').textContent = `${projetos.length} ${projetos.length === 1 ? 'prédio' : 'prédios'} · ${Object.keys(ag).length} ${Object.keys(ag).length === 1 ? 'agente' : 'agentes'}`;
   const modoManter = configServidor.sistema?.manterAtivo || 'agente';
@@ -1103,10 +1106,10 @@ function renderizarChecklist() {
   const jaEntregou = Boolean((estatisticas.tarefasConcluidas || 0) > 0);
 
   const itens = [
-    { cat: 'PREPARAÇÃO', ok: Boolean(iaConectada), tit: 'Conectar primeiro motor de IA real', desc: 'Conecte uma CLI local instalada (Claude, Codex, Gemini, Aider), chave de API ou Ollama em Motores IA.', pane: 'pane-motores', acao: 'Abrir Motores IA' },
-    { cat: 'PREPARAÇÃO', ok: temProjeto, tit: 'Fundar primeiro projeto local', desc: temProjeto ? `${projetos.length} projeto(s) vinculado(s) a pastas reais no disco.` : 'Escolha um dos 6 lotes disponíveis e aponte para uma pasta local existente no seu computador.', pane: 'pane-projetos', acao: 'Abrir Projetos' },
+    { cat: 'PREPARAÇÃO', ok: Boolean(iaConectada), tit: 'Conectar primeiro motor de IA real', desc: 'Conecte Antigravity (agy), Gemini CLI, Copilot, Kimi, chave de API ou Ollama em Motores IA.', pane: 'pane-motores', acao: 'Conectar IA' },
+    { cat: 'PREPARAÇÃO', ok: temProjeto, tit: 'Fundar primeiro projeto local', desc: temProjeto ? `${projetos.length} projeto(s) vinculado(s) a pastas reais no disco.` : 'Escolha um dos 6 lotes disponíveis e aponte para uma pasta local existente no seu computador.', pane: 'pane-workspaces', acao: 'Criar projeto' },
     { cat: 'PREPARAÇÃO', ok: Boolean(p?.gitInicializado), tit: `Inicializar Git${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Habilita checkpoints reais, histórico de commits e reversão segura no repositório do projeto.', pane: 'pane-git', acao: 'Abrir Git' },
-    { cat: 'MARCOS DA CIDADE', ok: temAgentesMd, tit: `Criar AGENTS.md${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Injeta diretrizes arquiteturais reais da pasta em todos os agentes da equipe.', pane: 'pane-skills', acao: 'Abrir Skills' },
+    { cat: 'MARCOS DA CIDADE', ok: temAgentesMd, tit: `Criar AGENTS.md${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Injeta diretrizes arquiteturais reais da pasta em todos os agentes da equipe.', pane: 'pane-skills', acao: 'Ir para Skills' },
     { cat: 'MARCOS DA CIDADE', ok: jaEntregou, tit: 'Concluir primeira entrega real', desc: 'Envie um pedido real ao Diretor Geral na tela Cidade e acompanhe a execução até a entrega.', pane: null, acao: 'Ir à Cidade' }
   ];
 
@@ -1130,16 +1133,23 @@ function renderizarChecklist() {
     <div class="inicio-bar"><i style="width:${pct}%"></i></div>
   `;
 
-  const iconesPasso = ['terminal', 'gitBranch', 'bell', 'building', 'book', 'play'];
+  const iconesPasso = ['terminal', 'building', 'gitBranch', 'book', 'play'];
   grid.innerHTML = '';
   itens.forEach((it, idx) => {
     const card = document.createElement('div');
     card.className = 'inicio-card' + (it.ok ? ' done' : '');
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
     const ico = iconesPasso[idx % iconesPasso.length];
-    let btnHtml = '';
-    if (it.extraNotif) btnHtml = `<button class="cfg-btn" type="button" data-ini-act="notif">${icone('bell', 12)} Testar alerta</button>`;
-    else if (!it.pane) btnHtml = `<button class="cfg-btn-primary" type="button" data-ini-act="cidade">Ir à Cidade ${icone('chevronRight', 12)}</button>`;
-    else if (it.pane === 'pane-clis') btnHtml = `<button class="cfg-btn" type="button" data-ini-act="term">${icone('terminal', 12)} Abrir Terminal</button>`;
+    const btnCls = it.ok ? 'cfg-btn' : (!it.pane ? 'cfg-btn-primary' : 'cfg-btn');
+    const irParaPasso = () => {
+      if (!it.pane) {
+        alternarSuperficie('campus');
+        $('t')?.focus();
+      } else {
+        ativarPaneConfig(it.pane);
+      }
+    };
     card.innerHTML = `
       <div class="inicio-card-head">
         <span class="inicio-card-ico">${icone(it.ok ? 'check' : ico, 14)}</span>
@@ -1147,14 +1157,18 @@ function renderizarChecklist() {
       </div>
       <b style="font-size:13px;color:#fafafa">${esc(it.tit)}</b>
       <p style="margin:0;font-size:12px;color:var(--cfg-sub);line-height:1.45;flex:1">${esc(it.desc)}</p>
-      ${btnHtml ? `<div style="margin-top:4px">${btnHtml}</div>` : ''}
+      <div style="margin-top:4px;display:flex;justify-content:flex-start">
+        <button class="${btnCls}" type="button" data-ini-act style="padding:4px 10px;font-size:11.5px">${esc(it.acao)} ${icone('chevronRight', 12)}</button>
+      </div>
     `;
-    const act = card.querySelector('[data-ini-act]');
-    if (act) act.onclick = () => {
-      const tipo = act.dataset.iniAct;
-      if (tipo === 'notif') dispararNotificacao('MinkAyni · Notificação de Teste', 'Alertas nativos do sistema e sinais sonoros estão ativos.', true);
-      else if (tipo === 'cidade') { alternarSuperficie('campus'); $('t').focus(); }
-      else if (tipo === 'term') alternarGavetaTerminal(true);
+    card.onclick = e => {
+      if (e.target.closest('button')) return;
+      irParaPasso();
+    };
+    card.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); irParaPasso(); } };
+    card.querySelector('[data-ini-act]').onclick = e => {
+      e.stopPropagation();
+      irParaPasso();
     };
     grid.append(card);
   });
@@ -1221,7 +1235,8 @@ function preencherCamposFixos() {
   if ($('seg-aprovar-term')) $('seg-aprovar-term').checked = Boolean(sg.aprovarComandosTerminal);
 
   $('ws-pasta').value = rascunho.pasta || './projeto';
-  $('ws-pasta-desc').textContent = `Edifício selecionado (${projetoAtivo()?.nome || ''}): ${rascunho.pasta}`;
+  const pSel = projetoAtivo();
+  $('ws-pasta-desc').textContent = pSel ? `Edifício selecionado (${pSel.nome}): ${pSel.pasta}` : 'Nenhum projeto selecionado ainda';
   $('ws-escrita').checked = rascunho.permitirEscritaApi !== false;
   $('ws-git').checked = Boolean(rascunho.checkpointGit);
   $('ws-prefixo').value = rascunho.prefixoCommit || 'minkayni: ';
@@ -1385,6 +1400,57 @@ $('orq-cooldown-presets')?.addEventListener('click', e => {
   renderizarConfigAgentes();
 });
 
+let cliDispExpandidaId = '';
+
+const PRESET_FLAGS_CLI = {
+  agy: ['-p', '--mode', 'accept-edits'],
+  gemini: ['-p', '--approval-mode', 'auto_edit'],
+  claude: ['-p', '--permission-mode', 'acceptEdits'],
+  codex: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'],
+  copilot: ['-p'],
+  kimi: ['-p'],
+  aider: ['--yes-always', '--no-pretty', '--message'],
+  opencode: ['run'],
+  grok: ['-p']
+};
+
+function conectarCliComoConta(item) {
+  if (!rascunho) inicializarRascunhoConfig();
+  if (!rascunho) return;
+  const existente = rascunho.contas.find(c =>
+    (item.id === 'ollama' && c.adapter === 'ollama') ||
+    (c.adapter === 'cli' && c.comando === item.comando)
+  );
+  if (existente) {
+    contaExpandidaId = existente.id;
+    renderizarConfigContas();
+    renderizarClisDetectadas();
+    $('cfg-lista-contas')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+  const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
+  const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
+  if (item.id === 'ollama') {
+    rascunho.contas.push({
+      id: idNovo, nome: 'Ollama Local', subtitulo: 'Ollama · OLLAMA (qwen2.5-coder:7b)', cor,
+      adapter: 'ollama', modelo: 'qwen2.5-coder:7b', chaveEnv: '', url: 'http://localhost:11434',
+      comando: '', args: [], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
+    });
+  } else {
+    const argsDef = Array.isArray(item.presetArgs) && item.presetArgs.length ? [...item.presetArgs] : [...(PRESET_FLAGS_CLI[item.comando] || ['-p'])];
+    rascunho.contas.push({
+      id: idNovo, nome: item.nome, subtitulo: `${item.nome} · CLI (${item.comando})`, cor,
+      adapter: 'cli', modelo: `${item.comando}-cli`, chaveEnv: '', url: '',
+      comando: item.comando, args: argsDef, temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
+    });
+  }
+  contaExpandidaId = idNovo;
+  renderizarConfigContas();
+  renderizarClisDetectadas();
+  renderizarConfigAgentes();
+  marcarAlteracaoConfig();
+}
+
 function renderizarClisDetectadas() {
   const grpIa = $('cli-ia-group'), grpSys = $('cli-sys-group');
   if (!grpIa || !grpSys) return;
@@ -1393,59 +1459,109 @@ function renderizarClisDetectadas() {
 
   const clisIa = clisDetectadas.filter(c => c.categoria === 'agente-cli');
   const clisSys = clisDetectadas.filter(c => c.categoria !== 'agente-cli');
-  const cmdContaA = contas.A?.adapter === 'cli' ? contas.A?.comando : '';
+  const instaladas = clisIa.filter(c => c.instalado);
+  const disponiveis = clisIa.filter(c => !c.instalado);
+  const contasLista = rascunho?.contas || Object.values(contas);
 
-  for (const item of clisIa) {
-    const r = document.createElement('div');
-    r.className = 'cfg-row';
-    const ehPadrao = Boolean(cmdContaA && cmdContaA === item.comando);
-    const sub = item.instalado
-      ? `${item.caminho}${item.versao ? ' · ' + item.versao : ''}`
-      : (item.installCmd ? `Não encontrado no PATH · Instale com: ${item.installCmd}` : 'Não encontrado no PATH');
-    r.innerHTML = `
-      <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
-        <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(255,255,255,0.08);display:grid;place-items:center;color:${item.instalado ? '#34d399' : '#6e6e75'};flex-shrink:0">${icone('terminal', 14)}</span>
-        <div style="min-width:0">
-          <div class="cfg-row-title">
-            <span>${esc(item.nome)}</span>
-            <span class="st-tag ${item.instalado ? 'ok' : ''}">${item.instalado ? 'Instalado' : 'Ausente'}</span>
-            ${ehPadrao ? '<span class="cli-padrao-tag">Em uso na Conta A</span>' : ''}
+  // Bloco 1: Instalado (padrão Orca)
+  const lblInst = document.createElement('div');
+  lblInst.className = 'cli-sub-label';
+  lblInst.innerHTML = `<span>Instalado (${instaladas.length} ${instaladas.length === 1 ? 'detectado' : 'detectados'})</span>`;
+  grpIa.append(lblInst);
+
+  const boxInst = document.createElement('div');
+  boxInst.className = 'cfg-group';
+  if (!instaladas.length) {
+    boxInst.innerHTML = '<div class="cfg-row"><div class="cfg-row-desc">Nenhuma CLI de IA detectada no PATH atual. Conecte via API Key acima ou instale uma CLI abaixo.</div></div>';
+  } else {
+    for (const item of instaladas) {
+      const contaVinc = contasLista.find(c =>
+        (item.id === 'ollama' && c.adapter === 'ollama') ||
+        (c.adapter === 'cli' && c.comando === item.comando)
+      );
+      const r = document.createElement('div');
+      r.className = 'cfg-row';
+      const sub = `${item.caminho}${item.versao ? ' · ' + item.versao : ''}`;
+      r.innerHTML = `
+        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
+          <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(52,211,153,0.28);display:grid;place-items:center;color:#34d399;flex-shrink:0">${icone('terminal', 14)}</span>
+          <div style="min-width:0">
+            <div class="cfg-row-title">
+              <span>${esc(item.nome)}</span>
+              <span class="st-tag ok">Instalado</span>
+              ${contaVinc ? `<span class="cli-padrao-tag">Conta ${esc(contaVinc.id)}</span>` : ''}
+            </div>
+            <div class="cfg-row-desc mono" style="font-size:11px">${esc(sub)}</div>
           </div>
-          <div class="cfg-row-desc mono" style="font-size:11px">${esc(sub)}</div>
         </div>
-      </div>
-      <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:6px">
-        ${item.instalado
-          ? `<button class="cfg-btn" type="button" data-cli-usar="${esc(item.comando)}" style="padding:4px 9px;font-size:11.5px">${ehPadrao ? 'Ativo' : 'Usar na Conta A'}</button>`
-          : (item.installCmd ? `<button class="cfg-btn" type="button" data-cli-copiar="${esc(item.installCmd)}" style="padding:4px 9px;font-size:11.5px">${icone('copy', 12)} Copiar instalação</button>` : '')}
-      </div>
-    `;
-    const bUsar = r.querySelector('[data-cli-usar]');
-    if (bUsar) bUsar.onclick = () => {
-      if (!rascunho?.contas?.length) return;
-      if (item.id === 'ollama') {
-        rascunho.contas[0].adapter = 'ollama';
-        rascunho.contas[0].modelo = 'qwen2.5-coder:7b';
-        rascunho.contas[0].url = 'http://localhost:11434';
-      } else {
-        rascunho.contas[0].adapter = 'cli';
-        rascunho.contas[0].comando = item.comando;
-        rascunho.contas[0].args = Array.isArray(item.presetArgs) ? [...item.presetArgs] : ['-p'];
-        rascunho.contas[0].modelo = `${item.comando}-cli`;
-      }
-      renderizarConfigContas();
-      renderizarClisDetectadas();
-      marcarAlteracaoConfig();
-    };
-    const bCop = r.querySelector('[data-cli-copiar]');
-    if (bCop) bCop.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(bCop.dataset.cliCopiar);
-        bCop.innerHTML = `${icone('check', 12)} Copiado`;
-        setTimeout(() => { bCop.innerHTML = `${icone('copy', 12)} Copiar instalação`; }, 1500);
-      } catch {}
-    };
-    grpIa.append(r);
+        <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px">
+          ${contaVinc
+            ? `<button class="cfg-btn" type="button" data-cli-cfg style="padding:4px 10px;font-size:11.5px">Configurar ${icone('chevronRight', 12)}</button>`
+            : `<button class="cfg-btn-primary" type="button" data-cli-usar style="padding:4px 10px;font-size:11.5px">${icone('plus', 12)} Usar como conta</button>`}
+        </div>
+      `;
+      r.querySelector('[data-cli-usar]')?.addEventListener('click', () => conectarCliComoConta(item));
+      r.querySelector('[data-cli-cfg]')?.addEventListener('click', () => {
+        contaExpandidaId = contaVinc.id;
+        renderizarConfigContas();
+        $('cfg-lista-contas')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+      boxInst.append(r);
+    }
+  }
+  grpIa.append(boxInst);
+
+  // Bloco 2: Disponível para instalar
+  if (disponiveis.length) {
+    const lblDisp = document.createElement('div');
+    lblDisp.className = 'cli-sub-label';
+    lblDisp.innerHTML = `<span>Disponível para instalar (${disponiveis.length})</span>`;
+    grpIa.append(lblDisp);
+
+    const boxDisp = document.createElement('div');
+    boxDisp.className = 'cfg-group';
+    for (const item of disponiveis) {
+      const aberto = cliDispExpandidaId === item.id;
+      const r = document.createElement('div');
+      r.className = 'cfg-row stack';
+      r.style.gap = '6px';
+      r.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%">
+          <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px;cursor:pointer" data-cli-exp>
+            <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(255,255,255,0.07);display:grid;place-items:center;color:#71717a;flex-shrink:0">${icone('terminal', 14)}</span>
+            <div style="min-width:0">
+              <div class="cfg-row-title">
+                <span>${esc(item.nome)}</span>
+                <code class="mono" style="font-size:11px;color:var(--cfg-muted)">${esc(item.comando)}</code>
+              </div>
+              <div class="cfg-row-desc" style="font-size:11.5px">${esc(item.descricao || 'Não instalado no PATH')}</div>
+            </div>
+          </div>
+          <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:6px">
+            ${item.installCmd ? `<button class="cfg-btn" type="button" data-cli-copiar="${esc(item.installCmd)}" style="padding:4px 9px;font-size:11.5px">${icone('copy', 12)} Copiar comando</button>` : ''}
+            <button class="cfg-btn" type="button" data-cli-exp-btn style="padding:4px 7px" title="Ver comando de instalação">${icone(aberto ? 'chevronDown' : 'chevronRight', 13)}</button>
+          </div>
+        </div>
+        ${aberto && item.installCmd ? `
+        <div class="cli-avail-extra" style="width:100%">
+          <code class="mono" style="font-size:11.5px;color:#e4e4e7">${esc(item.installCmd)}</code>
+          <span style="font-size:11px;color:var(--cfg-muted)">Após instalar, clique em Re-escanear</span>
+        </div>` : ''}
+      `;
+      const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; renderizarClisDetectadas(); };
+      r.querySelector('[data-cli-exp]')?.addEventListener('click', toggleExp);
+      r.querySelector('[data-cli-exp-btn]')?.addEventListener('click', toggleExp);
+      const bCop = r.querySelector('[data-cli-copiar]');
+      if (bCop) bCop.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(bCop.dataset.cliCopiar);
+          bCop.innerHTML = `${icone('check', 12)} Copiado`;
+          setTimeout(() => { bCop.innerHTML = `${icone('copy', 12)} Copiar comando`; }, 1500);
+        } catch {}
+      };
+      boxDisp.append(r);
+    }
+    grpIa.append(boxDisp);
   }
 
   for (const item of clisSys) {
@@ -1536,19 +1652,30 @@ function renderizarConfigContas() {
 
   if (!rascunho.contas.length) {
     const clisInst = clisDetectadas.filter(c => c.categoria === 'agente-cli' && c.instalado);
+    const agyInst = clisInst.find(c => c.comando === 'agy');
+    const gemInst = clisInst.find(c => c.comando === 'gemini');
     const dicaCli = clisInst.length
       ? `Detectamos ${clisInst.map(c => c.nome).join(', ')} instalado(s) nesta máquina.`
-      : 'Conecte uma CLI local (Claude Code, Codex, Gemini CLI, Aider), uma chave de API ou Ollama.';
+      : 'Conecte via Antigravity (agy), Gemini CLI, chave de API direta ou Ollama.';
     cont.innerHTML = `
       <div class="cfg-group">
         <div class="cfg-row" style="justify-content:center;flex-direction:column;text-align:center;padding:28px 20px;gap:10px">
           <div style="font-size:14px;font-weight:600;color:#fafafa">Nenhuma IA conectada ainda</div>
-          <div style="font-size:12.5px;color:var(--cfg-sub);max-width:460px">${esc(dicaCli)}</div>
-          <button class="cfg-btn-primary" type="button" id="btn-conectar-primeira-ia" style="margin-top:4px">${icone('plus', 13)} Conectar primeira IA</button>
+          <div style="font-size:12.5px;color:var(--cfg-sub);max-width:500px">${esc(dicaCli)}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
+            ${agyInst
+              ? `<button class="cfg-btn-primary" type="button" id="btn-conectar-agy">${icone('plus', 13)} Conectar Antigravity (agy)</button>`
+              : `<button class="cfg-btn-primary" type="button" id="btn-conectar-primeira-ia">${icone('plus', 13)} Conectar primeira IA</button>`}
+            ${gemInst ? `<button class="cfg-btn" type="button" id="btn-conectar-gem-cli">${icone('terminal', 12)} Usar Gemini CLI</button>` : ''}
+            <button class="cfg-btn" type="button" id="btn-conectar-gem-api">${icone('key', 12)} Conectar Gemini API (Chave)</button>
+          </div>
         </div>
       </div>
     `;
+    cont.querySelector('#btn-conectar-agy')?.addEventListener('click', () => conectarCliComoConta(agyInst));
+    cont.querySelector('#btn-conectar-gem-cli')?.addEventListener('click', () => conectarCliComoConta(gemInst));
     cont.querySelector('#btn-conectar-primeira-ia')?.addEventListener('click', () => criarNovaContaIA());
+    cont.querySelector('#btn-conectar-gem-api')?.addEventListener('click', () => criarNovaContaIA('gemini'));
     return;
   }
 
@@ -1562,6 +1689,12 @@ function renderizarConfigContas() {
     const ehApi = c.adapter === 'gemini' || c.adapter === 'openai';
     const ehOllama = c.adapter === 'ollama';
     const emUso = todosAgCidade.filter(a => a.conta === c.id).length;
+    const urlDefault = c.adapter === 'gemini'
+      ? 'https://generativelanguage.googleapis.com/v1beta'
+      : (c.adapter === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434');
+    if (ehApi && (!c.url || c.url.includes('localhost:11434'))) c.url = urlDefault;
+    const clisSuportadas = ['agy', 'gemini', 'claude', 'codex', 'copilot', 'kimi', 'aider', 'opencode', 'grok'];
+    const phChave = c.temApiKeyLocal ? '•••••••••••• (chave salva localmente — digite para substituir)' : 'Cole sua chave de API aqui (opcional, salva localmente)';
 
     grp.innerHTML = `
       <div class="cfg-row">
@@ -1573,7 +1706,7 @@ function renderizarConfigContas() {
               <span class="badge-beta">${esc((c.adapter || 'cli').toUpperCase())}</span>
               <span style="font-size:11px;color:var(--cfg-muted)">${emUso} agente(s)</span>
             </div>
-            <div class="cfg-row-desc mono" data-teste-res="${esc(c.id)}">${esc(ehCli ? `${c.comando || 'codex'} ${argsStr}` : (c.modelo || 'padrao'))}</div>
+            <div class="cfg-row-desc mono" data-teste-res="${esc(c.id)}">${esc(ehCli ? `${c.comando || 'agy'} ${argsStr}` : (c.modelo || 'padrao'))}</div>
           </div>
         </div>
         <div class="cfg-row-ctrl" style="display:flex;gap:6px;flex-wrap:wrap">
@@ -1591,7 +1724,7 @@ function renderizarConfigContas() {
           <div class="cfg-field">
             <label>Adaptador</label>
             <select class="cfg-select" data-k="adapter">
-              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>CLI Local (Terminal)</option>
+              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>CLI Local (Antigravity / Gemini / Copilot / Claude)</option>
               <option value="gemini" ${c.adapter === 'gemini' ? 'selected' : ''}>API HTTP · Google Gemini</option>
               <option value="openai" ${c.adapter === 'openai' ? 'selected' : ''}>API HTTP · OpenAI / OpenRouter</option>
               <option value="ollama" ${c.adapter === 'ollama' ? 'selected' : ''}>Ollama Local</option>
@@ -1599,7 +1732,17 @@ function renderizarConfigContas() {
           </div>
         </div>
         <div class="cfg-grid-3">
-          <div class="cfg-field"><label>Modelo</label><input class="cfg-input mono-in" data-k="modelo" value="${esc(c.modelo || '')}"></div>
+          <div class="cfg-field">
+            <label>Modelo</label>
+            <input class="cfg-input mono-in" data-k="modelo" list="dl-modelos-${esc(c.id)}" value="${esc(c.modelo || '')}" placeholder="${c.adapter === 'gemini' ? 'gemini-2.5-flash' : (c.adapter === 'openai' ? 'gpt-4o-mini' : 'modelo')}">
+            <datalist id="dl-modelos-${esc(c.id)}">
+              ${c.adapter === 'gemini'
+                ? '<option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.0-flash">'
+                : (c.adapter === 'openai'
+                  ? '<option value="gpt-4o-mini"><option value="gpt-4.1"><option value="o3-mini">'
+                  : '<option value="qwen2.5-coder:7b"><option value="deepseek-coder-v2">')}
+            </datalist>
+          </div>
           <div class="cfg-field"><label>Temperatura</label><input type="number" class="cfg-input mono-in" step="0.1" min="0" max="1.5" data-k="temperatura" value="${Number(c.temperatura ?? 0.3)}"></div>
           <div class="cfg-field"><label>Max Output Tokens</label><input type="number" class="cfg-input mono-in" step="256" min="256" max="65536" data-k="maxTokens" value="${Number(c.maxTokens ?? 8192)}"></div>
         </div>
@@ -1608,15 +1751,24 @@ function renderizarConfigContas() {
           <div class="cfg-field">
             <label>Executável CLI de IA</label>
             <select class="cfg-select mono-in" data-k="comando">
-              ${['claude', 'codex', 'gemini', 'aider'].map(bin => `<option value="${bin}" ${c.comando === bin ? 'selected' : ''}>${bin}</option>`).join('')}
+              ${clisSuportadas.map(bin => `<option value="${bin}" ${c.comando === bin ? 'selected' : ''}>${bin}${bin === 'agy' ? ' (Antigravity / Gemini)' : ''}</option>`).join('')}
             </select>
           </div>
           <div class="cfg-field"><label>Flags não-interativas</label><input class="cfg-input mono-in" data-k="args" value="${esc(argsStr)}"></div>
         </div>` : ''}
-        ${(ehApi || ehOllama) ? `
+        ${ehApi ? `
+        <div class="cfg-field" style="width:100%">
+          <label>Chave de API (opcional, salva localmente no config.json)</label>
+          <input type="password" autocomplete="off" class="cfg-input mono-in" data-k="apiKey" value="${esc(c.apiKey || '')}" placeholder="${esc(phChave)}">
+        </div>
         <div class="ag-grid-2">
-          ${ehApi ? `<div class="cfg-field"><label>Variável da API Key (env)</label><input class="cfg-input mono-in" data-k="chaveEnv" value="${esc(c.chaveEnv || '')}"></div>` : '<div></div>'}
-          <div class="cfg-field"><label>Base URL</label><input class="cfg-input mono-in" data-k="url" value="${esc(c.url || '')}"></div>
+          <div class="cfg-field"><label>Variável da API Key (env alternativo)</label><input class="cfg-input mono-in" data-k="chaveEnv" value="${esc(c.chaveEnv || (c.adapter === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY'))}"></div>
+          <div class="cfg-field"><label>Base URL</label><input class="cfg-input mono-in" data-k="url" value="${esc(c.url || urlDefault)}"></div>
+        </div>` : ''}
+        ${ehOllama ? `
+        <div class="cfg-field" style="width:100%">
+          <label>Base URL do Ollama</label>
+          <input class="cfg-input mono-in" data-k="url" value="${esc(c.url || 'http://localhost:11434')}">
         </div>` : ''}
       </div>` : ''}
     `;
@@ -1627,7 +1779,7 @@ function renderizarConfigContas() {
     };
     grp.querySelector('[data-act="testar"]').onclick = () => {
       const sp = grp.querySelector(`[data-teste-res="${c.id}"]`);
-      if (sp) sp.textContent = 'Testando conexão real…';
+      if (sp) { sp.className = 'cfg-row-desc mono'; sp.textContent = 'Testando conexão real…'; }
       enviar({ t: 'testarConta', conta: c });
     };
     grp.querySelectorAll('[data-k]').forEach(inp => {
@@ -1635,10 +1787,37 @@ function renderizarConfigContas() {
         const k = inp.dataset.k;
         if (k === 'args') c.args = inp.value.trim() ? inp.value.trim().split(/\s+/) : [];
         else if (['orcamentoTokens', 'temperatura', 'maxTokens'].includes(k)) c[k] = Number(inp.value);
-        else c[k] = inp.value;
+        else if (k === 'adapter') {
+          c.adapter = inp.value;
+          if (c.adapter === 'gemini') {
+            c.url = 'https://generativelanguage.googleapis.com/v1beta';
+            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gpt') || c.modelo.includes(':')) c.modelo = 'gemini-2.5-flash';
+            c.chaveEnv = 'GEMINI_API_KEY';
+          } else if (c.adapter === 'openai') {
+            c.url = 'https://api.openai.com/v1';
+            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.includes(':')) c.modelo = 'gpt-4o-mini';
+            c.chaveEnv = 'OPENAI_API_KEY';
+          } else if (c.adapter === 'ollama') {
+            c.url = 'http://localhost:11434';
+            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('gpt')) c.modelo = 'qwen2.5-coder:7b';
+          } else if (c.adapter === 'cli') {
+            const cliInst = clisDetectadas.find(x => x.categoria === 'agente-cli' && x.instalado && x.comando !== 'ollama');
+            c.comando = cliInst?.comando || c.comando || 'agy';
+            c.args = [...(PRESET_FLAGS_CLI[c.comando] || ['-p'])];
+            c.modelo = `${c.comando}-cli`;
+            c.url = '';
+          }
+        } else if (k === 'comando') {
+          c.comando = inp.value;
+          c.args = [...(PRESET_FLAGS_CLI[c.comando] || ['-p'])];
+          c.modelo = `${c.comando}-cli`;
+        } else {
+          c[k] = inp.value;
+        }
         if (k === 'id') contaExpandidaId = c.id;
         c.subtitulo = `${c.nome} · ${(c.adapter || 'cli').toUpperCase()} (${c.modelo})`;
         renderizarConfigContas();
+        renderizarClisDetectadas();
         renderizarConfigAgentes();
         marcarAlteracaoConfig();
       };
@@ -1650,7 +1829,7 @@ function renderizarConfigContas() {
       }
       rascunho.contas.splice(idx, 1);
       if (contaExpandidaId === c.id) contaExpandidaId = '';
-      renderizarConfigContas(); renderizarConfigAgentes(); marcarAlteracaoConfig();
+      renderizarConfigContas(); renderizarClisDetectadas(); renderizarConfigAgentes(); marcarAlteracaoConfig();
     };
     cont.append(grp);
   });
@@ -1658,31 +1837,36 @@ function renderizarConfigContas() {
 
 const CORES_CONTAS_IA = ['#06b6d4', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#ec4899', '#eab308', '#ef4444'];
 
-function criarNovaContaIA() {
+function criarNovaContaIA(forcarAdapter = '') {
   if (!rascunho) inicializarRascunhoConfig();
   if (!rascunho) return;
   const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
   const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
   const cliDisp = clisDetectadas.find(c => c.categoria === 'agente-cli' && c.instalado && c.comando !== 'ollama');
   const ollamaInst = clisDetectadas.find(c => c.comando === 'ollama' && c.instalado);
-  const adapterPadrao = cliDisp ? 'cli' : (ollamaInst ? 'ollama' : 'gemini');
+  const adapterPadrao = forcarAdapter || (cliDisp ? 'cli' : (ollamaInst ? 'ollama' : 'gemini'));
+  const ehCli = adapterPadrao === 'cli';
+  const ehGem = adapterPadrao === 'gemini';
+  const ehOll = adapterPadrao === 'ollama';
   rascunho.contas.push({
     id: idNovo,
-    nome: cliDisp ? `${cliDisp.nome}` : `Conta ${idNovo}`,
-    subtitulo: cliDisp ? `${cliDisp.nome} · CLI (${cliDisp.comando})` : `Conta ${idNovo} · ${adapterPadrao.toUpperCase()}`,
+    nome: ehCli && cliDisp ? cliDisp.nome : (ehGem ? 'Google Gemini API' : `Conta ${idNovo}`),
+    subtitulo: ehCli && cliDisp ? `${cliDisp.nome} · CLI (${cliDisp.comando})` : `Conta ${idNovo} · ${adapterPadrao.toUpperCase()}`,
     cor,
     adapter: adapterPadrao,
-    modelo: cliDisp ? `${cliDisp.comando}-cli` : (ollamaInst ? 'qwen2.5-coder:7b' : 'gemini-2.5-flash'),
-    chaveEnv: 'GEMINI_API_KEY',
-    url: 'http://localhost:11434',
-    comando: cliDisp?.comando || 'claude',
-    args: Array.isArray(cliDisp?.presetArgs) ? [...cliDisp.presetArgs] : ['-p', '--permission-mode', 'acceptEdits'],
+    modelo: ehCli ? `${cliDisp?.comando || 'agy'}-cli` : (ehOll ? 'qwen2.5-coder:7b' : (ehGem ? 'gemini-2.5-flash' : 'gpt-4o-mini')),
+    chaveEnv: ehGem ? 'GEMINI_API_KEY' : (adapterPadrao === 'openai' ? 'OPENAI_API_KEY' : ''),
+    apiKey: '',
+    url: ehGem ? 'https://generativelanguage.googleapis.com/v1beta' : (ehOll ? 'http://localhost:11434' : (adapterPadrao === 'openai' ? 'https://api.openai.com/v1' : '')),
+    comando: cliDisp?.comando || 'agy',
+    args: Array.isArray(cliDisp?.presetArgs) ? [...cliDisp.presetArgs] : [...(PRESET_FLAGS_CLI[cliDisp?.comando || 'agy'] || ['-p'])],
     temperatura: 0.3,
     maxTokens: 8192,
     orcamentoTokens: 0
   });
   contaExpandidaId = idNovo;
   renderizarConfigContas();
+  renderizarClisDetectadas();
   renderizarContasAtivasNoCli();
   renderizarConfigAgentes();
   renderizarPerfisCli();
@@ -3112,7 +3296,22 @@ $('inp-busca-sessoes')?.addEventListener('input', () => renderizarArtefatosPills
 
 function renderizarGitStatusEWorktrees() {
   const p = projetoAtivo();
-  const gi = p?.gitInfo || { inicializado: Boolean(p?.gitInicializado), branch: '', alterados: [], commits: [] };
+  if (!p) {
+    if ($('git-status-badge')) {
+      $('git-status-badge').className = 'st-tag';
+      $('git-status-badge').textContent = 'Sem projeto';
+    }
+    if ($('git-branch-badge')) $('git-branch-badge').style.display = 'none';
+    if ($('git-status-desc')) $('git-status-desc').textContent = 'Funde um projeto local primeiro para gerenciar checkpoints Git.';
+    if ($('btn-git-init')) $('btn-git-init').style.display = 'none';
+    if ($('btn-git-reverter')) $('btn-git-reverter').disabled = true;
+    if ($('btn-git-refresh')) $('btn-git-refresh').disabled = true;
+    if ($('git-commits-list')) $('git-commits-list').innerHTML = '<div class="cfg-row"><div class="cfg-row-desc">Nenhum projeto vinculado ainda.</div></div>';
+    if ($('git-worktrees-group')) $('git-worktrees-group').innerHTML = '<div class="cfg-row"><div class="cfg-row-desc">Nenhuma worktree ativa.</div></div>';
+    return;
+  }
+  if ($('btn-git-refresh')) $('btn-git-refresh').disabled = false;
+  const gi = p.gitInfo || { inicializado: Boolean(p.gitInicializado), branch: '', alterados: [], commits: [] };
   const gitOk = Boolean(gi.inicializado);
   if ($('git-status-badge')) {
     $('git-status-badge').className = 'st-tag ' + (gitOk ? 'ok' : 'warn');
@@ -3124,8 +3323,8 @@ function renderizarGitStatusEWorktrees() {
   }
   if ($('git-status-desc')) {
     $('git-status-desc').textContent = gitOk
-      ? `${p?.nome || 'Projeto'} (${p?.pasta || ''}) · ${gi.alterados.length ? gi.alterados.slice(0, 3).join(', ') : 'Árvore de trabalho limpa'}`
-      : `${p?.nome || 'Projeto'} (${p?.pasta || ''}) · Nenhum repositório Git inicializado`;
+      ? `${p.nome} (${p.pasta}) · ${gi.alterados.length ? gi.alterados.slice(0, 3).join(', ') : 'Árvore de trabalho limpa'}`
+      : `${p.nome} (${p.pasta}) · Nenhum repositório Git inicializado`;
   }
   if ($('btn-git-init')) $('btn-git-init').style.display = gitOk ? 'none' : 'inline-flex';
   if ($('btn-git-reverter')) $('btn-git-reverter').disabled = !gitOk || (gi.commits || []).length < 2;
@@ -3598,80 +3797,138 @@ $('btn-prj-remover')?.addEventListener('click', async () => {
 // SERVIDORES MCP (CATÁLOGO RÁPIDO + PERSONALIZADO + PERSISTÊNCIA + TESTE)
 // =========================================================================
 const TEMPLATES_MCP = [
-  { id: 'context7', nome: 'Context7', desc: 'Documentação atualizada de bibliotecas e frameworks direto no contexto.', transporte: 'stdio', comando: 'npx', args: ['-y', '@upstash/context7-mcp'], env: {} },
-  { id: 'github', nome: 'GitHub MCP', desc: 'Issues, PRs, branches e leitura de repositórios no GitHub.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '' } },
-  { id: 'playwright', nome: 'Playwright', desc: 'Automação de navegador, inspeção visual e testes E2E.', transporte: 'stdio', comando: 'npx', args: ['-y', '@playwright/mcp@latest'], env: {} },
-  { id: 'filesystem', nome: 'Filesystem', desc: 'Leitura e manipulação estruturada de diretórios locais autorizados.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', './projeto'], env: {} },
-  { id: 'supabase', nome: 'Supabase', desc: 'Consultas SQL, migrações, edge functions e gestão do projeto Supabase.', transporte: 'stdio', comando: 'npx', args: ['-y', '@supabase/mcp-server-supabase@latest'], env: { SUPABASE_ACCESS_TOKEN: '' } },
-  { id: 'postgres', nome: 'Postgres', desc: 'Inspeção de schema e consultas seguras em bancos PostgreSQL.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost:5432/db'], env: {} }
+  { id: 'context7', nome: 'Context7', desc: 'Documentação atualizada de bibliotecas e frameworks direto no contexto.', transporte: 'stdio', comando: 'npx', args: ['-y', '@upstash/context7-mcp'], env: {}, exigeConfig: false },
+  { id: 'github', nome: 'GitHub', desc: 'Issues, PRs, branches e leitura de repositórios no GitHub.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '' }, exigeConfig: true, dicaConfig: 'Requer token do GitHub' },
+  { id: 'playwright', nome: 'Playwright', desc: 'Automação de navegador, inspeção visual e testes E2E.', transporte: 'stdio', comando: 'npx', args: ['-y', '@playwright/mcp@latest'], env: {}, exigeConfig: false },
+  { id: 'filesystem', nome: 'Filesystem', desc: 'Leitura e manipulação estruturada de diretórios locais autorizados.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/caminho/da/pasta'], env: {}, exigeConfig: true, dicaConfig: 'Informe a pasta autorizada' },
+  { id: 'supabase', nome: 'Supabase', desc: 'Consultas SQL, migrações, edge functions e gestão do projeto Supabase.', transporte: 'stdio', comando: 'npx', args: ['-y', '@supabase/mcp-server-supabase@latest'], env: { SUPABASE_ACCESS_TOKEN: '' }, exigeConfig: true, dicaConfig: 'Requer token do Supabase' },
+  { id: 'postgres', nome: 'Postgres', desc: 'Inspeção de schema e consultas seguras em bancos PostgreSQL.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost:5432/db'], env: {}, exigeConfig: true, dicaConfig: 'Informe a URL do banco' }
 ];
 
 let mcpEditId = null, mcpPresetSel = '';
 
 function renderizarMcps() {
-  const box = $('mcp-lista-box'), navCnt = $('nav-mcp-count');
+  const box = $('mcp-lista-box'), catBox = $('mcp-catalogo-box'), navCnt = $('nav-mcp-count'), qtdAtivos = $('mcp-ativos-qtd');
   if (!box || !rascunho) return;
   const lista = (rascunho.mcps ||= []);
-  if (navCnt) navCnt.textContent = String(lista.filter(m => m.ativo).length);
+  const ativosQtd = lista.filter(m => m.ativo).length;
+  if (qtdAtivos) qtdAtivos.textContent = String(ativosQtd);
+  if (navCnt) {
+    navCnt.textContent = ativosQtd > 0 ? String(ativosQtd) : '';
+    navCnt.style.display = ativosQtd > 0 ? '' : 'none';
+  }
   box.innerHTML = '';
 
   if (!lista.length) {
     box.innerHTML = `
-      <div class="ag-card" style="text-align:center;padding:28px 20px">
-        <div style="font-size:13.5px;font-weight:600;color:#fafafa">Nenhum servidor MCP configurado</div>
-        <div style="font-size:12px;color:var(--cfg-sub);margin-top:4px">Clique em "+ Adicionar MCP" para conectar Context7, GitHub, Playwright, Supabase, Postgres ou um servidor personalizado.</div>
+      <div class="cfg-group">
+        <div class="cfg-row">
+          <div class="cfg-row-desc">Nenhum servidor MCP ativo ainda — ative qualquer servidor pronto do catálogo abaixo em 1 clique.</div>
+        </div>
       </div>
     `;
-    return;
+  } else {
+    for (const m of lista) {
+      const pNome = m.escopo === 'global' ? 'Global' : (projetos.find(p => p.id === m.escopo)?.nome || m.escopo);
+      const resumoCmd = m.transporte === 'http' ? (m.url || 'URL não definida') : `${m.comando || ''} ${(m.args || []).join(' ')}`.trim();
+      const card = document.createElement('div');
+      card.className = 'mcp-card' + (m.ativo ? '' : ' inativo');
+      card.innerHTML = `
+        <div class="mcp-card-top">
+          <div style="display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap">
+            <span class="st-tag ${m.ativo ? 'ok' : ''}"><i class="st-dot"></i> ${m.ativo ? 'Ativo' : 'Inativo'}</span>
+            <b style="font-size:13.5px;color:#fafafa">${esc(m.nome)}</b>
+            <span class="badge-beta">${esc(m.transporte.toUpperCase())}</span>
+            <span class="badge-beta">${esc(pNome)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:7px">
+            <label class="pill-switch"><input type="checkbox" data-mcp-toggle ${m.ativo ? 'checked' : ''}><i></i></label>
+            <button class="cfg-btn" type="button" data-mcp-test style="padding:4px 9px;font-size:11.5px">Testar</button>
+            <button class="cfg-btn" type="button" data-mcp-edit style="padding:4px 9px;font-size:11.5px">Configurar</button>
+            <button class="cfg-btn ghost-danger" type="button" data-mcp-del style="padding:4px 8px">${icone('trash', 12)}</button>
+          </div>
+        </div>
+        ${m.descricao ? `<div style="font-size:12px;color:var(--cfg-sub)">${esc(m.descricao)}</div>` : ''}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <code class="mono" style="font-size:11px;color:var(--cfg-muted)">${esc(resumoCmd)}</code>
+          <span class="st-tag" data-mcp-res="${esc(m.id)}" style="display:none"></span>
+        </div>
+      `;
+      card.querySelector('[data-mcp-toggle]').onchange = e => {
+        m.ativo = e.target.checked;
+        renderizarMcps();
+        marcarAlteracaoConfig();
+      };
+      card.querySelector('[data-mcp-test]').onclick = () => {
+        const sp = card.querySelector(`[data-mcp-res="${m.id}"]`);
+        if (sp) { sp.style.display = 'inline-flex'; sp.className = 'st-tag'; sp.textContent = 'Testando…'; }
+        enviar({ t: 'testarMcp', mcp: m });
+      };
+      card.querySelector('[data-mcp-edit]').onclick = () => abrirModalMcp(m);
+      card.querySelector('[data-mcp-del]').onclick = async () => {
+        if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
+          if (!(await pedirConfirmacao('Excluir MCP', `Deseja remover o servidor "${m.nome}"?`))) return;
+        }
+        const idx = lista.findIndex(x => x.id === m.id);
+        if (idx >= 0) lista.splice(idx, 1);
+        renderizarMcps();
+        marcarAlteracaoConfig();
+      };
+      box.append(card);
+    }
   }
 
-  for (const m of lista) {
-    const pNome = m.escopo === 'global' ? 'Global' : (projetos.find(p => p.id === m.escopo)?.nome || m.escopo);
-    const resumoCmd = m.transporte === 'http' ? (m.url || 'URL não definida') : `${m.comando || ''} ${(m.args || []).join(' ')}`.trim();
-    const card = document.createElement('div');
-    card.className = 'mcp-card' + (m.ativo ? '' : ' inativo');
-    card.innerHTML = `
-      <div class="mcp-card-top">
-        <div style="display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap">
-          <span class="st-tag ${m.ativo ? 'ok' : ''}"><i class="st-dot"></i> ${m.ativo ? 'Ativo' : 'Inativo'}</span>
-          <b style="font-size:13.5px;color:#fafafa">${esc(m.nome)}</b>
-          <span class="badge-beta">${esc(m.transporte.toUpperCase())}</span>
-          <span class="badge-beta">${esc(pNome)}</span>
+  // Seção 2: Catálogo disponível para ativar (sempre visível direto na tela)
+  if (catBox) {
+    catBox.innerHTML = '';
+    for (const tpl of TEMPLATES_MCP) {
+      const ja = lista.find(m => m.template === tpl.id || m.id === tpl.id || m.nome.toLowerCase() === tpl.nome.toLowerCase());
+      const card = document.createElement('div');
+      card.className = 'mcp-card';
+      card.innerHTML = `
+        <div class="mcp-card-top">
+          <div style="display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap">
+            <b style="font-size:13.5px;color:#fafafa">${esc(tpl.nome)}</b>
+            <span class="badge-beta">${esc(tpl.transporte.toUpperCase())}</span>
+            ${tpl.exigeConfig ? `<span style="font-size:11px;color:var(--cfg-muted)">${esc(tpl.dicaConfig)}</span>` : '<span class="st-tag ok" style="font-size:10px;padding:1px 6px">Pronto em 1 clique</span>'}
+          </div>
+          <div style="display:flex;align-items:center;gap:7px">
+            ${ja
+              ? `<span class="st-tag ${ja.ativo ? 'ok' : ''}">${ja.ativo ? 'Ativo' : 'Adicionado'}</span><button class="cfg-btn" type="button" data-cat-cfg style="padding:4px 9px;font-size:11.5px">Configurar</button>`
+              : `<button class="cfg-btn-primary" type="button" data-cat-ativar style="padding:4px 11px;font-size:11.5px">${icone('plus', 12)} Ativar</button>`}
+          </div>
         </div>
-        <div style="display:flex;align-items:center;gap:7px">
-          <label class="pill-switch"><input type="checkbox" data-mcp-toggle ${m.ativo ? 'checked' : ''}><i></i></label>
-          <button class="cfg-btn" type="button" data-mcp-test style="padding:4px 9px;font-size:11.5px">Testar</button>
-          <button class="cfg-btn" type="button" data-mcp-edit style="padding:4px 9px;font-size:11.5px">Editar</button>
-          <button class="cfg-btn ghost-danger" type="button" data-mcp-del style="padding:4px 8px">${icone('trash', 12)}</button>
-        </div>
-      </div>
-      ${m.descricao ? `<div style="font-size:12px;color:var(--cfg-sub)">${esc(m.descricao)}</div>` : ''}
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <code class="mono" style="font-size:11px;color:var(--cfg-muted)">${esc(resumoCmd)}</code>
-        <span class="st-tag" data-mcp-res="${esc(m.id)}" style="display:none"></span>
-      </div>
-    `;
-    card.querySelector('[data-mcp-toggle]').onchange = e => {
-      m.ativo = e.target.checked;
-      renderizarMcps();
-      marcarAlteracaoConfig();
-    };
-    card.querySelector('[data-mcp-test]').onclick = () => {
-      const sp = card.querySelector(`[data-mcp-res="${m.id}"]`);
-      if (sp) { sp.style.display = 'inline-flex'; sp.className = 'st-tag'; sp.textContent = 'Testando…'; }
-      enviar({ t: 'testarMcp', mcp: m });
-    };
-    card.querySelector('[data-mcp-edit]').onclick = () => abrirModalMcp(m);
-    card.querySelector('[data-mcp-del]').onclick = async () => {
-      if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
-        if (!(await pedirConfirmacao('Excluir MCP', `Deseja remover o servidor "${m.nome}"?`))) return;
-      }
-      const idx = lista.findIndex(x => x.id === m.id);
-      if (idx >= 0) lista.splice(idx, 1);
-      renderizarMcps();
-      marcarAlteracaoConfig();
-    };
-    box.append(card);
+        <div style="font-size:12px;color:var(--cfg-sub)">${esc(tpl.desc)}</div>
+      `;
+      card.querySelector('[data-cat-cfg]')?.addEventListener('click', () => abrirModalMcp(ja));
+      card.querySelector('[data-cat-ativar]')?.addEventListener('click', () => {
+        if (tpl.exigeConfig) {
+          abrirModalMcp(null);
+          mcpPresetSel = tpl.id;
+          const argsCopy = [...tpl.args];
+          if (tpl.id === 'filesystem' && projetoAtivo()?.pasta) argsCopy[argsCopy.length - 1] = projetoAtivo().pasta;
+          preencherFormMcp({ ...tpl, args: argsCopy });
+          renderizarPresetsMcp();
+        } else {
+          lista.push({
+            id: tpl.id,
+            nome: tpl.nome,
+            descricao: tpl.desc,
+            transporte: tpl.transporte,
+            comando: tpl.comando,
+            args: [...tpl.args],
+            url: '',
+            env: { ...tpl.env },
+            escopo: 'global',
+            ativo: true,
+            template: tpl.id
+          });
+          renderizarMcps();
+          marcarAlteracaoConfig();
+        }
+      });
+      catBox.append(card);
+    }
   }
 }
 
@@ -4745,7 +5002,7 @@ const enviarPedido = async () => {
   if (!texto) return;
   if (!projetoAtivo()) {
     const ir = await pedirConfirmacao('Nenhum projeto fundado', 'Você ainda não fundou nenhum projeto local. Deseja abrir a tela Projetos para apontar para uma pasta real do seu computador?');
-    if (ir) alternarSuperficie('config', 'pane-projetos');
+    if (ir) alternarSuperficie('config', 'pane-workspaces');
     return;
   }
   if (!iaConectada) {

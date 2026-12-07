@@ -3498,7 +3498,31 @@ textarea:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 8px;
+  cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
+}
+.cli-sub-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cfg-muted);
+  margin: 12px 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cli-sub-label:first-child { margin-top: 0; }
+.cli-avail-extra {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #0c0c0f;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 .inicio-card:hover {
   border-color: rgba(255, 255, 255, 0.18);
