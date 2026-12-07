@@ -1,0 +1,4106 @@
+import {
+  CITY_W, CITY_H, LOTES_CIDADE,
+  MAP_PAD_X, MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H,
+  criarCanvasCidadeBase, criarCanvasEntornoUrbano, obterCanvasInteriorPredio, obterCanvasTelhadoPredio,
+  obterGeometriaPredio, desenharJanelasAcesasFachada, desenharTerrenoDisponivel,
+  desenharDetalhesDinamicosPredio, calcularRotaNoPredio, atribuirPosicoesAgentesCidade,
+  desenharSpritePersonagem, gerarRetratoDataURL
+} from './world.js';
+import { icone, anelProgressoSVG, injetarIcones } from './icons.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+injetarIcones(document);
+
+const palco = $('palco'), canvas = $('c'), ctx = canvas.getContext('2d');
+const miniCanvas = $('c-mini'), miniCtx = miniCanvas.getContext('2d');
+const cidadeBase = criarCanvasCidadeBase();
+const entornoUrbano = criarCanvasEntornoUrbano();
+
+// Estado vivo da Cidade Multi-Projeto (v0.5.0)
+const ag = {};
+const alphaTelhado = {}; // projId -> 0..1
+let projetos = [], projetoAtivoId = '', modoVisaoCidade = false;
+let contas = {}, clisDetectadas = [];
+let configServidor = { orquestracao: {}, simulacao: {}, ambiente: {}, confirmacoes: {}, fluxos: {}, perfisCli: {}, notificacoes: {}, aparencia: {}, sistema: {}, comandosRapidos: [] };
+let estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
+let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
+let chkSelecionadoIdx = 0, projetoDetalheId = '', popUsoModo = 'detalhado', popRecTab = 'recursos';
+let ws = null, revId = 0, revisaoPendente = null, promptOriginalRevisao = '';
+let selecionadoId = null, agenteAlvoDireto = '';
+let filtroAtivo = '', termoBusca = '', somAtivo = false, audioCtx = null;
+let loteHoverIdx = -1, loteConstrucaoIdx = 0, porteEscolhido = 'agencia';
+
+// Estado da Aba de Configurações
+let rascunho = null, agEditIdx = 0, autoSaveTimer = null, resolverConfirm = null;
+let agFiltroTexto = '', agFiltroConta = '', ultimoStatusSave = { txt: 'Sincronizado', cls: '' };
+
+// Câmera Pan & Zoom na Cidade (6740 x 2120)
+const cam = { x: 120, y: 30, z: 0.62, alvoX: null, alvoY: null, alvoZ: null };
+let arrastando = false, dragIniX = 0, dragIniY = 0, moveuDrag = false;
+
+const projetoAtivo = () => projetos.find(p => p.id === projetoAtivoId) || projetos[0] || null;
+const salasAtivas = () => projetoAtivo()?.salas || [];
+
+function obterMinZoom() {
+  const r = palco.getBoundingClientRect();
+  return Math.max(r.width / MAP_FULL_W, r.height / MAP_FULL_H, 0.16);
+}
+
+function limitarCamera() {
+  const r = palco.getBoundingClientRect();
+  const minZ = obterMinZoom();
+  if (cam.z < minZ) cam.z = minZ;
+  if (cam.z > 2.2) cam.z = 2.2;
+  const minX = r.width - (CITY_W + MAP_PAD_X) * cam.z;
+  const maxX = MAP_PAD_X * cam.z;
+  const minY = r.height - (CITY_H + MAP_PAD_Y) * cam.z;
+  const maxY = MAP_PAD_Y * cam.z;
+  if (minX > maxX) cam.x = (minX + maxX) / 2;
+  else cam.x = Math.max(minX, Math.min(maxX, cam.x));
+  if (minY > maxY) cam.y = (minY + maxY) / 2;
+  else cam.y = Math.max(minY, Math.min(maxY, cam.y));
+}
+
+function ajustarCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = palco.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.floor(r.width * dpr));
+  canvas.height = Math.max(1, Math.floor(r.height * dpr));
+  limitarCamera();
+}
+
+function focarPredio(projId, suave = true) {
+  const p = projetos.find(x => x.id === projId) || projetos[0];
+  if (!p) return;
+  modoVisaoCidade = false;
+  $('btn-visao-cidade').classList.remove('ativa');
+  if (projetoAtivoId !== p.id) {
+    projetoAtivoId = p.id;
+    selecionadoId = null;
+    $('inspetor').style.display = 'none';
+    sincronizarContextoProjetoUI();
+  }
+  const lt = LOTES_CIDADE[p.lote] || LOTES_CIDADE[0];
+  const r = palco.getBoundingClientRect();
+  const offsetEsq = $('painel-esq').classList.contains('recolhido') ? 45 : 296;
+  const offsetInf = $('painel-ativ').classList.contains('minimizado') ? 54 : 158;
+  const utilW = Math.max(320, r.width - offsetEsq - 24);
+  const utilH = Math.max(240, r.height - offsetInf - 18);
+  const z = Math.min(1.05, Math.max(0.42, Math.min(utilW / 1980, utilH / 840)));
+  const nx = offsetEsq + (utilW - lt.w * z) / 2 - lt.x * z;
+  const ny = 10 + (utilH - lt.h * z) / 2 - lt.y * z;
+  if (suave) { cam.alvoX = nx; cam.alvoY = ny; cam.alvoZ = z; }
+  else { cam.x = nx; cam.y = ny; cam.z = z; cam.alvoX = cam.alvoY = cam.alvoZ = null; }
+}
+
+function mostrarVisaoPanoramicaCidade(suave = true) {
+  modoVisaoCidade = true;
+  $('btn-visao-cidade').classList.add('ativa');
+  selecionadoId = null;
+  $('inspetor').style.display = 'none';
+  const r = palco.getBoundingClientRect();
+  const offsetEsq = $('painel-esq').classList.contains('recolhido') ? 45 : 296;
+  const offsetInf = $('painel-ativ').classList.contains('minimizado') ? 54 : 158;
+  const utilW = Math.max(360, r.width - offsetEsq - 24);
+  const utilH = Math.max(260, r.height - offsetInf - 20);
+  const z = Math.max(obterMinZoom(), Math.min(utilW / CITY_W, utilH / CITY_H) * 0.96);
+  const nx = offsetEsq + (utilW - CITY_W * z) / 2;
+  const ny = 12 + (utilH - CITY_H * z) / 2;
+  if (suave) { cam.alvoX = nx; cam.alvoY = ny; cam.alvoZ = z; }
+  else { cam.x = nx; cam.y = ny; cam.z = z; cam.alvoX = cam.alvoY = cam.alvoZ = null; limitarCamera(); }
+}
+
+function focarAgente(id) {
+  const a = ag[id];
+  if (!a) return;
+  alternarSuperficie('campus');
+  modoVisaoCidade = false;
+  $('btn-visao-cidade').classList.remove('ativa');
+  if (a.projetoId && a.projetoId !== projetoAtivoId) {
+    projetoAtivoId = a.projetoId;
+    sincronizarContextoProjetoUI();
+  }
+  selecionadoId = id;
+  const r = palco.getBoundingClientRect();
+  const offsetEsq = $('painel-esq').classList.contains('recolhido') ? 40 : 295;
+  const z = Math.max(cam.z, 0.95);
+  cam.alvoZ = z;
+  cam.alvoX = offsetEsq + (r.width - offsetEsq) / 2 - a.x * z;
+  cam.alvoY = (r.height - 140) / 2 - a.y * z;
+  abrirInspetor(id);
+  renderizarSidebar();
+}
+
+window.addEventListener('resize', ajustarCanvas);
+ajustarCanvas();
+
+// Modal de confirmação
+function pedirConfirmacao(titulo, mensagem) {
+  return new Promise(resolve => {
+    resolverConfirm = resolve;
+    $('confirm-title').textContent = titulo;
+    $('confirm-msg').textContent = mensagem;
+    $('modal-confirm').style.display = 'grid';
+  });
+}
+$('confirm-cancel').onclick = () => { $('modal-confirm').style.display = 'none'; resolverConfirm?.(false); resolverConfirm = null; };
+$('confirm-ok').onclick = () => { $('modal-confirm').style.display = 'none'; resolverConfirm?.(true); resolverConfirm = null; };
+
+// Alternância Cidade vs Configurações
+function alternarSuperficie(qual, subPane = null, focarAgId = null) {
+  const ehCfg = qual === 'config';
+  $('aba-config').classList.toggle('aberta', ehCfg);
+  $('tab-btn-campus').classList.toggle('ativa', !ehCfg);
+  $('tab-btn-config').classList.toggle('ativa', ehCfg);
+  if (ehCfg) {
+    inicializarRascunhoConfig();
+    if (focarAgId && rascunho) {
+      const idx = rascunho.agentes.findIndex(x => x.id === focarAgId);
+      if (idx >= 0) agEditIdx = idx;
+    }
+    renderizarTudoConfig();
+    if (subPane) ativarPaneConfig(subPane);
+  }
+}
+
+$('tab-btn-campus').onclick = () => alternarSuperficie('campus');
+$('tab-btn-config').onclick = () => alternarSuperficie('config');
+$('btn-cfg').onclick = () => alternarSuperficie($('aba-config').classList.contains('aberta') ? 'campus' : 'config');
+$('btn-voltar-app').onclick = () => alternarSuperficie('campus');
+$('btn-fechar-config').onclick = () => alternarSuperficie('campus');
+
+function ativarPaneConfig(paneId) {
+  if ($('cfg-busca-input').value.trim()) {
+    $('cfg-busca-input').value = '';
+    aplicarFiltroBuscaConfig('');
+  }
+  document.querySelectorAll('.cfg-nav-item').forEach(b => b.classList.toggle('ativa', b.dataset.pane === paneId));
+  document.querySelectorAll('.cfg-pane').forEach(p => {
+    const ativo = p.id === paneId;
+    p.classList.toggle('ativa', ativo);
+    if (ativo) $('cfg-bc-atual').textContent = p.dataset.titulo || 'Preferências Base';
+  });
+  document.querySelector('.cfg-body-scroll')?.classList.toggle('modo-split', paneId === 'pane-agentes');
+  if (paneId === 'pane-json') sincronizarJsonBruto();
+}
+document.querySelectorAll('.cfg-nav-item').forEach(btn => {
+  btn.onclick = () => {
+    if (rascunho) coletarCamposFixosNoRascunho();
+    ativarPaneConfig(btn.dataset.pane);
+  };
+});
+
+function aplicarFiltroBuscaConfig(termo) {
+  const q = termo.toLowerCase().trim();
+  const cont = $('cfg-container');
+  if (!q) {
+    cont.classList.remove('em-busca');
+    document.querySelectorAll('.cfg-row, .cfg-sec-wrap, .cfg-pane').forEach(el => el.classList.remove('oculto-busca', 'sem-match'));
+    const navAtiva = document.querySelector('.cfg-nav-item.ativa')?.dataset.pane || 'pane-geral';
+    if ($(navAtiva)) $('cfg-bc-atual').textContent = $(navAtiva).dataset.titulo || 'Preferências Base';
+    document.querySelector('.cfg-body-scroll')?.classList.toggle('modo-split', navAtiva === 'pane-agentes');
+    return;
+  }
+  document.querySelector('.cfg-body-scroll')?.classList.remove('modo-split');
+  cont.classList.add('em-busca');
+  $('cfg-bc-atual').textContent = `Pesquisa: "${termo.trim()}"`;
+  document.querySelectorAll('.cfg-pane').forEach(pane => {
+    let paneMatch = false;
+    pane.querySelectorAll('.cfg-sec-wrap').forEach(sec => {
+      let secMatch = false;
+      const headTxt = (sec.querySelector('.cfg-sec-title')?.textContent || '').toLowerCase();
+      const rows = sec.querySelectorAll('.cfg-row');
+      if (!rows.length) secMatch = sec.textContent.toLowerCase().includes(q);
+      else rows.forEach(r => {
+        const ok = headTxt.includes(q) || r.textContent.toLowerCase().includes(q);
+        r.classList.toggle('oculto-busca', !ok);
+        if (ok) secMatch = true;
+      });
+      sec.classList.toggle('oculto-busca', !secMatch);
+      if (secMatch) paneMatch = true;
+    });
+    pane.classList.toggle('sem-match', !paneMatch);
+  });
+}
+$('cfg-busca-input').oninput = e => aplicarFiltroBuscaConfig(e.target.value);
+
+function beep(freq = 520, dur = 0.08, tipo = 'triangle', forcar = false) {
+  if (!somAtivo && !forcar) return;
+  const volPct = Number(configServidor.simulacao?.volumeSom ?? 50) / 100;
+  if (volPct <= 0 && !forcar) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+    osc.type = tipo;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    g.gain.setValueAtTime(0.06 * Math.max(0.25, volPct), audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + dur);
+  } catch {}
+}
+
+function tocarChime(estilo = null, forcar = false) {
+  const s = estilo || configServidor.notificacoes?.som || 'triunfo';
+  if (s === 'cristal') {
+    beep(880, 0.09, 'sine', forcar);
+    setTimeout(() => beep(1320, 0.14, 'sine', forcar), 90);
+  } else if (s === 'sino') {
+    beep(660, 0.14, 'triangle', forcar);
+    setTimeout(() => beep(990, 0.18, 'sine', forcar), 110);
+  } else if (s === 'pulso') {
+    beep(440, 0.07, 'sine', forcar);
+    setTimeout(() => beep(554, 0.09, 'sine', forcar), 80);
+  } else {
+    beep(523.25, 0.08, 'triangle', forcar);
+    setTimeout(() => beep(659.25, 0.09, 'triangle', forcar), 80);
+    setTimeout(() => beep(783.99, 0.14, 'triangle', forcar), 160);
+  }
+}
+
+function dispararNotificacao(titulo, corpo, forcar = false) {
+  const n = configServidor.notificacoes || {};
+  tocarChime(n.som, forcar);
+  if (!forcar && n.ativadas === false) return;
+  if (typeof Notification === 'undefined') return;
+  if (Notification.permission === 'granted') {
+    try { new Notification(titulo, { body: corpo }); } catch {}
+  } else if (forcar && Notification.permission !== 'denied') {
+    Notification.requestPermission().then(p => {
+      if (p === 'granted') try { new Notification(titulo, { body: corpo }); } catch {}
+      atualizarPermissaoNotifUI();
+    }).catch(() => {});
+  }
+}
+
+const enviar = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
+function atualizarIndicadorSave(txt, cls = '') {
+  ultimoStatusSave = { txt, cls };
+  const el = $('cfg-save-indicator');
+  if (el) { el.textContent = txt; el.className = cls; }
+  const pill = $('ag-save-pill');
+  if (pill) { pill.textContent = txt; pill.className = `ag-save-pill ${cls}`.trim(); }
+}
+
+function marcarAlteracaoConfig() {
+  if (!rascunho) return;
+  coletarCamposFixosNoRascunho();
+  const auto = rascunho.ambiente?.autoSalvarConfig !== false;
+  $('btn-salvar-manual').style.display = auto ? 'none' : 'inline-flex';
+  if (auto) {
+    atualizarIndicadorSave('Salvando…', 'pendente');
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => {
+      sincronizarJsonBruto();
+      enviar({ t: 'salvarConfigCompleta', cfg: rascunho });
+    }, 380);
+  } else {
+    atualizarIndicadorSave('Alterações não salvas', 'pendente');
+  }
+}
+
+$('btn-salvar-manual').onclick = () => {
+  if (!rascunho) return;
+  coletarCamposFixosNoRascunho();
+  sincronizarJsonBruto();
+  atualizarIndicadorSave('Salvando…', 'pendente');
+  enviar({ t: 'salvarConfigCompleta', cfg: rascunho });
+};
+
+// =========================================================================
+// CONEXÃO WEBSOCKET MULTI-PROJETO
+// =========================================================================
+function conecta() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => { $('st-pill').classList.remove('off'); $('st-txt').textContent = 'Conectado'; };
+  ws.onclose = () => {
+    $('st-pill').classList.add('off');
+    $('st-txt').textContent = 'Reconectando';
+    $('modal-rev').style.display = 'none';
+    setTimeout(conecta, 2000);
+  };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'snap') {
+      const primeiraVez = projetos.length === 0;
+      $('ver').textContent = m.versao || 'v0.6.0';
+      projetos = m.projetos || [];
+      if (!projetoAtivoId || !projetos.some(p => p.id === projetoAtivoId)) {
+        projetoAtivoId = projetos[0]?.id || '';
+      }
+      contas = {};
+      (m.contas || []).forEach(c => { contas[c.id] = c; });
+      configServidor = m.configCompleta || configServidor;
+      clisDetectadas = m.clisDetectadas || [];
+      if (m.estatisticas) estatisticas = m.estatisticas;
+      if (m.ipLan) ipLan = m.ipLan;
+      if (m.hostname) hostnameLocal = m.hostname;
+
+      atribuirPosicoesAgentesCidade(ag, projetos);
+      if (primeiraVez && projetoAtivoId) {
+        if (configServidor.orquestracao?.revisaoPadrao !== undefined) {
+          $('rev').checked = Boolean(configServidor.orquestracao.revisaoPadrao);
+        }
+        focarPredio(projetoAtivoId, false);
+      }
+
+      sincronizarSeletorProjetosTopbar();
+      atualizarTopbarCidade();
+      renderizarContasTopbar();
+      sincronizarContextoProjetoUI();
+      aplicarAparenciaGlobal();
+      renderizarComandosRapidosCampus();
+      atualizarStatusBarConfig();
+
+      if ($('aba-config').classList.contains('aberta') && rascunho) {
+        renderizarSidebarProjetos();
+        renderizarLotesCidadeSettings();
+        renderizarChecklist();
+        renderizarClisDetectadas();
+        renderizarSkillsDetectadas();
+        renderizarArtefatosPills();
+        renderizarGitStatusEWorktrees();
+        renderizarEstatisticas();
+        renderizarMobileBeta();
+      }
+      if (selecionadoId && ag[selecionadoId]) atualizarDadosInspetor(ag[selecionadoId]);
+    } else if (m.t === 'log') {
+      const p = projetos.find(x => x.id === m.projetoId);
+      if (p) {
+        p.logs = p.logs || [];
+        p.logs.push(m);
+        if (p.logs.length > 120) p.logs.shift();
+      }
+      if (!m.projetoId || m.projetoId === projetoAtivoId) adicionarLinhaLog(m, true);
+      if (m.tipo === 'ok') {
+        if (configServidor.notificacoes?.tarefaConcluida !== false) dispararNotificacao(`Entrega concluída · ${p?.nome || 'MinkAyni'}`, m.msg || 'Tarefa finalizada.');
+        else beep(660, 0.08, 'triangle');
+      } else if (m.msg?.includes('Bastão')) {
+        if (configServidor.notificacoes?.passagemBastao) dispararNotificacao(`Passagem de Bastão · ${p?.nome || 'MinkAyni'}`, m.msg);
+        else { beep(440, 0.07, 'square'); setTimeout(() => beep(660, 0.11, 'triangle'), 85); }
+      }
+    } else if (m.t === 'passagem') {
+      const a = ag[m.de], b = ag[m.para];
+      if (a && b) {
+        const proj = projetos.find(x => x.id === (m.projetoId || a.projetoId));
+        const geom = proj ? obterGeometriaPredio(proj.lote, proj.porte) : null;
+        const pDest = b.pontoVisita || [b.mesa[0] + (a.x < b.mesa[0] ? -24 : 24), b.mesa[1] + 4];
+        a.q = [...calcularRotaNoPredio(a.x, a.y, pDest[0], pDest[1], geom), { w: 750 }];
+        a.carry = m.bastao ? 2 : 1;
+      }
+    } else if (m.t === 'revisar') {
+      revId = m.id;
+      revisaoPendente = m;
+      promptOriginalRevisao = m.prompt || '';
+      $('rev-title').innerHTML = `${icone('crown', 16)} Aprovação Executiva · ${esc(m.projetoNome || 'Edifício')}`;
+      $('rp').value = promptOriginalRevisao;
+      $('modal-rev').style.display = 'grid';
+      $('rp').focus();
+      if (configServidor.notificacoes?.precisaAprovacao !== false) {
+        dispararNotificacao(`Aprovação necessária · ${m.projetoNome || 'Edifício'}`, 'O Diretor Geral aguarda sua revisão do prompt.');
+      } else beep(580, 0.09, 'sine');
+    } else if (m.t === 'parado') {
+      if (!revisaoPendente || revisaoPendente.projetoId === m.projetoId) {
+        revisaoPendente = null;
+        $('modal-rev').style.display = 'none';
+      }
+    } else if (m.t === 'projetoCriado') {
+      if (m.ok) {
+        $('modal-lote').style.display = 'none';
+        alternarSuperficie('campus');
+        focarPredio(m.projetoId, true);
+        beep(680, 0.1, 'triangle');
+      } else {
+        $('lote-erro').textContent = m.erro || 'Erro ao criar edifício';
+      }
+    } else if (m.t === 'arquivo') {
+      $('arqs-path-head').textContent = m.caminho;
+      $('arqs-conteudo').textContent = m.conteudo || '(arquivo vazio)';
+      $('cfg-viewer-path').textContent = m.caminho;
+      $('cfg-viewer-pre').textContent = m.conteudo || '(arquivo vazio)';
+    } else if (m.t === 'configSalva') {
+      if (m.ok) {
+        atualizarIndicadorSave('Salvo', 'salvo');
+        $('rev').checked = Boolean(rascunho?.orquestracao?.revisaoPadrao);
+      } else atualizarIndicadorSave('Erro: ' + m.erro, 'erro');
+    } else if (m.t === 'resultadoTesteConta') {
+      const el = document.querySelector(`[data-teste-res="${m.id}"]`);
+      if (el) {
+        el.className = 'st-tag ' + (m.ok ? 'ok' : 'warn');
+        el.textContent = m.ok ? `Conectado (${m.ms}ms): ${m.detalhe}` : `Falha (${m.ms}ms): ${m.detalhe}`;
+      }
+    } else if (m.t === 'clisEscaneadas') {
+      atualizarIndicadorSave(`${m.total} ferramentas verificadas`, 'salvo');
+    } else if (m.t === 'abertoExterno') {
+      atualizarIndicadorSave(m.ok ? `Aberto em ${m.app}` : `Falha: ${m.erro}`, m.ok ? 'salvo' : 'erro');
+    } else if (m.t === 'recursosSistema') {
+      recursosSistema = m;
+      renderizarPopoverRecursos();
+    } else if (m.t === 'resultadoBuscaSessoes') {
+      renderizarResultadoBuscaSessoes(m.termo || '', m.itens || []);
+    } else if (m.t === 'projetoAtualizado') {
+      atualizarIndicadorSave(m.ok ? 'Projeto atualizado' : ('Erro: ' + (m.erro || '')), m.ok ? 'salvo' : 'erro');
+    }
+  };
+}
+
+// =========================================================================
+// SELETOR DE PROJETO, MODAL DE LOTE LIVRE & HUD CONTEXTUAL
+// =========================================================================
+function sincronizarSeletorProjetosTopbar() {
+  const sel = $('sel-projeto-hud');
+  sel.innerHTML = '';
+  for (const p of projetos) {
+    const op = document.createElement('option');
+    op.value = p.id;
+    const tagTrab = p.trabalhandoQtd > 0 ? ` (${p.trabalhandoQtd} ativos)` : '';
+    op.textContent = `${p.nome}${tagTrab}`;
+    if (p.id === projetoAtivoId) op.selected = true;
+    sel.append(op);
+  }
+}
+
+$('sel-projeto-hud').onchange = e => focarPredio(e.target.value, true);
+$('btn-visao-cidade').onclick = () => {
+  if (modoVisaoCidade) focarPredio(projetoAtivoId, true);
+  else mostrarVisaoPanoramicaCidade(true);
+};
+
+function sincronizarContextoProjetoUI() {
+  const p = projetoAtivo();
+  if (!p) return;
+  $('painel-esq-titulo').textContent = p.nome;
+  $('cmd-titulo-txt').textContent = `${p.nome} · Diretor Geral`;
+
+  // Atualizar setores disponíveis no dropdown de comando
+  const selSala = $('sala-alvo');
+  const valAnt = selSala.value;
+  selSala.innerHTML = '<option value="auto">Roteamento automático</option>';
+  for (const s of (p.salas || [])) {
+    if (s.tipo !== 'trabalho') continue;
+    const op = document.createElement('option');
+    op.value = s.id;
+    op.textContent = s.nome;
+    if (s.id === valAnt) op.selected = true;
+    selSala.append(op);
+  }
+
+  renderizarFiltrosChips();
+  renderizarSidebar();
+  renderizarLogs();
+}
+
+function atualizarTopbarCidade() {
+  const todosAg = Object.values(ag);
+  const trab = todosAg.filter(a => a.estado === 'trabalhando').length;
+  const dorm = todosAg.filter(a => a.estado === 'dormindo').length;
+  const prec = projetos.reduce((s, p) => s + (p.precisamDeVoce || 0), 0);
+  $('k-salas').textContent = projetos.length;
+  $('k-agentes').textContent = todosAg.length;
+  $('k-trab').textContent = trab;
+  $('k-dorm').textContent = dorm;
+  $('k-prec').textContent = prec;
+  $('box-trab').classList.toggle('ativo', trab > 0);
+  $('box-prec').classList.toggle('alerta', prec > 0);
+}
+
+// Abrir Modal de Construção em Lote Livre
+function abrirModalConstruirLote(loteIdx) {
+  loteConstrucaoIdx = loteIdx;
+  const lt = LOTES_CIDADE[loteIdx] || LOTES_CIDADE[0];
+  $('lote-end-sub').textContent = `${lt.endereco} (Lote ${loteIdx + 1}) · Configure o novo edifício e sua equipe dedicada.`;
+  $('lote-nome').value = '';
+  $('lote-pasta').value = `./projetos/lote-${loteIdx + 1}`;
+  $('lote-erro').textContent = '';
+
+  const selConta = $('lote-conta');
+  selConta.innerHTML = '';
+  for (const c of Object.values(contas)) {
+    const op = document.createElement('option');
+    op.value = c.id;
+    op.textContent = `${c.id} — ${c.nome} (${(c.adapter || 'demo').toUpperCase()})`;
+    selConta.append(op);
+  }
+  $('modal-lote').style.display = 'grid';
+  $('lote-nome').focus();
+}
+
+$('lote-nome').oninput = e => {
+  const slug = e.target.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (slug) $('lote-pasta').value = `./projetos/${slug}`;
+};
+
+document.querySelectorAll('#lote-portes-grid .porte-card').forEach(btn => {
+  btn.onclick = () => {
+    porteEscolhido = btn.dataset.porte;
+    document.querySelectorAll('#lote-portes-grid .porte-card').forEach(b => b.classList.toggle('ativo', b === btn));
+  };
+});
+
+$('btn-confirmar-lote').onclick = () => {
+  const nome = $('lote-nome').value.trim();
+  if (!nome) { $('lote-erro').textContent = 'Informe o nome do projeto'; return; }
+  enviar({
+    t: 'criarProjetoLote',
+    lote: loteConstrucaoIdx,
+    nome,
+    pasta: $('lote-pasta').value.trim(),
+    porte: porteEscolhido,
+    contaPadrao: $('lote-conta').value
+  });
+};
+
+function renderizarContasTopbar() {
+  const bar = $('contas-bar');
+  if (!bar) return;
+  const lista = Object.values(contas);
+  const dots = lista.slice(0, 6).map(c => `<i style="background:${esc(c.cor || '#e07a38')}"></i>`).join('');
+  bar.innerHTML = `
+    <button class="ias-summary-pill" id="btn-topbar-ias" type="button" title="Ver, alternar ou adicionar contas de IA">
+      <span class="ias-dots">${dots}</span>
+      <span>${lista.length} ${lista.length === 1 ? 'IA ativa' : 'IAs ativas'}</span>
+      ${icone('chevronDown', 12)}
+    </button>
+  `;
+  $('btn-topbar-ias').onclick = e => {
+    e.stopPropagation();
+    const pop = $('pop-topbar-ias');
+    if (!pop) return;
+    const abrir = !pop.classList.contains('aberto');
+    fecharTodosPopovers();
+    pop.classList.toggle('aberto', abrir);
+    if (abrir) renderizarPopoverTopbarIas();
+  };
+  if ($('pop-topbar-ias')?.classList.contains('aberto')) renderizarPopoverTopbarIas();
+}
+
+function renderizarPopoverTopbarIas() {
+  const body = $('pop-topbar-ias-body'), cnt = $('pop-ias-count');
+  if (!body) return;
+  const lista = Object.values(contas);
+  if (cnt) cnt.textContent = `${lista.length} ${lista.length === 1 ? 'IA' : 'IAs'}`;
+  body.innerHTML = lista.map(c => `
+    <div class="topbar-ias-item">
+      <div style="display:flex;align-items:center;gap:9px;min-width:0">
+        <span class="badge-conta" style="background:${esc(c.cor || '#64748b')}">${esc(c.id)}</span>
+        <div style="min-width:0">
+          <div style="font-size:12.5px;font-weight:600;color:#fafafa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nome)} <span class="badge-beta">${esc((c.adapter || 'demo').toUpperCase())}</span></div>
+          <div class="mono" style="font-size:10.5px;color:var(--cfg-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.modelo || c.comando || 'padrao')} · ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok</div>
+        </div>
+      </div>
+      <button class="cfg-btn" type="button" data-ias-cfg style="padding:3px 8px;font-size:11px">Editar</button>
+    </div>
+  `).join('');
+  body.querySelectorAll('[data-ias-cfg]').forEach(b => {
+    b.onclick = () => { $('pop-topbar-ias').classList.remove('aberto'); alternarSuperficie('config', 'pane-contas'); };
+  });
+}
+
+$('btn-pop-ias-cfg')?.addEventListener('click', () => {
+  $('pop-topbar-ias')?.classList.remove('aberto');
+  alternarSuperficie('config', 'pane-contas');
+});
+$('btn-pop-ias-add')?.addEventListener('click', () => {
+  $('pop-topbar-ias')?.classList.remove('aberto');
+  alternarSuperficie('config', 'pane-clis');
+  criarNovaContaIA();
+});
+
+function renderizarFiltrosChips() {
+  const bar = $('filtros-bar');
+  bar.innerHTML = '';
+  for (const c of Object.values(contas)) {
+    const bt = document.createElement('button');
+    bt.type = 'button';
+    bt.className = 'chip' + (filtroAtivo === `conta:${c.id}` ? ' ativo' : '');
+    bt.dataset.f = `conta:${c.id}`;
+    const sp = document.createElement('span');
+    sp.className = 'badge-sm';
+    sp.style.background = c.cor || '#64748b';
+    sp.textContent = c.id;
+    bt.append(sp, ' ' + c.nome);
+    bar.append(bt);
+  }
+  for (const [f, icoNome, lbl] of [['ativos', 'zap', 'Ativos'], ['dormindo', 'moon', 'Dormindo']]) {
+    const bt = document.createElement('button');
+    bt.type = 'button';
+    bt.className = 'chip' + (filtroAtivo === f ? ' ativo' : '');
+    bt.dataset.f = f;
+    bt.innerHTML = `${icone(icoNome, 12)} <span>${lbl}</span>`;
+    bar.append(bt);
+  }
+}
+
+function formatarTempoRelativo(a) {
+  if (a.estado === 'trabalhando') return 'trabalhando';
+  if (a.estado === 'dormindo' && a.acordaEm) {
+    const rest = Math.max(0, Math.ceil((a.acordaEm - Date.now()) / 1000));
+    return `dormindo ${String((rest / 60) | 0).padStart(2, '0')}:${String(rest % 60).padStart(2, '0')}`;
+  }
+  const seg = Math.max(0, Math.floor((Date.now() - (a.mudancaEm || Date.now())) / 1000));
+  if (seg < 60) return `${a.estado} ${seg}s`;
+  const min = Math.floor(seg / 60);
+  if (min < 60) return `${a.estado} ${min}m`;
+  return `${a.estado} ${Math.floor(min / 60)}h ${min % 60}m`;
+}
+
+function iconePorStatusTipo(tipo) {
+  if (tipo === 'ok') return icone('check', 12);
+  if (tipo === 'work') return icone('zap', 12);
+  if (tipo === 'warn') return icone('coffee', 12);
+  if (tipo === 'sleep') return icone('moon', 12);
+  return icone('clock', 12);
+}
+
+function renderizarSidebar() {
+  const cont = $('lista-salas');
+  cont.innerHTML = '';
+  const p = projetoAtivo();
+  if (!p) return;
+  const q = termoBusca.toLowerCase().trim();
+  const salasOrd = [...(p.salas || [])].sort((a, b) => (a.id === 'presidencia' ? -1 : b.id === 'presidencia' ? 1 : 0));
+
+  for (const s of salasOrd) {
+    const membros = Object.values(ag).filter(a => {
+      if (a.projetoId !== p.id) return false;
+      const salaVisual = a.estado === 'dormindo' ? 'lounge' : (a.estado === 'cansado' ? 'copa' : a.sala);
+      if (salaVisual !== s.id) return false;
+      if (filtroAtivo.startsWith('conta:') && a.conta !== filtroAtivo.slice(6)) return false;
+      if (filtroAtivo === 'ativos' && a.estado !== 'trabalhando') return false;
+      if (filtroAtivo === 'dormindo' && a.estado !== 'dormindo') return false;
+      if (q && !`${a.nome} ${a.papel} ${s.nome} conta ${a.conta}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (!membros.length && (q || filtroAtivo || (s.tipo !== 'trabalho' && s.id !== 'presidencia'))) continue;
+
+    const grupo = document.createElement('div');
+    grupo.className = 'grupo-sala';
+
+    const tit = document.createElement('div');
+    tit.className = 'grupo-titulo' + (s.id === 'presidencia' ? ' vip' : '');
+    if (s.id === 'presidencia') tit.insertAdjacentHTML('beforeend', icone('crown', 13));
+    const nomeS = document.createElement('span');
+    nomeS.textContent = s.nome;
+    const qtd = document.createElement('span');
+    qtd.className = 'grupo-qtd';
+    qtd.textContent = membros.length;
+    tit.append(nomeS, qtd);
+
+    const camS = document.createElement('div');
+    camS.className = 'grupo-caminho';
+    camS.textContent = s.id === 'presidencia' ? `${s.caminho} · Sala Exclusiva` : (s.caminho || '');
+    grupo.append(tit, camS);
+
+    for (const a of membros) {
+      const card = document.createElement('div');
+      card.className = 'card-agente' + (selecionadoId === a.id ? ' selecionado' : '');
+      card.onclick = () => focarAgente(a.id);
+
+      const rw = document.createElement('div');
+      rw.className = 'retrato-wrap';
+      const img = document.createElement('img');
+      img.src = gerarRetratoDataURL(a.id, a.visual);
+      img.alt = `Retrato de ${a.nome}`;
+      rw.append(img);
+
+      if (a.limite > 0) {
+        const me = document.createElement('div');
+        me.className = 'mini-energia';
+        const bar = document.createElement('i');
+        bar.style.width = `${a.energia}%`;
+        bar.style.background = a.energia > 50 ? '#34d399' : a.energia > 20 ? '#f59e0b' : '#ef4444';
+        me.append(bar);
+        rw.append(me);
+      }
+
+      const corpo = document.createElement('div');
+      corpo.className = 'ag-corpo';
+
+      const l1 = document.createElement('div');
+      l1.className = 'ag-linha1';
+      const nm = document.createElement('span');
+      nm.className = 'ag-nome';
+      nm.textContent = a.nome;
+      const bConta = document.createElement('span');
+      bConta.className = 'badge-sm';
+      bConta.style.background = contas[a.conta]?.cor || '#64748b';
+      bConta.textContent = a.conta || 'A';
+      const tmp = document.createElement('span');
+      tmp.className = 'ag-tempo';
+      tmp.dataset.agTempo = a.id;
+      tmp.textContent = formatarTempoRelativo(a);
+      l1.append(nm, bConta, tmp);
+
+      const l2 = document.createElement('div');
+      l2.className = `ag-linha2 ${a.statusTipo || ''}`;
+      l2.insertAdjacentHTML('beforeend', iconePorStatusTipo(a.statusTipo));
+      const stSpan = document.createElement('span');
+      stSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis';
+      stSpan.textContent = a.statusTexto || 'Aguardando instruções';
+      l2.append(stSpan);
+
+      corpo.append(l1, l2);
+      card.append(rw, corpo);
+      grupo.append(card);
+    }
+    cont.append(grupo);
+  }
+}
+
+setInterval(() => {
+  document.querySelectorAll('[data-ag-tempo]').forEach(el => {
+    const a = ag[el.dataset.agTempo];
+    if (a) el.textContent = formatarTempoRelativo(a);
+  });
+  if (selecionadoId && ag[selecionadoId]) atualizarDadosInspetor(ag[selecionadoId]);
+}, 1000);
+
+function renderizarLogs() {
+  const el = $('log');
+  el.innerHTML = '';
+  const p = projetoAtivo();
+  (p?.logs || []).forEach(m => adicionarLinhaLog(m, false));
+  el.scrollTop = el.scrollHeight;
+}
+
+function adicionarLinhaLog(m, rolar = true) {
+  const row = document.createElement('div');
+  row.className = 'log-row';
+  if (m.id && ag[m.id]) row.onclick = () => focarAgente(m.id);
+
+  const h = document.createElement('span');
+  h.className = 'log-hora';
+  h.textContent = m.h || '';
+
+  const quem = document.createElement('span');
+  quem.className = 'log-quem';
+  if (m.id && ag[m.id]) {
+    const im = document.createElement('img');
+    im.src = gerarRetratoDataURL(m.id, ag[m.id].visual);
+    im.alt = '';
+    quem.append(im);
+  }
+  const qTxt = document.createElement('span');
+  qTxt.textContent = m.nome || m.id || 'Sistema';
+  quem.append(qTxt);
+  if (m.conta && contas[m.conta]) {
+    const bc = document.createElement('span');
+    bc.className = 'badge-sm';
+    bc.style.background = contas[m.conta].cor;
+    bc.textContent = m.conta;
+    quem.append(bc);
+  }
+
+  const sala = document.createElement('span');
+  sala.className = 'log-sala';
+  sala.textContent = m.salaNome || 'Escritório';
+
+  const msg = document.createElement('span');
+  msg.className = `log-msg ${m.tipo || ''}`;
+  msg.insertAdjacentHTML('beforeend', m.msg?.includes('Bastão') ? icone('flame', 12) : iconePorStatusTipo(m.tipo));
+  const mSpan = document.createElement('span');
+  mSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis';
+  mSpan.textContent = m.msg || '';
+  msg.append(mSpan);
+
+  row.append(h, quem, sala, msg);
+  $('log').append(row);
+  if (rolar) $('log').scrollTop = $('log').scrollHeight;
+}
+
+function abrirInspetor(id) {
+  const a = ag[id];
+  if (!a) return;
+  $('inspetor').style.display = 'block';
+  atualizarDadosInspetor(a);
+}
+
+function atualizarDadosInspetor(a) {
+  $('ins-img').src = gerarRetratoDataURL(a.id, a.visual);
+  $('ins-nome').textContent = a.nome;
+  $('ins-conta').textContent = a.conta || 'A';
+  $('ins-conta').style.background = contas[a.conta]?.cor || '#64748b';
+  const papeis = { 'lider': 'Diretor Geral · Presidência', 'engenheiro-de-prompt': 'Engenheiro de Prompt', 'codador': 'Engenheiro de Software', 'revisor': 'Engenheiro de Qualidade' };
+  $('ins-papel').textContent = `${papeis[a.papel] || a.papel} · ${formatarTempoRelativo(a)}`;
+  const proj = projetos.find(p => p.id === a.projetoId);
+  const sNome = proj?.salas?.find(s => s.id === a.sala)?.nome || a.sala;
+  $('ins-sala').textContent = `${proj?.nome || ''} · ${sNome}`;
+  const limEf = a.limiteEfetivo ?? a.limite ?? 0;
+  $('ins-energia-lbl').textContent = limEf ? `Energia: ${a.energia}%` : 'Sem teto fixo (cooldown apenas em 429)';
+  $('ins-tokens').textContent = limEf ? `${a.usados} / ${limEf} tok` : `${a.usados} tok`;
+  $('ins-barra').style.width = `${a.energia}%`;
+  $('ins-barra').style.background = a.energia > 50 ? '#34d399' : a.energia > 20 ? '#f59e0b' : '#ef4444';
+  $('ins-prev').textContent = a.ultimaEntrega || a.statusTexto || 'Nenhuma entrega registrada até o momento.';
+  $('ins-dormir').style.display = a.papel === 'lider' ? 'none' : 'inline-flex';
+  $('ins-acordar').style.display = (a.estado === 'dormindo' || a.usados > 0) && a.papel !== 'lider' ? 'inline-flex' : 'none';
+}
+
+$('ins-fechar').onclick = () => { selecionadoId = null; $('inspetor').style.display = 'none'; renderizarSidebar(); };
+$('ins-dormir').onclick = () => { if (selecionadoId) enviar({ t: 'dormir', id: selecionadoId }); };
+$('ins-acordar').onclick = () => { if (selecionadoId) enviar({ t: 'acordar', id: selecionadoId }); };
+$('ins-editar').onclick = () => { if (selecionadoId) alternarSuperficie('config', 'pane-agentes', selecionadoId); };
+$('ins-pedir').onclick = () => {
+  if (!selecionadoId || !ag[selecionadoId]) return;
+  const a = ag[selecionadoId];
+  if (a.projetoId && a.projetoId !== projetoAtivoId) {
+    projetoAtivoId = a.projetoId;
+    sincronizarContextoProjetoUI();
+  }
+  agenteAlvoDireto = a.papel === 'codador' ? a.id : '';
+  if ([...$('sala-alvo').options].some(o => o.value === a.sala)) $('sala-alvo').value = a.sala;
+  $('cmd-titulo-txt').textContent = a.papel === 'codador' ? `Tarefa direta · ${a.nome}` : `${projetoAtivo()?.nome || ''} · Diretor Geral`;
+  $('t').focus();
+};
+
+// =========================================================================
+// MOTOR DE CONFIGURAÇÕES OBSIDIANA + GESTÃO DOS LOTES DA CIDADE
+// =========================================================================
+function inicializarRascunhoConfig() {
+  const p = projetoAtivo();
+  rascunho = {
+    projetoEditadoId: p?.id || '',
+    porta: configServidor.porta || 4760,
+    pasta: p?.pasta || configServidor.pasta || './projeto',
+    checkpointGit: Boolean(p?.checkpointGit ?? configServidor.checkpointGit),
+    prefixoCommit: configServidor.prefixoCommit || 'minkayni: ',
+    permitirEscritaApi: configServidor.permitirEscritaApi !== false,
+    orquestracao: structuredClone(configServidor.orquestracao || {}),
+    simulacao: structuredClone(configServidor.simulacao || {}),
+    ambiente: structuredClone(configServidor.ambiente || {}),
+    confirmacoes: structuredClone(configServidor.confirmacoes || {}),
+    fluxos: structuredClone(configServidor.fluxos || {}),
+    perfisCli: structuredClone(configServidor.perfisCli || {}),
+    notificacoes: structuredClone(configServidor.notificacoes || { ativas: true, aoConcluir: true, aoPedirAprovacao: true, aoPassarBastao: true, som: 'triunfo' }),
+    aparencia: structuredClone(configServidor.aparencia || { fonteLogPx: 12, statusBarUso: true, statusBarManterAtivo: true, statusBarClis: true, statusBarRecursos: true }),
+    sistema: structuredClone(configServidor.sistema || { manterAtivo: 'agente', mobileModo: 'lan', mobileAoSair: 'notificar', experimentalDiagnostico: false }),
+    comandosRapidos: structuredClone(configServidor.comandosRapidos || []),
+    skills: structuredClone(configServidor.skills || []),
+    contas: Object.values(contas).map(({ tokensUsados, chaveDefinida, ...c }) => structuredClone(c)),
+    agentes: (p?.agentes || []).map(a => ({
+      id: a.id,
+      nome: a.nome,
+      papel: a.papel,
+      especializacao: a.especializacao || '',
+      sala: a.sala,
+      conta: a.conta,
+      adapter: a.adapterProprio || '',
+      modelo: a.modeloProprio || '',
+      limite: a.limite || 0,
+      resetMin: a.resetMin ?? 5,
+      modoLimite: a.modoLimite === 'personalizado' ? 'personalizado' : 'herdar',
+      descansoAutoRateLimit: a.descansoAutoRateLimit !== false,
+      promptSistema: a.promptSistema || '',
+      skills: Array.isArray(a.skills) ? [...a.skills] : [],
+      visual: structuredClone(a.visual || { pele: '#f1c29b', cabelo: '#2c221e', camisa: '#3b82f6', estilo: 0, acessorio: 'nenhum' })
+    }))
+  };
+  if (agEditIdx >= rascunho.agentes.length) agEditIdx = 0;
+  $('btn-salvar-manual').style.display = rascunho.ambiente?.autoSalvarConfig !== false ? 'none' : 'inline-flex';
+  atualizarIndicadorSave('Sincronizado');
+}
+
+function renderizarLotesCidadeSettings() {
+  const grp = $('cfg-lotes-cidade-group');
+  if (!grp) return;
+  grp.innerHTML = '';
+  const nomesPorte = { estudio: 'Estúdio (4 salas · 5 agentes)', agencia: 'Agência (6 salas · 9 agentes)', sede: 'Sede (10 salas · 14 agentes)' };
+
+  for (const lt of LOTES_CIDADE) {
+    const p = projetos.find(x => x.lote === lt.idx);
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    if (p) {
+      r.innerHTML = `
+        <div class="cfg-row-info">
+          <div class="cfg-row-title">
+            <span class="st-tag ${p.id === projetoAtivoId ? 'ok' : ''}">Lote ${lt.idx + 1}</span>
+            <span>${esc(p.nome)}</span>
+            <span style="font-size:11.5px;color:var(--cfg-muted)">${esc(nomesPorte[p.porte] || p.porte)}</span>
+          </div>
+          <div class="cfg-row-desc mono">${esc(p.pasta)}</div>
+        </div>
+        <div class="cfg-row-ctrl">
+          <button class="cfg-btn" type="button" data-ir="${esc(p.id)}">Visitar edifício</button>
+          ${projetos.length > 1 ? `<button class="cfg-btn cfg-btn-danger" type="button" data-demolir="${esc(p.id)}">${icone('trash', 13)}</button>` : ''}
+        </div>
+      `;
+      r.querySelector('[data-ir]').onclick = () => { alternarSuperficie('campus'); focarPredio(p.id, true); };
+      const bDem = r.querySelector('[data-demolir]');
+      if (bDem) bDem.onclick = async () => {
+        const ok = await pedirConfirmacao('Desvincular edifício do lote', `Deseja remover o edifício "${p.nome}" do Lote ${lt.idx + 1}? Os arquivos da pasta ${p.pasta} permanecerão intactos no disco.`);
+        if (ok) enviar({ t: 'removerProjeto', projetoId: p.id });
+      };
+    } else {
+      r.innerHTML = `
+        <div class="cfg-row-info">
+          <div class="cfg-row-title">
+            <span class="st-tag">Lote ${lt.idx + 1}</span>
+            <span style="color:var(--cfg-sub)">Terreno urbano disponível (${esc(lt.endereco)})</span>
+          </div>
+          <div class="cfg-row-desc">Pronto para receber um Estúdio, Agência ou Sede com equipe independente.</div>
+        </div>
+        <div class="cfg-row-ctrl">
+          <button class="cfg-btn-primary" type="button">${icone('plus', 13)} Fundar edifício</button>
+        </div>
+      `;
+      r.querySelector('button').onclick = () => abrirModalConstruirLote(lt.idx);
+    }
+    grp.append(r);
+  }
+}
+
+function atualizarStatusBarConfig() {
+  const listaContas = Object.values(contas);
+  const resumoContas = listaContas.length > 2
+    ? `${listaContas.length} IAs · ${listaContas.map(c => `${c.id} ${(c.tokensUsados || 0).toLocaleString('pt-BR')}`).join(' · ')} tok`
+    : listaContas.map(c => `${c.nome} ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok`).join(' · ');
+  if ($('sb-uso-contas')) $('sb-uso-contas').textContent = `Usado · ${resumoContas || '0 tok'}`;
+  const algumaReal = Object.values(contas).some(c => c.adapter && c.adapter !== 'demo');
+  if ($('sb-aviso-modo')) $('sb-aviso-modo').textContent = algumaReal ? 'Provedor real conectado' : 'Modo simulado · conecte uma CLI ou API';
+  const clisAg = clisDetectadas.filter(c => c.categoria === 'agente-cli');
+  if ($('nav-cli-count')) $('nav-cli-count').textContent = `${clisAg.filter(c => c.instalado).length}/${clisAg.length || 4}`;
+  if ($('sb-clis-lbl')) $('sb-clis-lbl').textContent = `${clisDetectadas.filter(c => c.instalado).length} CLIs`;
+  if ($('sb-agentes-lbl')) $('sb-agentes-lbl').textContent = `${projetos.length} prédios · ${Object.keys(ag).length} agentes`;
+  const modoManter = configServidor.sistema?.manterAtivo || 'agente';
+  const lblManter = { ativado: 'Ativado', agente: 'Agente', desativado: 'Desativado' }[modoManter] || 'Agente';
+  if ($('sb-manter-lbl')) $('sb-manter-lbl').textContent = lblManter;
+  if ($('sb-manter-dot')) $('sb-manter-dot').style.background = modoManter === 'desativado' ? '#52525b' : '#34d399';
+  if ($('sb-recursos-lbl')) $('sb-recursos-lbl').textContent = `Recursos · ${configServidor.porta || 4760}`;
+  renderizarChecklist();
+  atualizarPopoversAbertos();
+}
+
+function renderizarChecklist() {
+  const p = projetoAtivo();
+  const temCliOuApi = Object.values(contas).some(c => c.adapter !== 'demo') || clisDetectadas.some(c => c.categoria === 'agente-cli' && c.instalado);
+  const temAgentesMd = (p?.instrucoesDetectadas || []).some(i => (i.arquivo === 'AGENTS.md' || i.arquivo === 'CLAUDE.md') && i.existe);
+  const multiPredios = projetos.length >= 2;
+  const jaEntregou = projetos.some(pr => (pr.logs || []).some(l => l.tipo === 'ok'));
+  const notifOk = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+
+  const itens = [
+    { cat: 'PREPARAÇÃO', ok: temCliOuApi, tit: 'Conectar um Motor CLI ou chave de API', desc: 'Ative Claude Code, Codex, Gemini CLI, Ollama ou uma chave de API real para codar diretamente nos edifícios.', pane: 'pane-clis', acao: 'Abrir Motores CLI' },
+    { cat: 'PREPARAÇÃO', ok: Boolean(p?.gitInicializado), tit: `Inicializar Git em ${p?.nome || 'edifício'}`, desc: 'Habilita checkpoints automáticos após entregas e envia git diff + histórico no repasse de Bastão.', pane: 'pane-git', acao: 'Abrir Linha do Tempo Git' },
+    { cat: 'PREPARAÇÃO', ok: notifOk, tit: 'Ativar avisos e timbre sonoro', desc: 'Receba avisos imediatos quando o Diretor Geral aguardar aprovação ou concluir uma entrega.', pane: 'pane-notificacoes', acao: 'Abrir Avisos & Timbres', extraNotif: true },
+    { cat: 'MARCOS DA CIDADE', ok: multiPredios, tit: 'Operar múltiplos edifícios na Cidade', desc: `${projetos.length} edifícios ativos simultaneamente em lotes independentes da malha urbana.`, pane: 'pane-workspaces', acao: 'Gerenciar Lotes & Estações' },
+    { cat: 'MARCOS DA CIDADE', ok: temAgentesMd, tit: `Criar AGENTS.md em ${p?.nome || 'edifício'}`, desc: 'Injeta diretrizes arquiteturais da pasta em todos os codadores e revisores do prédio.', pane: 'pane-skills', acao: 'Abrir Skills & Vibe Coding' },
+    { cat: 'MARCOS DA CIDADE', ok: jaEntregou, tit: 'Concluir primeira entrega na Cidade', desc: 'Envie um pedido na Sala do Diretor Geral e acompanhe o fluxo até a entrega final.', pane: null, acao: 'Ir à Cidade' }
+  ];
+
+  const concluidos = itens.filter(i => i.ok).length;
+  if ($('chk-ring-slot')) $('chk-ring-slot').innerHTML = anelProgressoSVG(concluidos, itens.length, 15);
+  if ($('chk-count-lbl')) $('chk-count-lbl').textContent = `${concluidos}/${itens.length}`;
+
+  const colEsq = $('chk-steps-col'), colDir = $('chk-detail-card');
+  if (!colEsq || !colDir) return;
+  if (chkSelecionadoIdx >= itens.length) chkSelecionadoIdx = 0;
+
+  colEsq.innerHTML = '';
+  let ultimaCat = '';
+  itens.forEach((it, idx) => {
+    if (it.cat !== ultimaCat) {
+      ultimaCat = it.cat;
+      const h = document.createElement('div');
+      h.className = 'cfg-nav-group-title';
+      h.style.padding = '8px 6px 4px';
+      h.textContent = it.cat;
+      colEsq.append(h);
+    }
+    const bt = document.createElement('button');
+    bt.type = 'button';
+    bt.className = 'chk-step-btn' + (idx === chkSelecionadoIdx ? ' ativo' : '') + (it.ok ? ' done' : '');
+    bt.innerHTML = `
+      <span class="chk-dot">${it.ok ? icone('check', 11) : ''}</span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.tit)}</span>
+    `;
+    bt.onclick = () => { chkSelecionadoIdx = idx; renderizarChecklist(); };
+    colEsq.append(bt);
+  });
+
+  const sel = itens[chkSelecionadoIdx];
+  colDir.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <span class="st-tag ${sel.ok ? 'ok' : ''}"><i class="st-dot"></i> ${sel.ok ? 'Concluído' : 'Pendente'}</span>
+      <span style="font-size:11px;color:var(--cfg-muted)">${esc(sel.cat)}</span>
+    </div>
+    <h4 style="margin:2px 0 0;font-size:15px;color:var(--cfg-ink)">${esc(sel.tit)}</h4>
+    <p style="margin:0;font-size:12.5px;color:var(--cfg-sub);line-height:1.55">${esc(sel.desc)}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+      <button class="cfg-btn-primary" id="chk-btn-acao" type="button">${esc(sel.acao)} ${icone('chevronRight', 13)}</button>
+      ${sel.extraNotif ? `<button class="cfg-btn" id="chk-btn-test-notif" type="button">${icone('bell', 13)} Enviar notificação de teste</button>` : ''}
+    </div>
+  `;
+  colDir.querySelector('#chk-btn-acao').onclick = () => {
+    if (sel.pane) ativarPaneConfig(sel.pane);
+    else { alternarSuperficie('campus'); $('t').focus(); }
+  };
+  const bTest = colDir.querySelector('#chk-btn-test-notif');
+  if (bTest) bTest.onclick = () => dispararNotificacao('MinkAyni · Notificação de Teste', 'Alertas do Diretor Geral e sinais sonoros estão funcionando.', true);
+}
+
+function renderizarTudoConfig() {
+  if (!rascunho) return;
+  preencherCamposFixos();
+  renderizarSidebarProjetos();
+  renderizarLotesCidadeSettings();
+  renderizarChecklist();
+  renderizarClisDetectadas();
+  renderizarContasAtivasNoCli();
+  renderizarPerfisCli();
+  renderizarConfigAgentes();
+  renderizarConfigContas();
+  renderizarRegrasRoteamento();
+  renderizarBibliotecaSkills();
+  renderizarSkillsDetectadas();
+  renderizarArtefatosPills();
+  renderizarGitStatusEWorktrees();
+  renderizarSessoesTerminal();
+  renderizarComandosRapidosConfig();
+  renderizarAtalhos($('inp-filtro-atalhos')?.value || '');
+  renderizarEstatisticas();
+  renderizarMobileBeta();
+  atualizarPermissaoNotifUI();
+  sincronizarJsonBruto();
+}
+
+function preencherCamposFixos() {
+  const o = rascunho.orquestracao, s = rascunho.simulacao;
+  const am = rascunho.ambiente, cf = rascunho.confirmacoes, fl = rascunho.fluxos;
+
+  $('amb-aba-inicial').value = am.abaInicial || 'campus';
+  $('amb-autosave').checked = am.autoSalvarConfig !== false;
+  $('amb-editor').value = am.editorPadrao || 'vscode';
+  $('amb-worktree').value = am.isolamentoWorktree || 'compartilhado';
+  $('amb-ocultar-wt').checked = Boolean(am.ocultarWorktreesExternas);
+  $('amb-limpeza').value = am.limpezaAutoMin ?? 0;
+  $('amb-extrapath').value = am.extraPathCli || '/opt/homebrew/bin:/usr/local/bin';
+
+  $('conf-parar').checked = cf.pararExecucaoAtiva !== false;
+  $('conf-descartar').checked = cf.descartarPromptEditado !== false;
+  $('conf-limpar').checked = cf.limparEstadoProjeto !== false;
+  $('conf-excluir').checked = cf.excluirAgenteOuConta !== false;
+  $('conf-reset').checked = Boolean(cf.resetarEnergiaGlobal);
+
+  $('sim-plaquetas').checked = s.mostrarPlaquetas !== false;
+  $('sim-baloes').checked = s.mostrarBaloes !== false;
+  $('sim-carros').checked = s.mostrarCarros !== false;
+  $('sim-vel').value = s.velocidadeBonecos ?? 1;
+  $('sim-vol').value = s.volumeSom ?? 50;
+  $('sim-dmin').value = s.demoMinMs ?? 1500;
+  $('sim-dmax').value = s.demoMaxMs ?? 2700;
+  $('sim-dtok').value = s.demoTokensBase ?? 180;
+
+  $('ws-pasta').value = rascunho.pasta || './projeto';
+  $('ws-pasta-desc').textContent = `Edifício selecionado (${projetoAtivo()?.nome || ''}): ${rascunho.pasta}`;
+  $('ws-escrita').checked = rascunho.permitirEscritaApi !== false;
+  $('ws-git').checked = Boolean(rascunho.checkpointGit);
+  $('ws-prefixo').value = rascunho.prefixoCommit || 'minkayni: ';
+
+  $('orq-prompter').checked = o.usarPrompter !== false;
+  $('orq-revisao').checked = o.revisaoPadrao !== false;
+  $('orq-qa').checked = o.usarQA !== false;
+  $('orq-fallback').checked = o.fallbackEntreSalas !== false;
+  $('orq-ctxarqs').checked = o.incluirArquivosContexto !== false;
+  $('orq-ctxkb').value = o.limiteContextoKb ?? 24;
+  $('orq-bfestado').checked = o.incluirEstadoBriefing !== false;
+  $('orq-bfgit').checked = o.incluirGitBriefing !== false;
+  $('orq-commits').value = o.commitsBriefing ?? 5;
+  $('orq-timeout').value = o.timeoutExecucaoSeg ?? 180;
+  $('orq-teto-padrao').value = Number(o.tetoTokensPadrao || 0);
+  $('orq-cooldown-padrao').value = Number(o.cooldownMinPadrao ?? 5);
+  $('orq-auto-429').checked = o.descansoAutoRateLimit !== false;
+  sincronizarUiRitmoGlobal();
+  $('orq-cansado').value = o.limiarCansado ?? 50;
+  $('orq-exausto').value = o.limiarExausto ?? 20;
+
+  $('flx-agentesmd').checked = fl.injetarAgentesMd !== false;
+  $('flx-skillssetor').checked = fl.injetarSkillsSetor !== false;
+  $('flx-artefatos').checked = fl.salvarArtefatosHistorico !== false;
+  $('flx-verif').checked = Boolean(fl.verificacaoPosEntrega);
+  $('flx-cmdpos').value = fl.comandoPosEntrega || 'npm test';
+
+  const nt = rascunho.notificacoes || {}, ap = rascunho.aparencia || {}, si = rascunho.sistema || {};
+  $('ntf-ativas').checked = nt.ativadas !== false;
+  $('ntf-concluir').checked = nt.tarefaConcluida !== false;
+  $('ntf-aprovacao').checked = nt.precisaAprovacao !== false;
+  $('ntf-bastao').checked = nt.passagemBastao !== false;
+  $('ntf-som').value = nt.som || 'triunfo';
+
+  $('apr-fonte-log').value = ap.tamanhoFonteLog ?? 12;
+  $('apr-sb-uso').checked = ap.mostrarUsoBarra !== false;
+  $('apr-sb-manter').checked = ap.mostrarPortasBarra !== false;
+  $('apr-sb-clis').checked = ap.mostrarClisBarra !== false;
+  $('apr-sb-recursos').checked = ap.mostrarRecursosBarra !== false;
+  if ($('apr-preview-code')) $('apr-preview-code').style.fontSize = `${ap.tamanhoFonteLog ?? 12}px`;
+
+  $('mob-ao-sair').value = si.mobileManterTerminal === false ? 'silencioso' : 'notificar';
+  $('exp-diagnostico').checked = Boolean(si.experimentalDiagnostico);
+  atualizarSegmentedUI('seg-manter-ativo', si.manterAtivo || 'agente');
+  atualizarSegmentedUI('seg-mobile-modo', si.mobileModo || 'lan');
+}
+
+function coletarCamposFixosNoRascunho() {
+  if (!rascunho) return;
+  const o = rascunho.orquestracao, s = rascunho.simulacao;
+  const am = rascunho.ambiente, cf = rascunho.confirmacoes, fl = rascunho.fluxos;
+  const nt = (rascunho.notificacoes ||= {}), ap = (rascunho.aparencia ||= {}), si = (rascunho.sistema ||= {});
+
+  am.abaInicial = $('amb-aba-inicial').value;
+  am.autoSalvarConfig = $('amb-autosave').checked;
+  am.editorPadrao = $('amb-editor').value;
+  am.isolamentoWorktree = $('amb-worktree').value;
+  am.ocultarWorktreesExternas = $('amb-ocultar-wt').checked;
+  am.limpezaAutoMin = Number($('amb-limpeza').value) || 0;
+  am.extraPathCli = $('amb-extrapath').value.trim() || '/opt/homebrew/bin:/usr/local/bin';
+
+  cf.pararExecucaoAtiva = $('conf-parar').checked;
+  cf.descartarPromptEditado = $('conf-descartar').checked;
+  cf.limparEstadoProjeto = $('conf-limpar').checked;
+  cf.excluirAgenteOuConta = $('conf-excluir').checked;
+  cf.resetarEnergiaGlobal = $('conf-reset').checked;
+
+  s.mostrarPlaquetas = $('sim-plaquetas').checked;
+  s.mostrarBaloes = $('sim-baloes').checked;
+  s.mostrarCarros = $('sim-carros').checked;
+  s.velocidadeBonecos = Number($('sim-vel').value) || 1;
+  s.volumeSom = Number($('sim-vol').value);
+  s.demoMinMs = Number($('sim-dmin').value) || 1500;
+  s.demoMaxMs = Number($('sim-dmax').value) || 2700;
+  s.demoTokensBase = Number($('sim-dtok').value) || 180;
+
+  rascunho.pasta = $('ws-pasta').value.trim() || './projeto';
+  rascunho.permitirEscritaApi = $('ws-escrita').checked;
+  rascunho.checkpointGit = $('ws-git').checked;
+  rascunho.prefixoCommit = $('ws-prefixo').value || 'minkayni: ';
+
+  o.usarPrompter = $('orq-prompter').checked;
+  o.revisaoPadrao = $('orq-revisao').checked;
+  o.usarQA = $('orq-qa').checked;
+  o.fallbackEntreSalas = $('orq-fallback').checked;
+  o.incluirArquivosContexto = $('orq-ctxarqs').checked;
+  o.limiteContextoKb = Number($('orq-ctxkb').value) || 24;
+  o.incluirEstadoBriefing = $('orq-bfestado').checked;
+  o.incluirGitBriefing = $('orq-bfgit').checked;
+  o.commitsBriefing = Number($('orq-commits').value) || 5;
+  o.timeoutExecucaoSeg = Number($('orq-timeout').value) || 180;
+  o.tetoTokensPadrao = Math.max(0, Number($('orq-teto-padrao')?.value) || 0);
+  o.cooldownMinPadrao = Math.max(1, Number($('orq-cooldown-padrao')?.value) || 5);
+  o.descansoAutoRateLimit = $('orq-auto-429')?.checked !== false;
+  o.limiarCansado = Number($('orq-cansado').value) || 50;
+  o.limiarExausto = Number($('orq-exausto').value) || 20;
+
+  fl.injetarAgentesMd = $('flx-agentesmd').checked;
+  fl.injetarSkillsSetor = $('flx-skillssetor').checked;
+  fl.salvarArtefatosHistorico = $('flx-artefatos').checked;
+  fl.verificacaoPosEntrega = $('flx-verif').checked;
+  fl.comandoPosEntrega = $('flx-cmdpos').value.trim() || 'npm test';
+
+  nt.ativadas = $('ntf-ativas').checked;
+  nt.tarefaConcluida = $('ntf-concluir').checked;
+  nt.precisaAprovacao = $('ntf-aprovacao').checked;
+  nt.passagemBastao = $('ntf-bastao').checked;
+  nt.som = $('ntf-som').value || 'triunfo';
+
+  ap.tamanhoFonteLog = Math.min(18, Math.max(10, Number($('apr-fonte-log').value) || 12));
+  ap.mostrarUsoBarra = $('apr-sb-uso').checked;
+  ap.mostrarPortasBarra = $('apr-sb-manter').checked;
+  ap.mostrarClisBarra = $('apr-sb-clis').checked;
+  ap.mostrarRecursosBarra = $('apr-sb-recursos').checked;
+
+  si.mobileManterTerminal = $('mob-ao-sair').value !== 'silencioso';
+  si.experimentalDiagnostico = $('exp-diagnostico').checked;
+}
+
+[
+  'amb-aba-inicial', 'amb-autosave', 'amb-editor', 'amb-worktree', 'amb-ocultar-wt', 'amb-limpeza', 'amb-extrapath',
+  'conf-parar', 'conf-descartar', 'conf-limpar', 'conf-excluir', 'conf-reset',
+  'sim-plaquetas', 'sim-baloes', 'sim-carros', 'sim-vel', 'sim-vol', 'sim-dmin', 'sim-dmax', 'sim-dtok',
+  'ws-pasta', 'ws-escrita', 'ws-git', 'ws-prefixo',
+  'orq-prompter', 'orq-revisao', 'orq-qa', 'orq-fallback', 'orq-ctxarqs', 'orq-ctxkb', 'orq-bfestado', 'orq-bfgit', 'orq-commits', 'orq-timeout', 'orq-teto-padrao', 'orq-cooldown-padrao', 'orq-auto-429', 'orq-cansado', 'orq-exausto',
+  'flx-agentesmd', 'flx-skillssetor', 'flx-artefatos', 'flx-verif', 'flx-cmdpos',
+  'ntf-ativas', 'ntf-concluir', 'ntf-aprovacao', 'ntf-bastao', 'ntf-som',
+  'apr-fonte-log', 'apr-sb-uso', 'apr-sb-manter', 'apr-sb-clis', 'apr-sb-recursos',
+  'mob-ao-sair', 'exp-diagnostico'
+].forEach(id => { $(id)?.addEventListener('change', () => { marcarAlteracaoConfig(); aplicarAparenciaGlobal(); }); });
+
+function formatarTetoTokens(v) {
+  const n = Number(v || 0);
+  if (n <= 0) return 'Ilimitado';
+  if (n >= 1000 && n % 1000 === 0) return `${n / 1000}k tok`;
+  return `${n.toLocaleString('pt-BR')} tok`;
+}
+
+function sincronizarUiRitmoGlobal() {
+  const teto = Math.max(0, Number($('orq-teto-padrao')?.value) || 0);
+  const cool = Math.max(1, Number($('orq-cooldown-padrao')?.value) || 5);
+  const ilim = teto === 0;
+  $('orq-teto-presets')?.querySelectorAll('[data-gteto]').forEach(b => b.classList.toggle('ativo', Number(b.dataset.gteto) === teto));
+  $('orq-cooldown-presets')?.querySelectorAll('[data-gcool]').forEach(b => b.classList.toggle('ativo', Number(b.dataset.gcool) === cool));
+  $('orq-cooldown-wrap')?.classList.toggle('ag-field-dimmed', ilim);
+  $('orq-cooldown-presets')?.classList.toggle('ag-field-dimmed', ilim);
+  if ($('orq-cooldown-desc')) {
+    $('orq-cooldown-desc').textContent = ilim
+      ? 'Sem pausa manual — descansa apenas em caso de rate limit da CLI (fallback de cooldown em 429).'
+      : `Tempo de permanência no Dormitório (${cool} min) após atingir o teto antes de iniciar o próximo ciclo.`;
+  }
+}
+
+$('orq-teto-padrao')?.addEventListener('input', sincronizarUiRitmoGlobal);
+$('orq-cooldown-padrao')?.addEventListener('input', sincronizarUiRitmoGlobal);
+$('orq-teto-presets')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-gteto]');
+  if (!b) return;
+  $('orq-teto-padrao').value = b.dataset.gteto;
+  sincronizarUiRitmoGlobal();
+  marcarAlteracaoConfig();
+  renderizarConfigAgentes();
+});
+$('orq-cooldown-presets')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-gcool]');
+  if (!b) return;
+  $('orq-cooldown-padrao').value = b.dataset.gcool;
+  sincronizarUiRitmoGlobal();
+  marcarAlteracaoConfig();
+  renderizarConfigAgentes();
+});
+
+function renderizarClisDetectadas() {
+  const grp = $('cli-detectadas-group');
+  if (!grp) return;
+  grp.innerHTML = '';
+  const instalados = clisDetectadas.filter(c => c.instalado);
+  const disponiveis = clisDetectadas.filter(c => !c.instalado);
+  const cmdContaA = contas.A?.adapter === 'cli' ? contas.A?.comando : '';
+
+  const renderGrupo = (titulo, lista, ehInst) => {
+    const hdr = document.createElement('div');
+    hdr.className = 'term-sess-head';
+    hdr.innerHTML = `
+      <span><b style="color:var(--cfg-tx)">${esc(titulo)}</b> <span class="cli-count-pill">${lista.length} ${ehInst ? 'detectado(s)' : 'disponível(is)'}</span></span>
+      ${ehInst ? `<button class="sb-btn" type="button" data-cli-refresh>${icone('refresh', 12)} Atualizar</button>` : ''}
+    `;
+    const bRef = hdr.querySelector('[data-cli-refresh]');
+    if (bRef) bRef.onclick = () => enviar({ t: 'escanearClis' });
+    grp.append(hdr);
+
+    if (!lista.length) {
+      const emp = document.createElement('div');
+      emp.className = 'cfg-row';
+      emp.innerHTML = `<div class="cfg-row-desc">${ehInst ? 'Nenhuma CLI instalada detectada no PATH.' : 'Todas as CLIs do catálogo já estão instaladas.'}</div>`;
+      grp.append(emp);
+      return;
+    }
+
+    for (const item of lista) {
+      const r = document.createElement('div');
+      r.className = 'cfg-row';
+      const argsTxt = Array.isArray(item.presetArgs) && item.presetArgs.length ? ' ' + item.presetArgs.join(' ') : '';
+      const ehPadrao = Boolean(cmdContaA && cmdContaA === item.comando);
+      r.innerHTML = `
+        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
+          <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(255,255,255,0.08);display:grid;place-items:center;color:${ehInst ? '#f4f4f5' : '#6e6e75'};flex-shrink:0">${icone('terminal', 14)}</span>
+          <div style="min-width:0">
+            <div class="cfg-row-title">
+              <span>${esc(item.nome)}</span>
+              ${ehPadrao ? '<span class="cli-padrao-tag">Padrão</span>' : ''}
+            </div>
+            <div class="cfg-row-desc mono" style="font-size:11px">${esc(item.comando + argsTxt)}${item.versao ? ' · ' + esc(item.versao) : ''}</div>
+          </div>
+        </div>
+        <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px">
+          <div class="cli-mode-pill" aria-hidden="true"><span>Chat</span><span class="ativo">CLI</span></div>
+          ${ehInst ? `<button class="cfg-btn" type="button" data-cli-usar="${esc(item.comando)}" style="padding:4px 9px;font-size:11.5px">${ehPadrao ? 'Ativo' : 'Usar'}</button>` : '<span class="badge-beta">Ausente</span>'}
+          <label class="pill-switch"><input type="checkbox" ${ehInst ? 'checked' : ''} disabled><i></i></label>
+          <span style="color:var(--cfg-muted)">${icone('chevronRight', 13)}</span>
+        </div>
+      `;
+      const bUsar = r.querySelector('[data-cli-usar]');
+      if (bUsar) bUsar.onclick = () => {
+        if (!rascunho?.contas?.length) return;
+        rascunho.contas[0].adapter = 'cli';
+        rascunho.contas[0].comando = item.comando;
+        rascunho.contas[0].args = Array.isArray(item.presetArgs) ? [...item.presetArgs] : ['-p'];
+        renderizarConfigContas();
+        renderizarClisDetectadas();
+        marcarAlteracaoConfig();
+      };
+      grp.append(r);
+    }
+  };
+
+  renderGrupo('Instalado', instalados, true);
+  renderGrupo('Disponível para instalar', disponiveis, false);
+}
+
+function renderizarPerfisCli() {
+  const grp = $('cli-perfis-group');
+  if (!grp || !rascunho) return;
+  grp.innerHTML = '';
+  const perfis = rascunho.perfisCli || {};
+  for (const id of ['claude', 'codex', 'gemini', 'aider']) {
+    const p = perfis[id] || (perfis[id] = { comando: id, args: ['-p'], descricao: id });
+    const argsStr = Array.isArray(p.args) ? p.args.join(' ') : '';
+    const botoesContas = rascunho.contas.map(c =>
+      `<button class="cfg-btn" type="button" data-aplicar-conta="${esc(c.id)}">Aplicar na ${esc(c.nome)}</button>`
+    ).join('');
+    const r = document.createElement('div');
+    r.className = 'cfg-row stack';
+    r.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <div class="cfg-row-title">${esc(p.descricao || id.toUpperCase())}</div>
+          <div class="cfg-row-desc">Prompt anexado diretamente sem shell.</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${botoesContas}</div>
+      </div>
+      <div class="cfg-grid-2">
+        <div class="cfg-field"><label>Executável</label><input class="cfg-input mono-in" data-pk="comando" value="${esc(p.comando || id)}"></div>
+        <div class="cfg-field"><label>Flags headless</label><input class="cfg-input mono-in" data-pk="args" value="${esc(argsStr)}"></div>
+      </div>
+    `;
+    r.querySelectorAll('[data-pk]').forEach(inp => {
+      inp.onchange = () => {
+        if (inp.dataset.pk === 'args') p.args = inp.value.trim() ? inp.value.trim().split(/\s+/) : [];
+        else p.comando = inp.value.trim() || id;
+        marcarAlteracaoConfig();
+      };
+    });
+    r.querySelectorAll('[data-aplicar-conta]').forEach(btn => {
+      btn.onclick = () => {
+        const contaAlvo = rascunho.contas.find(x => x.id === btn.dataset.aplicarConta);
+        if (!contaAlvo) return;
+        contaAlvo.adapter = 'cli';
+        contaAlvo.comando = p.comando;
+        contaAlvo.args = [...(p.args || [])];
+        contaAlvo.modelo = `${p.comando}-cli`;
+        contaAlvo.subtitulo = `${contaAlvo.nome} · CLI (${p.comando})`;
+        renderizarConfigContas();
+        marcarAlteracaoConfig();
+        atualizarIndicadorSave(`Perfil ${p.comando} aplicado na ${contaAlvo.nome}`, 'salvo');
+      };
+    });
+    grp.append(r);
+  }
+}
+
+$('btn-rescan-clis').onclick = () => enviar({ t: 'escanearClis' });
+$('sb-btn-refresh').onclick = () => enviar({ t: 'escanearClis' });
+$('btn-abrir-editor').onclick = () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: $('amb-editor').value });
+$('sb-btn-term').onclick = () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: 'terminal' });
+
+function renderizarConfigContas() {
+  const cont = $('cfg-lista-contas');
+  cont.innerHTML = '';
+  rascunho.contas.forEach((c, idx) => {
+    const grp = document.createElement('div');
+    grp.className = 'cfg-group';
+    grp.style.marginBottom = '14px';
+    const argsStr = Array.isArray(c.args) ? c.args.join(' ') : '-p';
+    const chaveVivo = contas[c.id]?.chaveDefinida;
+
+    grp.innerHTML = `
+      <div class="cfg-row">
+        <div class="cfg-row-info">
+          <div class="cfg-row-title">
+            <span class="badge-conta" style="background:${esc(c.cor || '#e07a38')}">${esc(c.id)}</span>
+            <span>${esc(c.nome)}</span>
+            <span class="st-tag ${chaveVivo ? 'ok' : ''}">${chaveVivo ? 'Variável presente' : 'Sem chave no ambiente'}</span>
+          </div>
+          <div class="cfg-row-desc" data-teste-res="${esc(c.id)}">Adaptador: ${(c.adapter || 'demo').toUpperCase()} · ${esc(c.modelo || '')}</div>
+        </div>
+        <div class="cfg-row-ctrl">
+          <button class="cfg-btn" type="button" data-act="testar">${icone('plug', 13)} Testar conexão</button>
+          ${rascunho.contas.length > 1 ? `<button class="cfg-btn cfg-btn-danger" type="button" data-act="remover">${icone('trash', 13)}</button>` : ''}
+        </div>
+      </div>
+      <div class="cfg-row stack">
+        <div class="cfg-grid-4">
+          <div class="cfg-field"><label>Sigla</label><input class="cfg-input mono-in" data-k="id" maxlength="2" value="${esc(c.id)}"></div>
+          <div class="cfg-field"><label>Nome</label><input class="cfg-input" data-k="nome" value="${esc(c.nome || '')}"></div>
+          <div class="cfg-field"><label>Cor</label><input type="color" class="cfg-color" data-k="cor" value="${esc(c.cor || '#e07a38')}"></div>
+          <div class="cfg-field">
+            <label>Adaptador</label>
+            <select class="cfg-select" data-k="adapter">
+              <option value="demo" ${c.adapter === 'demo' ? 'selected' : ''}>demo (Simulado)</option>
+              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>cli (Binário no Terminal)</option>
+              <option value="gemini" ${c.adapter === 'gemini' ? 'selected' : ''}>gemini (Google Gemini API)</option>
+              <option value="openai" ${c.adapter === 'openai' ? 'selected' : ''}>openai (OpenAI / OpenRouter / Groq)</option>
+              <option value="ollama" ${c.adapter === 'ollama' ? 'selected' : ''}>ollama (Modelo Local HTTP)</option>
+            </select>
+          </div>
+        </div>
+        <div class="cfg-grid-4">
+          <div class="cfg-field"><label>Modelo</label><input class="cfg-input mono-in" data-k="modelo" value="${esc(c.modelo || '')}"></div>
+          <div class="cfg-field"><label>Variável da API Key</label><input class="cfg-input mono-in" data-k="chaveEnv" value="${esc(c.chaveEnv || '')}"></div>
+          <div class="cfg-field"><label>Base URL</label><input class="cfg-input mono-in" data-k="url" value="${esc(c.url || '')}"></div>
+          <div class="cfg-field"><label>Teto de tokens</label><input type="number" class="cfg-input mono-in" min="0" step="1000" data-k="orcamentoTokens" value="${Number(c.orcamentoTokens || 0)}"></div>
+        </div>
+        <div class="cfg-grid-4">
+          <div class="cfg-field"><label>Executável CLI</label><input class="cfg-input mono-in" data-k="comando" value="${esc(c.comando || 'gemini')}"></div>
+          <div class="cfg-field"><label>Flags CLI</label><input class="cfg-input mono-in" data-k="args" value="${esc(argsStr)}"></div>
+          <div class="cfg-field"><label>Temperatura</label><input type="number" class="cfg-input mono-in" step="0.1" min="0" max="1.5" data-k="temperatura" value="${Number(c.temperatura ?? 0.3)}"></div>
+          <div class="cfg-field"><label>Max Output Tokens</label><input type="number" class="cfg-input mono-in" step="256" min="256" max="65536" data-k="maxTokens" value="${Number(c.maxTokens ?? 8192)}"></div>
+        </div>
+      </div>
+    `;
+
+    grp.querySelectorAll('[data-k]').forEach(inp => {
+      inp.onchange = () => {
+        const k = inp.dataset.k;
+        if (k === 'args') c.args = inp.value.trim() ? inp.value.trim().split(/\s+/) : [];
+        else if (['orcamentoTokens', 'temperatura', 'maxTokens'].includes(k)) c[k] = Number(inp.value);
+        else c[k] = inp.value;
+        c.subtitulo = `${c.nome} · ${(c.adapter || 'demo').toUpperCase()} (${c.modelo})`;
+        renderizarConfigContas();
+        renderizarConfigAgentes();
+        renderizarPerfisCli();
+        marcarAlteracaoConfig();
+      };
+    });
+    grp.querySelector('[data-act="testar"]').onclick = () => {
+      const sp = grp.querySelector(`[data-teste-res="${c.id}"]`);
+      if (sp) sp.textContent = 'Testando conexão…';
+      enviar({ t: 'testarConta', conta: c });
+    };
+    const btnRem = grp.querySelector('[data-act="remover"]');
+    if (btnRem) btnRem.onclick = async () => {
+      if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
+        if (!(await pedirConfirmacao('Remover conta', `Deseja remover ${c.nome}?`))) return;
+      }
+      rascunho.contas.splice(idx, 1);
+      renderizarConfigContas(); renderizarConfigAgentes(); marcarAlteracaoConfig();
+    };
+    cont.append(grp);
+  });
+  renderizarContasAtivasNoCli();
+}
+
+const CORES_CONTAS_IA = ['#06b6d4', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#ec4899', '#eab308', '#ef4444'];
+
+function criarNovaContaIA() {
+  if (!rascunho) inicializarRascunhoConfig();
+  if (!rascunho) return;
+  const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
+  const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
+  const cliDisp = clisDetectadas.find(c => c.categoria === 'agente-cli' && c.instalado);
+  rascunho.contas.push({
+    id: idNovo,
+    nome: `Conta ${idNovo}`,
+    subtitulo: cliDisp ? `Conta ${idNovo} · CLI (${cliDisp.comando})` : `Conta ${idNovo} · DEMO`,
+    cor,
+    adapter: cliDisp ? 'cli' : 'demo',
+    modelo: cliDisp ? `${cliDisp.comando}-cli` : 'gemini-2.5-flash',
+    chaveEnv: 'GEMINI_API_KEY',
+    url: 'http://localhost:11434',
+    comando: cliDisp?.comando || 'claude',
+    args: Array.isArray(cliDisp?.presetArgs) ? [...cliDisp.presetArgs] : ['-p', '--permission-mode', 'acceptEdits'],
+    temperatura: 0.3,
+    maxTokens: 8192,
+    orcamentoTokens: 0
+  });
+  renderizarConfigContas();
+  renderizarContasAtivasNoCli();
+  renderizarConfigAgentes();
+  renderizarPerfisCli();
+  marcarAlteracaoConfig();
+}
+
+function renderizarContasAtivasNoCli() {
+  const grp = $('cli-contas-ativas-group'), qtd = $('cli-contas-qtd');
+  if (!grp || !rascunho) return;
+  if (qtd) qtd.textContent = String(rascunho.contas.length);
+  grp.innerHTML = '';
+  const todosAgCidade = projetos.flatMap(p => p.agentes || []);
+
+  rascunho.contas.forEach((c, idx) => {
+    const emUso = todosAgCidade.filter(a => a.conta === c.id).length;
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    r.innerHTML = `
+      <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
+        <span class="badge-conta" style="background:${esc(c.cor || '#3b82f6')}">${esc(c.id)}</span>
+        <div style="min-width:0">
+          <div class="cfg-row-title">
+            <span>${esc(c.nome)}</span>
+            <span class="badge-beta">${esc((c.adapter || 'demo').toUpperCase())}</span>
+            <span style="font-size:11px;color:var(--cfg-muted)">${emUso} agente(s)</span>
+          </div>
+          <div class="cfg-row-desc mono">${esc(c.adapter === 'cli' ? `${c.comando || 'cli'} ${(c.args || []).join(' ')}` : (c.modelo || 'padrao'))}</div>
+        </div>
+      </div>
+      <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:6px">
+        <button class="cfg-btn" type="button" data-cli-edit-conta style="padding:4px 9px;font-size:11.5px">Configurar</button>
+        ${rascunho.contas.length > 1 ? `<button class="cfg-btn ghost-danger" type="button" data-cli-rem-conta ${emUso > 0 ? 'disabled title="Há agentes usando esta conta. Reatribua-os antes de remover."' : 'title="Remover conta extra"'} style="padding:4px 8px">${icone('trash', 12)}</button>` : ''}
+      </div>
+    `;
+    r.querySelector('[data-cli-edit-conta]').onclick = () => ativarPaneConfig('pane-contas');
+    const bRem = r.querySelector('[data-cli-rem-conta]');
+    if (bRem && emUso === 0) {
+      bRem.onclick = async () => {
+        if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
+          if (!(await pedirConfirmacao('Remover conta extra', `Deseja remover ${c.nome}?`))) return;
+        }
+        rascunho.contas.splice(idx, 1);
+        renderizarConfigContas();
+        renderizarContasAtivasNoCli();
+        renderizarConfigAgentes();
+        renderizarPerfisCli();
+        marcarAlteracaoConfig();
+      };
+    }
+    grp.append(r);
+  });
+}
+
+$('btn-nova-conta').onclick = criarNovaContaIA;
+$('btn-cli-nova-conta')?.addEventListener('click', criarNovaContaIA);
+$('btn-cli-ir-contas')?.addEventListener('click', () => ativarPaneConfig('pane-contas'));
+
+const PALETAS_PIXEL = {
+  pele: ['#f6d2b8', '#f1c29b', '#e0ac82', '#c6865c', '#9c623e', '#6f4228'],
+  cabelo: ['#181516', '#2c221e', '#5c3824', '#8c4a27', '#b4532a', '#d49b38', '#cbd5e1'],
+  camisa: ['#2563eb', '#0284c7', '#059669', '#0f766e', '#7c3aed', '#db2777', '#e11d48', '#d97724', '#334155']
+};
+const MODELOS_SUGERIDOS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'claude-sonnet-4-5',
+  'claude-opus-4-5',
+  'gpt-5-codex',
+  'qwen2.5-coder:7b',
+  'deepseek-r1:14b'
+];
+const ORDEM_SETORES = ['presidencia', 'prompt', 'core', 'frontend', 'qa', 'dados', 'entrega', 'devops'];
+const ROTULO_PAPEL = {
+  'lider': 'Diretor Geral',
+  'engenheiro-de-prompt': 'Eng. de Prompt',
+  'codador': 'Desenvolvedor',
+  'revisor': 'Qualidade / QA'
+};
+
+function renderizarSidebarAgentes() {
+  const roster = $('cfg-ag-roster'), chipsBox = $('ag-filtros-chips');
+  if (!roster || !rascunho) return;
+  if ($('ag-total-count')) $('ag-total-count').textContent = `${rascunho.agentes.length} agentes`;
+
+  const selProj = $('ag-sel-projeto'), dotProj = $('ag-proj-dot');
+  if (selProj) {
+    selProj.innerHTML = '';
+    for (const p of projetos) {
+      const op = document.createElement('option');
+      op.value = p.id;
+      op.textContent = `${p.nome} (${(p.agentes || []).length} agentes)`;
+      if (p.id === projetoAtivoId) op.selected = true;
+      selProj.append(op);
+    }
+  }
+  if (dotProj) dotProj.style.background = projetoAtivo()?.cor || '#eab308';
+
+  if (chipsBox) {
+    chipsBox.innerHTML = '';
+    const mkChip = (val, label, cor = null) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ag-chip' + (agFiltroConta === val ? ' ativo' : '');
+      b.innerHTML = `${cor ? `<i class="ag-chip-dot" style="background:${esc(cor)}"></i>` : ''}<span>${esc(label)}</span>`;
+      b.onclick = () => { agFiltroConta = val; renderizarSidebarAgentes(); };
+      chipsBox.append(b);
+    };
+    mkChip('', 'Todos');
+    rascunho.contas.forEach(c => mkChip(c.id, c.nome, c.cor || '#64748b'));
+  }
+
+  const q = agFiltroTexto.toLowerCase().trim();
+  const mapaSalas = Object.fromEntries(salasAtivas().map(s => [s.id, s.nome]));
+  const mapaContas = Object.fromEntries(rascunho.contas.map(c => [c.id, c]));
+
+  const filtrados = rascunho.agentes
+    .map((a, idx) => ({ a, idx, salaId: a.papel === 'lider' ? 'presidencia' : (a.sala || 'core') }))
+    .filter(({ a, salaId }) => {
+      if (agFiltroConta && a.conta !== agFiltroConta) return false;
+      if (!q) return true;
+      const sNome = mapaSalas[salaId] || salaId;
+      const pNome = a.especializacao || ROTULO_PAPEL[a.papel] || a.papel;
+      return `${a.nome} ${pNome} ${ROTULO_PAPEL[a.papel] || ''} ${sNome} conta ${a.conta}`.toLowerCase().includes(q);
+    });
+
+  roster.innerHTML = '';
+  if (!filtrados.length) {
+    roster.innerHTML = `<div style="padding:20px 12px;text-align:center;font-size:12px;color:var(--cfg-muted)">Nenhum integrante corresponde ao filtro.</div>`;
+    return;
+  }
+
+  const grupos = new Map();
+  for (const item of filtrados) {
+    if (!grupos.has(item.salaId)) grupos.set(item.salaId, []);
+    grupos.get(item.salaId).push(item);
+  }
+
+  const chavesOrd = [...grupos.keys()].sort((a, b) => {
+    const ia = ORDEM_SETORES.indexOf(a), ib = ORDEM_SETORES.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  for (const salaId of chavesOrd) {
+    const itens = grupos.get(salaId);
+    const grp = document.createElement('div');
+    grp.className = 'ag-grp';
+    const nomeSala = salaId === 'presidencia' ? 'Presidência' : (mapaSalas[salaId] || salaId);
+    grp.innerHTML = `<div class="ag-grp-head"><span>${esc(nomeSala)}</span><span>${itens.length}</span></div>`;
+
+    for (const { a, idx } of itens) {
+      const cObj = mapaContas[a.conta];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ag-item-btn' + (idx === agEditIdx ? ' ativo' : '');
+      b.dataset.agIdx = String(idx);
+      b.innerHTML = `
+        <img class="ag-item-av" src="${gerarRetratoDataURL(a.id, a.visual)}" alt="">
+        <div class="ag-item-info">
+          <div class="ag-item-nome">${esc(a.nome)}</div>
+          <div class="ag-item-sub">
+            <span>${esc(a.especializacao || ROTULO_PAPEL[a.papel] || a.papel)}</span>
+            <span class="ag-conta-pill"><i class="ag-chip-dot" style="background:${esc(cObj?.cor || '#64748b')}"></i>${esc(cObj?.nome || ('Conta ' + a.conta))}</span>
+          </div>
+        </div>
+      `;
+      b.onclick = () => {
+        agEditIdx = idx;
+        $('ag-split-sidebar')?.classList.add('recolhida-mob');
+        renderizarConfigAgentes();
+      };
+      grp.append(b);
+    }
+    roster.append(grp);
+  }
+}
+
+function trocarProjetoEmEdicao(novoProjId) {
+  if (!novoProjId || novoProjId === projetoAtivoId) return;
+  if (autoSaveTimer && rascunho) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+    coletarCamposFixosNoRascunho();
+    enviar({ t: 'salvarConfigCompleta', cfg: rascunho });
+  }
+  projetoAtivoId = novoProjId;
+  agEditIdx = 0;
+  agFiltroTexto = '';
+  agFiltroConta = '';
+  if ($('ag-busca-input')) $('ag-busca-input').value = '';
+  sincronizarSeletorProjetosTopbar();
+  sincronizarContextoProjetoUI();
+  inicializarRascunhoConfig();
+  renderizarTudoConfig();
+}
+
+$('ag-sel-projeto')?.addEventListener('change', e => trocarProjetoEmEdicao(e.target.value));
+
+$('ag-busca-input')?.addEventListener('input', e => {
+  agFiltroTexto = e.target.value;
+  renderizarSidebarAgentes();
+});
+$('btn-ag-mobile-list')?.addEventListener('click', () => {
+  $('ag-split-sidebar')?.classList.toggle('recolhida-mob');
+});
+
+function renderizarConfigAgentes() {
+  if (!rascunho) return;
+  if (agEditIdx >= rascunho.agentes.length) agEditIdx = Math.max(0, rascunho.agentes.length - 1);
+  renderizarSidebarAgentes();
+
+  const editor = $('cfg-ag-editor');
+  const a = rascunho.agentes[agEditIdx];
+  if (!editor) return;
+  if (!a) {
+    editor.innerHTML = `<div style="padding:40px;text-align:center;color:var(--cfg-muted)">Selecione um integrante à esquerda ou crie um novo agente.</div>`;
+    return;
+  }
+
+  const ehLider = a.papel === 'lider';
+  const podeExcluir = !ehLider && rascunho.agentes.length > 2;
+  const salasTrab = salasAtivas().filter(s => s.tipo === 'trabalho');
+  if (ehLider) a.sala = 'presidencia';
+  else if (a.sala === 'presidencia' || !salasTrab.some(s => s.id === a.sala)) a.sala = salasTrab[0]?.id || 'core';
+
+  const contaAtual = rascunho.contas.find(c => c.id === a.conta) || rascunho.contas[0];
+  if ($('ag-mob-atual-lbl')) $('ag-mob-atual-lbl').textContent = `${a.nome} · ${projetoAtivo()?.nome || ''}`;
+
+  const opcoesContas = rascunho.contas.map(c => `<option value="${esc(c.id)}" ${a.conta === c.id ? 'selected' : ''}>${esc(c.id)} — ${esc(c.nome)} (${esc((c.adapter || 'demo').toUpperCase())})</option>`).join('');
+  const opcoesSalas = ehLider
+    ? `<option value="presidencia" selected>Sala do Diretor Geral (Exclusiva)</option>`
+    : salasTrab.map(s => `<option value="${esc(s.id)}" ${a.sala === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('');
+
+  const modVal = (a.modelo || '').trim();
+  const ehModCustom = Boolean(modVal && !MODELOS_SUGERIDOS.includes(modVal));
+  const opcoesModelos = [
+    `<option value="" ${!modVal ? 'selected' : ''}>Herdar da conta (${esc(contaAtual?.modelo || 'padrão')})</option>`,
+    ...MODELOS_SUGERIDOS.map(m => `<option value="${esc(m)}" ${modVal === m ? 'selected' : ''}>${esc(m)}</option>`),
+    `<option value="__custom__" ${ehModCustom ? 'selected' : ''}>Personalizado…</option>`
+  ].join('');
+
+  const promptTxt = a.promptSistema || '';
+  const estTok = Math.ceil(promptTxt.length / 4);
+  const avatarUrl = gerarRetratoDataURL(a.id, a.visual);
+
+  const renderSwatches = (campo, label, paleta, atual) => {
+    const cur = (atual || paleta[0]).toLowerCase();
+    const btns = paleta.map(hex =>
+      `<button type="button" class="ag-swatch ${cur === hex.toLowerCase() ? 'ativo' : ''}" data-sw-campo="${campo}" data-sw-cor="${hex}" style="background:${hex}" title="${hex}"></button>`
+    ).join('');
+    return `
+      <div class="ag-swatch-group">
+        <label>${label}</label>
+        <div class="ag-swatch-strip">
+          ${btns}
+          <label class="ag-swatch-custom" title="Escolher cor personalizada">
+            ${icone('plus', 13)}
+            <input type="color" data-vk="${campo}" value="${esc(atual || paleta[0])}">
+          </label>
+        </div>
+      </div>
+    `;
+  };
+
+  editor.innerHTML = `
+    <!-- Cabeçalho Sticky do Agente -->
+    <div class="ag-ws-header">
+      <div class="ag-ws-id">
+        <img class="ag-ws-av" id="prev-av-img" src="${avatarUrl}" alt="Retrato de ${esc(a.nome)}">
+        <div style="min-width:0">
+          <div class="ag-ws-name-row">
+            <h2 id="ag-ws-nome-h2">${esc(a.nome)}</h2>
+            <span class="st-tag">${esc(projetoAtivo()?.nome || '')}</span>
+            ${ehLider ? `<span class="st-tag warn">${icone('lock', 11)} Suíte Presidencial Exclusiva</span>` : ''}
+          </div>
+          <p class="ag-ws-sub">Integrante exclusivo deste edifício — não cruza filas ou workspaces com outros prédios.</p>
+        </div>
+      </div>
+      <div class="ag-ws-actions">
+        <span class="ag-save-pill ${esc(ultimoStatusSave.cls)}" id="ag-save-pill">${esc(ultimoStatusSave.txt)}</span>
+        <button class="cfg-btn" id="btn-dup-ag" type="button" title="Criar cópia deste agente neste edifício">${icone('copy', 13)} Duplicar</button>
+        <button class="cfg-btn ghost-danger" id="btn-rem-ag" type="button" ${podeExcluir ? '' : 'disabled'} title="${podeExcluir ? 'Remover integrante do edifício' : 'Integrante exclusivo do edifício não pode ser removido'}">${icone('trash', 13)} Excluir</button>
+      </div>
+    </div>
+
+    <div class="ag-ws-body">
+      <!-- Bloco A: Identidade e Alocação -->
+      <section class="ag-card">
+        <div class="ag-card-head">
+          <h4>${icone('users', 14)} Identidade e Alocação</h4>
+          <small>Especialização livre, papel no pipeline e setor no edifício</small>
+        </div>
+        <div class="ag-grid-2">
+          <div class="cfg-field">
+            <label>Nome</label>
+            <input class="cfg-input" data-ak="nome" value="${esc(a.nome)}">
+          </div>
+          <div class="cfg-field">
+            <label>Função / Especialização (livre ou sugerida)</label>
+            <input class="cfg-input" list="dl-especializacoes" data-ak="especializacao" placeholder="${esc(ROTULO_PAPEL[a.papel] || a.papel)}" value="${esc(a.especializacao || '')}">
+            <datalist id="dl-especializacoes">
+              <option value="Arquiteto de Software"></option>
+              <option value="Engenheiro Frontend / UI"></option>
+              <option value="Engenheiro Backend / API"></option>
+              <option value="Especialista em Banco de Dados"></option>
+              <option value="Caçador de Bugs & QA"></option>
+              <option value="Auditor de Segurança"></option>
+              <option value="DevOps & Infraestrutura"></option>
+              <option value="Engenheiro de Prompt"></option>
+              <option value="Product Manager"></option>
+              <option value="Tech Writer & Docs"></option>
+              <option value="Especialista em Performance"></option>
+            </datalist>
+          </div>
+        </div>
+        <div class="ag-grid-2">
+          <div class="cfg-field">
+            <label>Papel no Pipeline</label>
+            <select class="cfg-select" data-ak="papel" ${ehLider ? 'disabled' : ''}>
+              ${ehLider ? '<option value="lider" selected>Diretor Geral (Presidência)</option>' : ''}
+              <option value="engenheiro-de-prompt" ${a.papel === 'engenheiro-de-prompt' ? 'selected' : ''}>Engenheiro de Prompt</option>
+              <option value="codador" ${a.papel === 'codador' ? 'selected' : ''}>Desenvolvedor (Codador)</option>
+              <option value="revisor" ${a.papel === 'revisor' ? 'selected' : ''}>Qualidade & Verificação (QA)</option>
+            </select>
+          </div>
+          <div class="cfg-field">
+            <label>Setor no Edifício</label>
+            <select class="cfg-select" data-ak="sala" ${ehLider ? 'disabled' : ''}>${opcoesSalas}</select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bloco B: Motor, Conta e Limites -->
+      <section class="ag-card">
+        <div class="ag-card-head">
+          <h4>${icone('zap', 14)} Motor, Conta e Limites</h4>
+          <small>Provedor vinculado, modelo e proteção de cota</small>
+        </div>
+        <div class="ag-grid-2">
+          <div class="cfg-field">
+            <label style="display:flex;align-items:center;gap:6px">
+              <i class="ag-chip-dot" style="background:${esc(contaAtual?.cor || '#64748b')}"></i>
+              <span>Conta vinculada</span>
+            </label>
+            <select class="cfg-select" data-ak="conta">${opcoesContas}</select>
+          </div>
+          <div class="cfg-field">
+            <label>Modelo específico</label>
+            <select class="cfg-select mono-in" id="ag-modelo-sel">${opcoesModelos}</select>
+            <input class="cfg-input mono-in" id="ag-modelo-custom" style="margin-top:6px;display:${ehModCustom ? 'block' : 'none'}" placeholder="Ex.: openrouter/anthropic/claude-3.7-sonnet" value="${esc(modVal)}">
+          </div>
+        </div>
+
+        ${(() => {
+          const modoLim = a.modoLimite === 'personalizado' ? 'personalizado' : 'herdar';
+          const gTeto = Number(rascunho.orquestracao?.tetoTokensPadrao || 0);
+          const gCool = Number(rascunho.orquestracao?.cooldownMinPadrao ?? 5);
+          const gAuto = rascunho.orquestracao?.descansoAutoRateLimit !== false;
+          const resumoHerdar = `Teto: ${formatarTetoTokens(gTeto)}${gTeto > 0 ? ` · Descanso: ${gCool} min` : ''} · ${gAuto ? 'Cooldown automático em rate limit (429)' : 'Sem cooldown automático em 429'}`;
+          const limAg = Number(a.limite || 0);
+          const coolAg = Math.max(1, Number(a.resetMin ?? 5));
+          const autoAg = a.descansoAutoRateLimit !== false;
+
+          if (modoLim !== 'personalizado') {
+            return `
+              <div class="ag-quota-box">
+                <div class="ag-quota-head">
+                  <span class="ag-quota-title">${icone('shield', 13)} Proteção de Cota & Descanso</span>
+                  <div class="seg-ctrl" id="ag-seg-modo-lim">
+                    <button type="button" class="seg-btn ativo" data-mlim="herdar">Herdar de Ritmo & Descanso</button>
+                    <button type="button" class="seg-btn" data-mlim="personalizado">Personalizado</button>
+                  </div>
+                </div>
+                <div class="ag-herdar-bar">
+                  <span>${esc(resumoHerdar)}</span>
+                  <div style="display:flex;gap:8px;align-items:center">
+                    <button class="cfg-btn" id="btn-ag-ir-ritmo" type="button" style="padding:3px 9px;font-size:11px">Ritmo & Descanso</button>
+                    <button class="cfg-btn" id="btn-ag-personalizar-lim" type="button" style="padding:3px 9px;font-size:11px">Personalizar neste agente</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
+          return `
+            <div class="ag-quota-box">
+              <div class="ag-quota-head">
+                <span class="ag-quota-title">${icone('shield', 13)} Proteção de Cota & Descanso</span>
+                <div class="seg-ctrl" id="ag-seg-modo-lim">
+                  <button type="button" class="seg-btn" data-mlim="herdar">Herdar de Ritmo & Descanso</button>
+                  <button type="button" class="seg-btn ativo" data-mlim="personalizado">Personalizado</button>
+                </div>
+              </div>
+              <div class="ag-grid-2">
+                <div class="cfg-field">
+                  <label>Teto de energia (proteção por ciclo)</label>
+                  <div class="ag-suffix-wrap">
+                    <input type="number" class="cfg-input mono-in" min="0" step="5000" data-ak="limite" id="ag-limite-inp" value="${limAg}">
+                    <span class="ag-suffix-tag">tok</span>
+                  </div>
+                  <div class="ag-helper">Teto de segurança para evitar loops infinitos ou gasto excessivo de tokens por ciclo. 0 = sem teto.</div>
+                  <div class="ag-presets">
+                    ${[0, 25000, 100000, 250000].map(v => `<button type="button" class="ag-preset-btn ${limAg === v ? 'ativo' : ''}" data-preset-lim="${v}">${v === 0 ? 'Ilimitado (0)' : (v / 1000) + 'k tok'}</button>`).join('')}
+                  </div>
+                </div>
+                <div class="cfg-field">
+                  <label>Tempo de descanso / Cooldown</label>
+                  <div class="ag-suffix-wrap ${limAg === 0 ? 'ag-field-dimmed' : ''}">
+                    <input type="number" class="cfg-input mono-in" min="1" max="1440" data-ak="resetMin" value="${coolAg}" ${limAg === 0 ? 'disabled' : ''}>
+                    <span class="ag-suffix-tag">min</span>
+                  </div>
+                  <div class="ag-helper">${limAg === 0 ? 'Sem pausa manual — descansa apenas em caso de rate limit da CLI.' : 'Tempo no Dormitório antes de retomar o próximo ciclo.'}</div>
+                  ${limAg > 0 ? `<div class="ag-presets">${[1, 5, 15].map(m => `<button type="button" class="ag-preset-btn ${coolAg === m ? 'ativo' : ''}" data-preset-cool="${m}">${m} min</button>`).join('')}</div>` : ''}
+                </div>
+              </div>
+              <div class="ag-rate-row">
+                <div>
+                  <div style="font-size:12.5px;font-weight:600;color:var(--cfg-tx)">Descanso automático em rate limit / cota (429)</div>
+                  <div class="ag-helper" style="margin-top:2px">Se a CLI/API retornar limite atingido, entra em cooldown no Dormitório e sinaliza troca no bastão.</div>
+                </div>
+                <label class="pill-switch"><input type="checkbox" id="ag-auto-429" ${autoAg ? 'checked' : ''}><i></i></label>
+              </div>
+            </div>
+          `;
+        })()}
+      </section>
+
+      <!-- Bloco C: System Prompt (Destaque Principal) -->
+      <section class="ag-card">
+        <div class="ag-card-head">
+          <h4>${icone('book', 14)} System Prompt</h4>
+          <div class="ag-prompt-meta">
+            <span class="ag-prompt-count" id="ag-prompt-count">${promptTxt.length} caracteres · ~${estTok} tok</span>
+            <button class="cfg-btn" id="btn-copiar-prompt" type="button" style="padding:4px 9px;font-size:11.5px">${icone('copy', 12)} Copiar</button>
+            <button class="cfg-btn" id="btn-expandir-prompt" type="button" style="padding:4px 9px;font-size:11.5px">${icone('maximize', 12)} Expandir</button>
+          </div>
+        </div>
+        <textarea class="ag-prompt-area" id="ag-prompt-textarea" data-ak="promptSistema" placeholder="Defina diretrizes técnicas, tom e responsabilidades deste agente…">${esc(promptTxt)}</textarea>
+      </section>
+
+      <!-- Bloco C2: Skills Acopladas ao Agente -->
+      <section class="ag-card">
+        <div class="ag-card-head">
+          <h4>${icone('sparkles', 14)} Skills acopladas</h4>
+          <button class="cfg-btn" id="btn-ag-gerenciar-skills" type="button" style="padding:4px 10px;font-size:11.5px">${icone('plus', 12)} Gerenciar skills</button>
+        </div>
+        <div class="skill-chips-wrap" id="ag-skills-acopladas"></div>
+      </section>
+
+      <!-- Bloco D: Estúdio de Caracterização em Pixel Art -->
+      <section class="ag-card">
+        <div class="ag-card-head">
+          <h4>${icone('palette', 14)} Estúdio de Caracterização em Pixel Art</h4>
+          <small>Alterações refletem ao vivo no mapa da cidade</small>
+        </div>
+        <div class="ag-pixel-studio">
+          <div class="ag-pixel-preview-col">
+            <div class="ag-pixel-stage">
+              <img id="prev-av-stage" src="${avatarUrl}" alt="Prévia pixel art">
+            </div>
+            <button class="cfg-btn" id="btn-random-av" type="button" style="width:140px;justify-content:center">${icone('sparkles', 12)} Aleatorizar</button>
+          </div>
+          <div class="ag-pixel-ctrls">
+            ${renderSwatches('pele', 'Pele', PALETAS_PIXEL.pele, a.visual?.pele)}
+            ${renderSwatches('cabelo', 'Cabelo', PALETAS_PIXEL.cabelo, a.visual?.cabelo)}
+            ${renderSwatches('camisa', 'Traje', PALETAS_PIXEL.camisa, a.visual?.camisa)}
+            <div class="ag-grid-2">
+              <div class="cfg-field">
+                <label>Penteado</label>
+                <select class="cfg-select" data-vk="estilo">
+                  <option value="0" ${Number(a.visual?.estilo) === 0 ? 'selected' : ''}>Clássico</option>
+                  <option value="1" ${Number(a.visual?.estilo) === 1 ? 'selected' : ''}>Curto</option>
+                  <option value="2" ${Number(a.visual?.estilo) === 2 ? 'selected' : ''}>Longo</option>
+                  <option value="3" ${Number(a.visual?.estilo) === 3 ? 'selected' : ''}>Topete</option>
+                </select>
+              </div>
+              <div class="cfg-field">
+                <label>Acessório</label>
+                <select class="cfg-select" data-vk="acessorio">
+                  <option value="nenhum" ${a.visual?.acessorio === 'nenhum' ? 'selected' : ''}>Sem acessório</option>
+                  <option value="oculos" ${a.visual?.acessorio === 'oculos' ? 'selected' : ''}>Óculos</option>
+                  <option value="headset" ${a.visual?.acessorio === 'headset' ? 'selected' : ''}>Headset</option>
+                  <option value="gravata" ${a.visual?.acessorio === 'gravata' ? 'selected' : ''}>Gravata</option>
+                  <option value="bigode" ${a.visual?.acessorio === 'bigode' ? 'selected' : ''}>Bigode</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+
+  const atualizarPreviewAvatar = () => {
+    const novaUrl = gerarRetratoDataURL(a.id, a.visual);
+    if ($('prev-av-img')) $('prev-av-img').src = novaUrl;
+    if ($('prev-av-stage')) $('prev-av-stage').src = novaUrl;
+    const itemImg = document.querySelector(`.ag-item-btn[data-ag-idx="${agEditIdx}"] img`);
+    if (itemImg) itemImg.src = novaUrl;
+  };
+
+  editor.querySelectorAll('[data-ak]').forEach(inp => {
+    const k = inp.dataset.ak;
+    if (k === 'promptSistema') {
+      inp.oninput = () => {
+        a.promptSistema = inp.value;
+        if ($('ag-prompt-count')) $('ag-prompt-count').textContent = `${inp.value.length} caracteres · ~${Math.ceil(inp.value.length / 4)} tok`;
+      };
+      inp.onchange = () => marcarAlteracaoConfig();
+      return;
+    }
+    if (k === 'nome') {
+      inp.oninput = () => {
+        a.nome = inp.value;
+        if ($('ag-ws-nome-h2')) $('ag-ws-nome-h2').textContent = inp.value || 'Sem nome';
+        const nmEl = document.querySelector(`.ag-item-btn[data-ag-idx="${agEditIdx}"] .ag-item-nome`);
+        if (nmEl) nmEl.textContent = inp.value || 'Sem nome';
+      };
+      inp.onchange = () => { marcarAlteracaoConfig(); renderizarSidebarAgentes(); };
+      return;
+    }
+    if (k === 'especializacao') {
+      inp.oninput = () => { a.especializacao = inp.value; };
+      inp.onchange = () => { marcarAlteracaoConfig(); renderizarSidebarAgentes(); };
+      return;
+    }
+    inp.onchange = () => {
+      a[k] = (k === 'limite' || k === 'resetMin') ? Number(inp.value) : inp.value;
+      renderizarConfigAgentes();
+      marcarAlteracaoConfig();
+    };
+  });
+
+  // Renderizar Skills acopladas do agente (Globais + Específicas)
+  const skBox = $('ag-skills-acopladas');
+  if (skBox) {
+    const todasSk = rascunho.skills || [];
+    const globais = todasSk.filter(s => s.ativa && s.global);
+    const idsGlob = new Set(globais.map(s => s.id));
+    a.skills = Array.isArray(a.skills) ? a.skills : [];
+    const esp = todasSk.filter(s => s.ativa && a.skills.includes(s.id) && !idsGlob.has(s.id));
+    skBox.innerHTML = '';
+    for (const s of globais) {
+      const chip = document.createElement('span');
+      chip.className = 'skill-chip global';
+      chip.title = 'Skill Global ativa para todos os agentes';
+      chip.innerHTML = `<i class="ag-chip-dot" style="background:${esc(s.cor)}"></i><span>${esc(s.titulo)}</span><span style="font-size:9.5px;color:var(--cfg-muted)">Global</span>`;
+      skBox.append(chip);
+    }
+    for (const s of esp) {
+      const chip = document.createElement('span');
+      chip.className = 'skill-chip';
+      chip.innerHTML = `<i class="ag-chip-dot" style="background:${esc(s.cor)}"></i><span>${esc(s.titulo)}</span><button type="button" title="Remover skill deste agente">${icone('close', 11)}</button>`;
+      chip.querySelector('button').onclick = () => {
+        a.skills = a.skills.filter(id => id !== s.id);
+        renderizarConfigAgentes();
+        marcarAlteracaoConfig();
+      };
+      skBox.append(chip);
+    }
+    if (!globais.length && !esp.length) {
+      skBox.innerHTML = '<span style="font-size:12px;color:var(--cfg-muted)">Nenhuma skill acoplada. Clique em "+ Gerenciar skills" para adicionar.</span>';
+    }
+  }
+  $('btn-ag-gerenciar-skills')?.addEventListener('click', () => abrirModalSkillsDoAgente(a));
+
+  // Modelo Combobox + Custom
+  const modSel = $('ag-modelo-sel'), modCus = $('ag-modelo-custom');
+  if (modSel && modCus) {
+    modSel.onchange = () => {
+      if (modSel.value === '__custom__') {
+        modCus.style.display = 'block';
+        modCus.focus();
+      } else {
+        modCus.style.display = 'none';
+        a.modelo = modSel.value;
+        marcarAlteracaoConfig();
+      }
+    };
+    modCus.onchange = () => { a.modelo = modCus.value.trim(); marcarAlteracaoConfig(); };
+  }
+
+  // Presets de energia, cooldown, modo Herdar/Personalizado e toggle 429
+  editor.querySelectorAll('[data-preset-lim]').forEach(b => {
+    b.onclick = () => {
+      a.limite = Number(b.dataset.presetLim);
+      renderizarConfigAgentes();
+      marcarAlteracaoConfig();
+    };
+  });
+  editor.querySelectorAll('[data-preset-cool]').forEach(b => {
+    b.onclick = () => {
+      a.resetMin = Number(b.dataset.presetCool);
+      renderizarConfigAgentes();
+      marcarAlteracaoConfig();
+    };
+  });
+  $('ag-seg-modo-lim')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-mlim]');
+    if (!b) return;
+    a.modoLimite = b.dataset.mlim;
+    renderizarConfigAgentes();
+    marcarAlteracaoConfig();
+  });
+  $('btn-ag-personalizar-lim')?.addEventListener('click', () => {
+    a.modoLimite = 'personalizado';
+    renderizarConfigAgentes();
+    marcarAlteracaoConfig();
+  });
+  $('btn-ag-ir-ritmo')?.addEventListener('click', () => ativarPaneConfig('pane-energia'));
+  $('ag-auto-429')?.addEventListener('change', e => {
+    a.descansoAutoRateLimit = e.target.checked;
+    marcarAlteracaoConfig();
+  });
+
+  // Copiar & Expandir System Prompt
+  $('btn-copiar-prompt')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(a.promptSistema || '');
+      const bt = $('btn-copiar-prompt');
+      if (bt) { bt.innerHTML = `${icone('check', 12)} Copiado`; setTimeout(() => { bt.innerHTML = `${icone('copy', 12)} Copiar`; }, 1400); }
+    } catch {}
+  });
+  $('btn-expandir-prompt')?.addEventListener('click', () => {
+    $('prompt-full-title').innerHTML = `${icone('book', 16)} System Prompt · ${esc(a.nome)}`;
+    $('prompt-full-sub').textContent = `${projetoAtivo()?.nome || ''} · ${ROTULO_PAPEL[a.papel] || a.papel}`;
+    const ta = $('prompt-full-textarea');
+    ta.value = a.promptSistema || '';
+    $('prompt-full-count').textContent = `${ta.value.length} caracteres · ~${Math.ceil(ta.value.length / 4)} tok`;
+    $('modal-prompt-full').style.display = 'grid';
+    ta.focus();
+  });
+
+  // Swatches de cor + pickers customizados + selects de penteado/acessório
+  editor.querySelectorAll('[data-sw-campo]').forEach(b => {
+    b.onclick = () => {
+      a.visual = a.visual || {};
+      const campo = b.dataset.swCampo, cor = b.dataset.swCor;
+      a.visual[campo] = cor;
+      editor.querySelectorAll(`[data-sw-campo="${campo}"]`).forEach(x => x.classList.toggle('ativo', x === b));
+      const cInp = editor.querySelector(`input[data-vk="${campo}"]`);
+      if (cInp) cInp.value = cor;
+      atualizarPreviewAvatar();
+      marcarAlteracaoConfig();
+    };
+  });
+  editor.querySelectorAll('[data-vk]').forEach(inp => {
+    inp.oninput = () => {
+      a.visual = a.visual || {};
+      const k = inp.dataset.vk;
+      a.visual[k] = k === 'estilo' ? Number(inp.value) : inp.value;
+      if (['pele', 'cabelo', 'camisa'].includes(k)) {
+        editor.querySelectorAll(`[data-sw-campo="${k}"]`).forEach(x => x.classList.toggle('ativo', x.dataset.swCor.toLowerCase() === String(inp.value).toLowerCase()));
+      }
+      atualizarPreviewAvatar();
+    };
+    inp.onchange = () => marcarAlteracaoConfig();
+  });
+
+  // Aleatorizar visual pixel art
+  $('btn-random-av')?.addEventListener('click', () => {
+    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+    a.visual = {
+      pele: pick(PALETAS_PIXEL.pele),
+      cabelo: pick(PALETAS_PIXEL.cabelo),
+      camisa: pick(PALETAS_PIXEL.camisa),
+      estilo: Math.floor(Math.random() * 4),
+      acessorio: pick(['nenhum', 'oculos', 'headset', 'gravata', 'bigode'])
+    };
+    renderizarConfigAgentes();
+    marcarAlteracaoConfig();
+  });
+
+  // Duplicar agente
+  $('btn-dup-ag')?.addEventListener('click', () => {
+    const p = projetoAtivo();
+    const copia = structuredClone(a);
+    copia.id = `${p?.id || 'p'}_ag_${Math.random().toString(36).slice(2, 6)}`;
+    copia.nome = `${a.nome} (Cópia)`;
+    if (copia.papel === 'lider') {
+      copia.papel = 'codador';
+      copia.sala = salasTrab[0]?.id || 'core';
+      copia.limite = 1800;
+    }
+    rascunho.agentes.push(copia);
+    agEditIdx = rascunho.agentes.length - 1;
+    renderizarConfigAgentes();
+    marcarAlteracaoConfig();
+  });
+
+  // Excluir agente
+  const btnRem = $('btn-rem-ag');
+  if (btnRem && podeExcluir) btnRem.onclick = async () => {
+    if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
+      if (!(await pedirConfirmacao('Excluir agente', `Deseja remover ${a.nome} deste edifício?`))) return;
+    }
+    rascunho.agentes.splice(agEditIdx, 1);
+    agEditIdx = Math.max(0, agEditIdx - 1);
+    renderizarConfigAgentes();
+    marcarAlteracaoConfig();
+  };
+}
+
+// Modal de System Prompt Expandido
+$('prompt-full-textarea')?.addEventListener('input', e => {
+  const v = e.target.value;
+  if ($('prompt-full-count')) $('prompt-full-count').textContent = `${v.length} caracteres · ~${Math.ceil(v.length / 4)} tok`;
+});
+$('btn-prompt-full-copiar')?.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('prompt-full-textarea')?.value || ''); } catch {}
+});
+$('btn-prompt-full-aplicar')?.addEventListener('click', () => {
+  const a = rascunho?.agentes?.[agEditIdx];
+  if (a && $('prompt-full-textarea')) {
+    a.promptSistema = $('prompt-full-textarea').value;
+    if ($('ag-prompt-textarea')) $('ag-prompt-textarea').value = a.promptSistema;
+    if ($('ag-prompt-count')) $('ag-prompt-count').textContent = `${a.promptSistema.length} caracteres · ~${Math.ceil(a.promptSistema.length / 4)} tok`;
+    marcarAlteracaoConfig();
+  }
+  $('modal-prompt-full').style.display = 'none';
+});
+
+// =========================================================================
+// MODAL + NOVO AGENTE (CATÁLOGO, AUTO-DEFINIR / LACUNA E PERSONALIZADA)
+// =========================================================================
+const PRESETS_ESPECIALIZACOES = [
+  {
+    id: 'arquiteto', nome: 'Arquiteto de Software', esp: 'Arquiteto de Software', papel: 'codador', sala: 'dados',
+    desc: 'Desenha contratos, módulos escaláveis e decisões arquiteturais sólidas.',
+    prompt: 'Atue como Arquiteto de Software Sênior. Defina fronteiras limpas entre módulos, contratos claros e decisões sustentáveis sem complexidade acidental.',
+    skills: ['planejar-antes', 'codigo-limpo', 'diff-cirurgico'],
+    visual: { pele: '#e0ac82', cabelo: '#2c221e', camisa: '#4f46e5', estilo: 1, acessorio: 'oculos' }
+  },
+  {
+    id: 'frontend', nome: 'Eng. Frontend / UI', esp: 'Engenheiro Frontend / UI', papel: 'codador', sala: 'frontend',
+    desc: 'Interfaces dark premium, responsivas, acessíveis e microinterações fluidas.',
+    prompt: 'Construa interfaces refinadas, responsivas e acessíveis. Priorize hierarquia visual clara, contraste preciso e interações sem travamentos.',
+    skills: ['ui-ux-dark', 'performance-fluidez', 'diff-cirurgico'],
+    visual: { pele: '#f6d2b8', cabelo: '#b4532a', camisa: '#db2777', estilo: 2, acessorio: 'oculos' }
+  },
+  {
+    id: 'backend', nome: 'Eng. Backend / API', esp: 'Engenheiro Backend / API', papel: 'codador', sala: 'core',
+    desc: 'Rotas HTTP/WS seguras, regras de negócio, persistência e tratamento de erros.',
+    prompt: 'Implemente APIs idempotentes, validação rigorosa de entradas, tratamento explícito de falhas e persistência consistente.',
+    skills: ['seguranca-boas-praticas', 'codigo-limpo', 'diff-cirurgico'],
+    visual: { pele: '#c6865c', cabelo: '#181516', camisa: '#2563eb', estilo: 0, acessorio: 'headset' }
+  },
+  {
+    id: 'banco', nome: 'Especialista em Dados', esp: 'Especialista em Banco de Dados', papel: 'codador', sala: 'dados',
+    desc: 'Modelagem de schemas, consultas rápidas, migrações seguras e integridade.',
+    prompt: 'Modele esquemas coerentes, índices eficientes e consultas seguras evitando gargalos N+1 e perda de integridade.',
+    skills: ['performance-fluidez', 'seguranca-boas-praticas'],
+    visual: { pele: '#f1c29b', cabelo: '#3b2820', camisa: '#0d9488', estilo: 3, acessorio: 'bigode' }
+  },
+  {
+    id: 'qa', nome: 'Caçador de Bugs & QA', esp: 'Caçador de Bugs & QA', papel: 'revisor', sala: 'qa',
+    desc: 'Testa cenários extremos, valida regressões e rastreia bugs até a causa raiz.',
+    prompt: 'Inspecione cada entrega em busca de casos de borda, vazamentos de estado, falhas silenciosas e regressões. Sempre aponte a causa raiz.',
+    skills: ['debug-causa-raiz', 'diff-cirurgico'],
+    visual: { pele: '#9c623e', cabelo: '#1a1718', camisa: '#16a34a', estilo: 2, acessorio: 'oculos' }
+  },
+  {
+    id: 'seguranca', nome: 'Auditor de Segurança', esp: 'Auditor de Segurança', papel: 'revisor', sala: 'devops',
+    desc: 'Audita exposição de segredos, injeções, XSS, traversal e permissões.',
+    prompt: 'Realize revisão de segurança rigorosa: bloqueie vazamento de credenciais, sanitize saídas HTML, valide paths e restrinja privilégios.',
+    skills: ['seguranca-boas-praticas', 'debug-causa-raiz'],
+    visual: { pele: '#e0ac82', cabelo: '#181516', camisa: '#dc2626', estilo: 1, acessorio: 'headset' }
+  },
+  {
+    id: 'devops', nome: 'DevOps & Infraestrutura', esp: 'DevOps & Infraestrutura', papel: 'codador', sala: 'devops',
+    desc: 'Automação de builds, scripts, observabilidade local, CI e resiliência.',
+    prompt: 'Estruture scripts reprodutíveis, automações confiáveis, logs claros e diagnósticos rápidos de processos e portas.',
+    skills: ['seguranca-boas-praticas', 'performance-fluidez'],
+    visual: { pele: '#f1c29b', cabelo: '#5c3824', camisa: '#0f766e', estilo: 0, acessorio: 'headset' }
+  },
+  {
+    id: 'prompter', nome: 'Engenheiro de Prompt', esp: 'Engenheiro de Prompt', papel: 'engenheiro-de-prompt', sala: 'prompt',
+    desc: 'Refina pedidos abertos em especificações técnicas inequívocas.',
+    prompt: 'Converta pedidos abertos em especificações técnicas curtas, verificáveis e sem ambiguidades. Liste explicitamente o que preservar.',
+    skills: ['revisao-prompt-escopo', 'planejar-antes'],
+    visual: { pele: '#e0ac82', cabelo: '#4a2e1b', camisa: '#7c3aed', estilo: 1, acessorio: 'oculos' }
+  },
+  {
+    id: 'pm', nome: 'Product Manager', esp: 'Product Manager', papel: 'engenheiro-de-prompt', sala: 'prompt',
+    desc: 'Define prioridade, critérios de aceite e fluxos centrados no usuário.',
+    prompt: 'Estruture entregas orientadas ao usuário final com critérios de aceite mensuráveis, prioridades claras e escopo bem delimitado.',
+    skills: ['revisao-prompt-escopo', 'ui-ux-dark'],
+    visual: { pele: '#f6d2b8', cabelo: '#8c4a27', camisa: '#d97724', estilo: 2, acessorio: 'gravata' }
+  },
+  {
+    id: 'writer', nome: 'Tech Writer & Docs', esp: 'Tech Writer & Docs', papel: 'codador', sala: 'entrega',
+    desc: 'Documentação clara, changelogs, guias de uso e comentários úteis.',
+    prompt: 'Escreva documentação técnica concisa, precisa e fácil de escanear, alinhada com a implementação real do código.',
+    skills: ['codigo-limpo', 'diff-cirurgico'],
+    visual: { pele: '#c6865c', cabelo: '#2c221e', camisa: '#0284c7', estilo: 3, acessorio: 'oculos' }
+  },
+  {
+    id: 'perf', nome: 'Especialista em Performance', esp: 'Especialista em Performance', papel: 'codador', sala: 'core',
+    desc: 'Elimina gargalos de renderização, latência, memória e loops lentos.',
+    prompt: 'Meça e elimine gargalos reais de CPU, memória, renderização e I/O preservando simplicidade e legibilidade do código.',
+    skills: ['performance-fluidez', 'debug-causa-raiz'],
+    visual: { pele: '#f1c29b', cabelo: '#d49b38', camisa: '#ca8a04', estilo: 1, acessorio: 'nenhum' }
+  }
+];
+
+let naModoAtual = 'catalogo', naPresetSelId = '', naSkillsSel = new Set(), naVisualSel = null;
+
+function resolverSalaCompativel(salaPreferida) {
+  const trab = salasAtivas().filter(s => s.tipo === 'trabalho');
+  if (trab.some(s => s.id === salaPreferida)) return salaPreferida;
+  return trab[0]?.id || 'core';
+}
+
+function renderizarChipsSkillsNovoAgente() {
+  const box = $('na-skills-chips');
+  if (!box || !rascunho) return;
+  box.innerHTML = '';
+  for (const s of (rascunho.skills || [])) {
+    if (!s.ativa) continue;
+    const bt = document.createElement('button');
+    bt.type = 'button';
+    const ativa = s.global || naSkillsSel.has(s.id);
+    bt.className = 'ag-chip' + (ativa ? ' ativo' : '');
+    bt.disabled = Boolean(s.global);
+    bt.title = s.global ? 'Skill Global já aplicada automaticamente' : s.descricao;
+    bt.innerHTML = `<i class="ag-chip-dot" style="background:${esc(s.cor)}"></i><span>${esc(s.titulo)}${s.global ? ' (Global)' : ''}</span>`;
+    if (!s.global) {
+      bt.onclick = () => {
+        if (naSkillsSel.has(s.id)) naSkillsSel.delete(s.id);
+        else naSkillsSel.add(s.id);
+        renderizarChipsSkillsNovoAgente();
+      };
+    }
+    box.append(bt);
+  }
+}
+
+function aplicarPresetNoModal(preset) {
+  naPresetSelId = preset.id;
+  naVisualSel = structuredClone(preset.visual);
+  $('na-nome').value = preset.nome;
+  $('na-esp').value = preset.esp;
+  $('na-papel').value = preset.papel;
+  $('na-sala').value = resolverSalaCompativel(preset.sala);
+  $('na-prompt').value = preset.prompt;
+  naSkillsSel = new Set(preset.skills || []);
+  renderizarChipsSkillsNovoAgente();
+  renderizarGradePresets($('na-busca-preset')?.value || '');
+}
+
+function renderizarGradePresets(filtro = '') {
+  const grid = $('na-preset-grid');
+  if (!grid) return;
+  const q = filtro.toLowerCase().trim();
+  const lista = PRESETS_ESPECIALIZACOES.filter(p => !q || `${p.nome} ${p.esp} ${p.desc}`.toLowerCase().includes(q));
+  grid.innerHTML = '';
+  for (const p of lista) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'preset-card' + (naPresetSelId === p.id ? ' ativo' : '');
+    b.innerHTML = `
+      <div class="preset-card-head">
+        <img src="${gerarRetratoDataURL('pre_' + p.id, p.visual)}" alt="">
+        <b>${esc(p.esp)}</b>
+      </div>
+      <small>${esc(p.desc)}</small>
+    `;
+    b.onclick = () => aplicarPresetNoModal(p);
+    grid.append(b);
+  }
+}
+
+function sugerirEspecializacaoPorTexto(texto) {
+  const t = texto.toLowerCase();
+  const regras = [
+    { re: /ui|ux|css|anima|responsiv|design|tela|layout|front|visual/, preset: 'frontend', motivo: 'Foco visual, layout responsivo e interações fluidas.' },
+    { re: /segur|auth|jwt|xss|vulnerab|cripto|permiss/, preset: 'seguranca', motivo: 'Foco em defesa, autenticação e auditoria de vulnerabilidades.' },
+    { re: /bug|test|qa|qualidade|regress|debug|erro/, preset: 'qa', motivo: 'Foco em depuração na causa raiz e prevenção de regressões.' },
+    { re: /banco|sql|schema|dados|migra|query|db/, preset: 'banco', motivo: 'Foco em modelagem de dados e consultas eficientes.' },
+    { re: /perf|lent|otimiz|fps|cache|mem[oó]ria|veloc/, preset: 'perf', motivo: 'Foco em desempenho, fluidez e eliminação de gargalos.' },
+    { re: /devops|ci|cd|deploy|docker|infra|porta|log/, preset: 'devops', motivo: 'Foco em automação, infraestrutura e observabilidade.' },
+    { re: /doc|readme|manual|guia|escrev|changelog/, preset: 'writer', motivo: 'Foco em documentação técnica clara e precisa.' },
+    { re: /produt|requisit|escopo|hist[oó]ria|roadmap|priorid/, preset: 'pm', motivo: 'Foco em produto, escopo e critérios de aceite.' },
+    { re: /prompt|especif|orquestr/, preset: 'prompter', motivo: 'Foco em engenharia de prompt e redução de ambiguidade.' },
+    { re: /arquitet|modular|refactor|escala|sistema/, preset: 'arquiteto', motivo: 'Foco em arquitetura modular e decisões sustentáveis.' }
+  ];
+  const m = regras.find(r => r.re.test(t));
+  const base = PRESETS_ESPECIALIZACOES.find(p => p.id === (m?.preset || 'backend')) || PRESETS_ESPECIALIZACOES[0];
+  return {
+    ...structuredClone(base),
+    prompt: `${base.prompt}\nObjetivo específico solicitado: ${texto.trim()}`,
+    motivo: m ? m.motivo : 'Perfil de engenharia geral adaptado ao objetivo descrito.'
+  };
+}
+
+function detectarLacunaEquipeAtual() {
+  const atual = rascunho?.agentes || [];
+  const txtEquipe = atual.map(a => `${a.nome} ${a.especializacao || ''} ${a.papel} ${a.sala}`).join(' ').toLowerCase();
+  const candidatos = [
+    { teste: () => !atual.some(a => a.papel === 'revisor'), preset: 'qa', motivo: 'Este edifício ainda não possui um Revisor / QA dedicado para validar entregas antes de concluir.' },
+    { teste: () => !/segur|audit|sec/.test(txtEquipe), preset: 'seguranca', motivo: 'A equipe atual não tem um Auditor de Segurança focado em validação de entradas, permissões e segredos.' },
+    { teste: () => !/front|ui|ux|design/.test(txtEquipe), preset: 'frontend', motivo: 'Falta um Engenheiro Frontend / UI dedicado para acabamento visual, contraste e responsividade.' },
+    { teste: () => !atual.some(a => a.papel === 'engenheiro-de-prompt'), preset: 'prompter', motivo: 'Sem um Engenheiro de Prompt, pedidos abertos chegam sem especificação refinada aos desenvolvedores.' },
+    { teste: () => !/perf|otimiz/.test(txtEquipe), preset: 'perf', motivo: 'A equipe já cobre entrega base — um Especialista em Performance elimina gargalos e garante fluidez.' },
+    { teste: () => !/arquitet/.test(txtEquipe), preset: 'arquiteto', motivo: 'Um Arquiteto de Software ajuda a manter contratos limpos e evitar acoplamento entre módulos.' },
+    { teste: () => !/doc|writer/.test(txtEquipe), preset: 'writer', motivo: 'Um Tech Writer mantém documentação, README e guias sempre alinhados ao código entregue.' }
+  ];
+  const achado = candidatos.find(c => c.teste()) || candidatos[4];
+  const base = PRESETS_ESPECIALIZACOES.find(p => p.id === achado.preset) || PRESETS_ESPECIALIZACOES[0];
+  return { ...structuredClone(base), motivo: achado.motivo };
+}
+
+function alternarModoModalNovoAgente(modo) {
+  naModoAtual = modo;
+  $('na-modo-tabs')?.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('ativo', b.dataset.modo === modo));
+  if ($('na-sec-catalogo')) $('na-sec-catalogo').style.display = modo === 'catalogo' ? 'flex' : 'none';
+  if ($('na-sec-auto')) $('na-sec-auto').style.display = modo === 'auto' ? 'flex' : 'none';
+  if (modo === 'custom') {
+    naPresetSelId = '';
+    $('na-esp').focus();
+  }
+}
+
+function abrirModalNovoAgente() {
+  if (!rascunho) inicializarRascunhoConfig();
+  const p = projetoAtivo();
+  if ($('na-predio-badge')) $('na-predio-badge').textContent = p?.nome || 'Edifício atual';
+
+  const selSala = $('na-sala'), selConta = $('na-conta');
+  if (selSala) {
+    selSala.innerHTML = salasAtivas().filter(s => s.tipo === 'trabalho')
+      .map(s => `<option value="${esc(s.id)}">${esc(s.nome)}</option>`).join('');
+  }
+  if (selConta) {
+    selConta.innerHTML = rascunho.contas
+      .map(c => `<option value="${esc(c.id)}">${esc(c.id)} — ${esc(c.nome)} (${esc((c.adapter || 'demo').toUpperCase())})</option>`).join('');
+  }
+  if ($('na-busca-preset')) $('na-busca-preset').value = '';
+  if ($('na-auto-objetivo')) $('na-auto-objetivo').value = '';
+  if ($('na-auto-banner')) $('na-auto-banner').style.display = 'none';
+
+  alternarModoModalNovoAgente('catalogo');
+  aplicarPresetNoModal(PRESETS_ESPECIALIZACOES[0]);
+  $('modal-novo-agente').style.display = 'grid';
+}
+
+$('btn-novo-agente').onclick = abrirModalNovoAgente;
+$('na-modo-tabs')?.addEventListener('click', e => {
+  const b = e.target.closest('.seg-btn');
+  if (b) alternarModoModalNovoAgente(b.dataset.modo);
+});
+$('na-busca-preset')?.addEventListener('input', e => renderizarGradePresets(e.target.value));
+
+$('btn-na-gerar-auto')?.addEventListener('click', () => {
+  const txt = $('na-auto-objetivo')?.value.trim() || '';
+  if (!txt) { $('na-auto-objetivo')?.focus(); return; }
+  const sug = sugerirEspecializacaoPorTexto(txt);
+  aplicarPresetNoModal(sug);
+  const ban = $('na-auto-banner');
+  if (ban) {
+    ban.style.display = 'block';
+    ban.textContent = `Sugestão gerada: ${sug.esp} — ${sug.motivo} Revise os campos abaixo se quiser personalizar.`;
+  }
+});
+
+$('btn-na-sugerir-lacuna')?.addEventListener('click', () => {
+  const sug = detectarLacunaEquipeAtual();
+  aplicarPresetNoModal(sug);
+  const ban = $('na-auto-banner');
+  if (ban) {
+    ban.style.display = 'block';
+    ban.textContent = `Lacuna detectada na equipe de ${projetoAtivo()?.nome || 'edifício'}: ${sug.motivo}`;
+  }
+});
+
+$('btn-na-confirmar')?.addEventListener('click', () => {
+  if (!rascunho) return;
+  const p = projetoAtivo();
+  const nome = $('na-nome')?.value.trim() || 'Novo Especialista';
+  const esp = $('na-esp')?.value.trim() || '';
+  const papel = $('na-papel')?.value || 'codador';
+  const sala = $('na-sala')?.value || resolverSalaCompativel('core');
+  const conta = $('na-conta')?.value || rascunho.contas[0]?.id || 'A';
+  const promptSistema = $('na-prompt')?.value.trim() || 'Escreva código limpo, seguro e aderente à arquitetura do projeto.';
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  const visual = naVisualSel ? structuredClone(naVisualSel) : {
+    pele: pick(PALETAS_PIXEL.pele), cabelo: pick(PALETAS_PIXEL.cabelo),
+    camisa: pick(PALETAS_PIXEL.camisa), estilo: Math.floor(Math.random() * 4), acessorio: 'headset'
+  };
+
+  rascunho.agentes.push({
+    id: `${p?.id || 'p'}_ag_${Math.random().toString(36).slice(2, 6)}`,
+    nome,
+    papel,
+    especializacao: esp,
+    sala,
+    conta,
+    adapter: '',
+    modelo: '',
+    limite: 0,
+    resetMin: 5,
+    modoLimite: 'herdar',
+    descansoAutoRateLimit: true,
+    promptSistema,
+    skills: [...naSkillsSel],
+    visual
+  });
+  agEditIdx = rascunho.agentes.length - 1;
+  $('modal-novo-agente').style.display = 'none';
+  renderizarConfigAgentes();
+  marcarAlteracaoConfig();
+});
+
+// =========================================================================
+// SISTEMA NATIVO DE SKILLS PARA VIBE CODING (BIBLIOTECA + CRUD + AGENTE)
+// =========================================================================
+let skillFiltroCat = 'todas', skillEditId = null;
+
+function renderizarBibliotecaSkills() {
+  const grid = $('skills-lib-grid'), chipsBox = $('skills-cat-chips');
+  if (!grid || !rascunho) return;
+  const lista = (rascunho.skills ||= []);
+  const cats = ['todas', 'globais', ...new Set(lista.map(s => s.categoria).filter(Boolean))];
+
+  if (chipsBox) {
+    chipsBox.innerHTML = '';
+    for (const c of cats) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ag-chip' + (skillFiltroCat === c ? ' ativo' : '');
+      b.textContent = c === 'todas' ? 'Todas' : (c === 'globais' ? 'Globais' : c);
+      b.onclick = () => { skillFiltroCat = c; renderizarBibliotecaSkills(); };
+      chipsBox.append(b);
+    }
+  }
+
+  const q = ($('inp-busca-skills')?.value || '').toLowerCase().trim();
+  const filtradas = lista.filter(s => {
+    if (skillFiltroCat === 'globais' && !s.global) return false;
+    if (!['todas', 'globais'].includes(skillFiltroCat) && s.categoria !== skillFiltroCat) return false;
+    if (q && !`${s.titulo} ${s.categoria} ${s.descricao} ${s.conteudo}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  grid.innerHTML = '';
+  if (!filtradas.length) {
+    grid.innerHTML = '<div style="grid-column:1/-1;padding:24px;text-align:center;color:var(--cfg-muted);font-size:12.5px">Nenhuma skill corresponde ao filtro atual.</div>';
+    return;
+  }
+
+  for (const s of filtradas) {
+    const card = document.createElement('div');
+    card.className = 'skill-card' + (s.ativa ? '' : ' inativa');
+    card.innerHTML = `
+      <div class="skill-card-head">
+        <div class="skill-card-title">
+          <i class="ag-chip-dot" style="background:${esc(s.cor)};width:8px;height:8px"></i>
+          <span>${esc(s.titulo)}</span>
+        </div>
+        <label class="pill-switch" title="${s.ativa ? 'Desativar skill' : 'Ativar skill'}"><input type="checkbox" data-sk-ativa ${s.ativa ? 'checked' : ''}><i></i></label>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <span class="badge-beta">${esc(s.categoria)}</span>
+        <button type="button" class="skill-global-btn ${s.global ? 'ativo' : ''}" data-sk-global title="Alternar injeção global em todos os agentes">
+          ${s.global ? icone('check', 11) : ''} Global do Projeto
+        </button>
+      </div>
+      <p class="skill-card-desc">${esc(s.descricao)}</p>
+      <div class="skill-card-foot">
+        <span class="mono" style="font-size:10.5px;color:var(--cfg-muted)">~${Math.ceil((s.conteudo || '').length / 4)} tok</span>
+        <div style="display:flex;gap:5px">
+          <button class="cfg-btn" type="button" data-sk-edit style="padding:3px 8px;font-size:11px">Editar</button>
+          <button class="cfg-btn" type="button" data-sk-dup style="padding:3px 8px;font-size:11px" title="Duplicar">${icone('copy', 11)}</button>
+          <button class="cfg-btn ghost-danger" type="button" data-sk-del style="padding:3px 7px;font-size:11px" title="Excluir">${icone('trash', 11)}</button>
+        </div>
+      </div>
+    `;
+    card.querySelector('[data-sk-ativa]').onchange = e => {
+      s.ativa = e.target.checked;
+      renderizarBibliotecaSkills();
+      renderizarConfigAgentes();
+      marcarAlteracaoConfig();
+    };
+    card.querySelector('[data-sk-global]').onclick = () => {
+      s.global = !s.global;
+      renderizarBibliotecaSkills();
+      renderizarConfigAgentes();
+      marcarAlteracaoConfig();
+    };
+    card.querySelector('[data-sk-edit]').onclick = () => abrirModalEditorSkill(s);
+    card.querySelector('[data-sk-dup]').onclick = () => {
+      const copia = structuredClone(s);
+      copia.id = 'sk_' + Math.random().toString(36).slice(2, 7);
+      copia.titulo = `${s.titulo} (Cópia)`;
+      copia.nativa = false;
+      lista.push(copia);
+      renderizarBibliotecaSkills();
+      marcarAlteracaoConfig();
+    };
+    card.querySelector('[data-sk-del]').onclick = async () => {
+      if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
+        if (!(await pedirConfirmacao('Excluir Skill', `Deseja excluir a skill "${s.titulo}"?`))) return;
+      }
+      const idx = lista.findIndex(x => x.id === s.id);
+      if (idx >= 0) lista.splice(idx, 1);
+      rascunho.agentes.forEach(agItem => { if (Array.isArray(agItem.skills)) agItem.skills = agItem.skills.filter(id => id !== s.id); });
+      renderizarBibliotecaSkills();
+      renderizarConfigAgentes();
+      marcarAlteracaoConfig();
+    };
+    grid.append(card);
+  }
+}
+
+function abrirModalEditorSkill(skill = null) {
+  skillEditId = skill ? skill.id : null;
+  $('sk-modal-title').innerHTML = `${icone('book', 16)} ${skill ? 'Editar Skill' : 'Nova Skill de Vibe Coding'}`;
+  $('sk-ed-titulo').value = skill?.titulo || '';
+  $('sk-ed-cat').value = skill?.categoria || 'Fluxo';
+  $('sk-ed-desc').value = skill?.descricao || '';
+  $('sk-ed-cor').value = skill?.cor || '#3b82f6';
+  $('sk-ed-global').checked = Boolean(skill?.global);
+  $('sk-ed-conteudo').value = skill?.conteudo || '';
+  $('modal-skill-editor').style.display = 'grid';
+  $('sk-ed-titulo').focus();
+}
+
+$('btn-nova-skill')?.addEventListener('click', () => abrirModalEditorSkill(null));
+$('inp-busca-skills')?.addEventListener('input', () => renderizarBibliotecaSkills());
+$('btn-sk-ed-salvar')?.addEventListener('click', () => {
+  if (!rascunho) return;
+  const lista = (rascunho.skills ||= []);
+  const titulo = $('sk-ed-titulo').value.trim();
+  if (!titulo) { $('sk-ed-titulo').focus(); return; }
+  const dados = {
+    titulo,
+    categoria: $('sk-ed-cat').value.trim() || 'Geral',
+    descricao: $('sk-ed-desc').value.trim() || 'Instrução personalizada para agentes.',
+    cor: $('sk-ed-cor').value || '#3b82f6',
+    global: $('sk-ed-global').checked,
+    conteudo: $('sk-ed-conteudo').value.trim()
+  };
+  if (skillEditId) {
+    const alvo = lista.find(x => x.id === skillEditId);
+    if (alvo) Object.assign(alvo, dados);
+  } else {
+    lista.push({ id: 'sk_' + Math.random().toString(36).slice(2, 7), ...dados, ativa: true, nativa: false });
+  }
+  $('modal-skill-editor').style.display = 'none';
+  renderizarBibliotecaSkills();
+  renderizarConfigAgentes();
+  marcarAlteracaoConfig();
+});
+
+function abrirModalSkillsDoAgente(a) {
+  const list = $('ag-sk-picker-list');
+  if (!list || !rascunho) return;
+  $('ag-sk-modal-title').innerHTML = `${icone('book', 16)} Skills acopladas · ${esc(a.nome)}`;
+  a.skills = Array.isArray(a.skills) ? a.skills : [];
+  list.innerHTML = '';
+  for (const s of (rascunho.skills || [])) {
+    if (!s.ativa) continue;
+    const row = document.createElement('div');
+    row.className = 'skill-picker-row';
+    const marcada = s.global || a.skills.includes(s.id);
+    row.innerHTML = `
+      <div style="min-width:0">
+        <div style="display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:#fafafa">
+          <i class="ag-chip-dot" style="background:${esc(s.cor)}"></i>
+          <span>${esc(s.titulo)}</span>
+          <span class="badge-beta">${esc(s.categoria)}</span>
+          ${s.global ? '<span class="st-tag ok" style="font-size:10px">Global</span>' : ''}
+        </div>
+        <div style="font-size:11px;color:var(--cfg-sub);margin-top:2px">${esc(s.descricao)}</div>
+      </div>
+      <label class="pill-switch"><input type="checkbox" ${marcada ? 'checked' : ''} ${s.global ? 'disabled' : ''}><i></i></label>
+    `;
+    const chk = row.querySelector('input');
+    if (!s.global) {
+      chk.onchange = () => {
+        if (chk.checked) { if (!a.skills.includes(s.id)) a.skills.push(s.id); }
+        else a.skills = a.skills.filter(id => id !== s.id);
+        renderizarConfigAgentes();
+        marcarAlteracaoConfig();
+      };
+    }
+    list.append(row);
+  }
+  $('modal-ag-skills').style.display = 'grid';
+}
+
+$('btn-ag-sk-ir-lib')?.addEventListener('click', () => {
+  $('modal-ag-skills').style.display = 'none';
+  ativarPaneConfig('pane-skills');
+});
+
+function renderizarRegrasRoteamento() {
+  const grp = $('orq-regras-lista');
+  grp.innerHTML = '';
+  const regras = rascunho.orquestracao.regrasRoteamento || (rascunho.orquestracao.regrasRoteamento = []);
+  const todasSalas = ['frontend', 'dados', 'devops', 'entrega', 'core'];
+  regras.forEach((reg, idx) => {
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    const opts = todasSalas.map(sid => `<option value="${sid}" ${reg.sala === sid ? 'selected' : ''}>${sid}</option>`).join('');
+    r.innerHTML = `
+      <div style="display:flex;gap:10px;flex:1;align-items:center;flex-wrap:wrap">
+        <select class="cfg-select" data-rk="sala" style="width:170px">${opts}</select>
+        <input class="cfg-input mono-in" data-rk="palavras" style="flex:1;min-width:180px" value="${esc(reg.palavras || '')}">
+      </div>
+      <div class="cfg-row-ctrl"><button class="cfg-btn cfg-btn-danger" type="button">${icone('trash', 13)}</button></div>
+    `;
+    r.querySelector('[data-rk="sala"]').onchange = e => { reg.sala = e.target.value; marcarAlteracaoConfig(); };
+    r.querySelector('[data-rk="palavras"]').onchange = e => { reg.palavras = e.target.value; marcarAlteracaoConfig(); };
+    r.querySelector('button').onclick = () => { regras.splice(idx, 1); renderizarRegrasRoteamento(); marcarAlteracaoConfig(); };
+    grp.append(r);
+  });
+}
+$('btn-nova-regra').onclick = () => {
+  (rascunho.orquestracao.regrasRoteamento ||= []).push({ sala: 'core', palavras: 'algoritmo|servico' });
+  renderizarRegrasRoteamento(); marcarAlteracaoConfig();
+};
+
+function renderizarSkillsDetectadas() {
+  const grp = $('skills-detectadas-group');
+  if (!grp) return;
+  grp.innerHTML = '';
+  for (const it of (projetoAtivo()?.instrucoesDetectadas || [])) {
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    r.innerHTML = `
+      <div class="cfg-row-info">
+        <div class="cfg-row-title mono">${esc(it.arquivo)}</div>
+        <div class="cfg-row-desc">${it.existe ? `${it.bytes} bytes em ${projetoAtivo()?.pasta}` : 'Ausente neste edifício'}</div>
+      </div>
+      <div class="cfg-row-ctrl">
+        ${it.existe ? `<button class="cfg-btn" type="button">Inspecionar</button>` : ''}
+        <span class="st-tag ${it.existe ? 'ok' : ''}"><i class="st-dot"></i> ${it.existe ? 'Ativo' : 'Ausente'}</span>
+      </div>
+    `;
+    const btn = r.querySelector('button');
+    if (btn) btn.onclick = () => { ativarPaneConfig('pane-artefatos'); enviar({ t: 'lerArquivo', projetoId: projetoAtivoId, caminho: it.arquivo }); };
+    grp.append(r);
+  }
+}
+$('btn-criar-agentesmd').onclick = () => enviar({ t: 'criarAgentesMd', projetoId: projetoAtivoId });
+
+function renderizarArtefatosPills() {
+  const cont = $('cfg-artefatos-pills');
+  if (!cont) return;
+  cont.innerHTML = '';
+  const p = projetoAtivo();
+  const arqs = p?.arquivos || [], arts = p?.artefatosRecentes || [];
+  if (!arts.length && !arqs.length) {
+    cont.innerHTML = `<span style="color:var(--cfg-sub);font-size:12px">Nenhum arquivo ou artefato em ${esc(p?.nome || 'projeto')} ainda.</span>`;
+    return;
+  }
+  arqs.forEach(arq => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'viewer-pill';
+    b.innerHTML = `${icone('fileCode', 12)} <span>${esc(arq)}</span>`;
+    b.onclick = () => enviar({ t: 'lerArquivo', projetoId: projetoAtivoId, caminho: arq });
+    cont.append(b);
+  });
+  arts.forEach(art => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'viewer-pill';
+    b.innerHTML = `${icone('layers', 12)} <span>${esc(art.nome)}</span>`;
+    b.onclick = () => enviar({ t: 'lerArtefato', projetoId: projetoAtivoId, nome: art.nome });
+    cont.append(b);
+  });
+}
+
+function renderizarGitStatusEWorktrees() {
+  const p = projetoAtivo();
+  const gitOk = Boolean(p?.gitInicializado);
+  $('git-status-badge').className = 'st-tag ' + (gitOk ? 'ok' : 'warn');
+  $('git-status-badge').textContent = gitOk ? 'Repositório ativo' : 'Sem .git';
+  $('git-status-desc').textContent = `${p?.nome || 'Projeto'} (${p?.pasta || ''})`;
+  $('btn-git-init').style.display = gitOk ? 'none' : 'inline-flex';
+  const grp = $('git-worktrees-group');
+  grp.innerHTML = `<div class="cfg-row"><div class="cfg-row-info"><div class="cfg-row-desc">${(p?.worktrees || []).length ? `${p.worktrees.length} worktree(s) ativa(s)` : 'Nenhuma worktree extra ativa.'}</div></div></div>`;
+}
+$('btn-git-init').onclick = () => enviar({ t: 'gitInit', projetoId: projetoAtivoId });
+
+$('btn-reset-energia').onclick = async () => {
+  if (configServidor.confirmacoes?.resetarEnergiaGlobal) {
+    if (!(await pedirConfirmacao('Restaurar energia', 'Restaurar 100% de energia em todos os edifícios?'))) return;
+  }
+  enviar({ t: 'resetarContadores' });
+  atualizarIndicadorSave('Energia restaurada em toda a cidade', 'salvo');
+};
+
+$('btn-limpar-estado').onclick = async () => {
+  if (configServidor.confirmacoes?.limparEstadoProjeto !== false) {
+    if (!(await pedirConfirmacao('Limpar estado.md', `Apagar memória acumulada de ${projetoAtivo()?.nome || 'projeto'}?`))) return;
+  }
+  enviar({ t: 'limparEstadoProjeto', projetoId: projetoAtivoId });
+  atualizarIndicadorSave('estado.md reiniciado', 'salvo');
+};
+
+function sincronizarJsonBruto() {
+  if (!rascunho) return;
+  $('json-bruto').value = JSON.stringify(rascunho, null, 2);
+}
+$('btn-aplicar-json').onclick = () => {
+  try {
+    rascunho = JSON.parse($('json-bruto').value);
+    renderizarTudoConfig();
+    enviar({ t: 'salvarConfigCompleta', cfg: rascunho });
+  } catch (e) { atualizarIndicadorSave('JSON inválido: ' + e.message, 'erro'); }
+};
+$('btn-export-json').onclick = () => {
+  coletarCamposFixosNoRascunho();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(rascunho, null, 2)], { type: 'application/json' }));
+  a.download = 'minkayni-city-config.json';
+  a.click();
+};
+$('inp-import-json').onchange = async e => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  try {
+    rascunho = JSON.parse(await f.text());
+    renderizarTudoConfig();
+    enviar({ t: 'salvarConfigCompleta', cfg: rascunho });
+  } catch (err) { atualizarIndicadorSave('Erro JSON: ' + err.message, 'erro'); }
+};
+
+// =========================================================================
+// MÓDULOS v0.6.0: PROJETOS, COMANDOS RÁPIDOS, APARÊNCIA, NOTIFICAÇÕES,
+// ATALHOS, ESTATÍSTICAS, BUSCA DE SESSÕES, MOBILE BETA & POPOVERS STATUSBAR
+// =========================================================================
+const CORES_PROJETO = ['#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#ef4444', '#14b8a6', '#eab308'];
+
+function atualizarSegmentedUI(id, valor) {
+  const el = $(id);
+  if (!el) return;
+  el.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('ativo', b.dataset.val === valor));
+}
+
+$('seg-manter-ativo')?.addEventListener('click', e => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn) return;
+  const val = btn.dataset.val;
+  atualizarSegmentedUI('seg-manter-ativo', val);
+  if (rascunho) { (rascunho.sistema ||= {}).manterAtivo = val; marcarAlteracaoConfig(); }
+  enviar({ t: 'definirManterAtivo', valor: val });
+});
+
+$('seg-mobile-modo')?.addEventListener('click', e => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn) return;
+  const val = btn.dataset.val;
+  atualizarSegmentedUI('seg-mobile-modo', val);
+  if (rascunho) { (rascunho.sistema ||= {}).mobileModo = val; marcarAlteracaoConfig(); }
+  renderizarMobileBeta();
+});
+
+function aplicarAparenciaGlobal() {
+  const ap = (rascunho?.aparencia) || configServidor.aparencia || {};
+  const px = Math.min(18, Math.max(10, Number(ap.tamanhoFonteLog ?? 12)));
+  document.documentElement.style.setProperty('--log-font-size', `${px}px`);
+  if ($('log')) $('log').style.fontSize = `${px}px`;
+  if ($('apr-preview-code')) $('apr-preview-code').style.fontSize = `${px}px`;
+
+  const vis = (id, sepId, show) => {
+    if ($(id)) $(id).style.display = show === false ? 'none' : '';
+    if (sepId && $(sepId)) $(sepId).style.display = show === false ? 'none' : '';
+  };
+  vis('sb-btn-uso', 'sb-sep-uso', ap.mostrarUsoBarra);
+  vis('sb-btn-manter', 'sb-sep-manter', ap.mostrarPortasBarra);
+  vis('sb-btn-clis', 'sb-sep-clis', ap.mostrarClisBarra);
+  vis('sb-btn-recursos', 'sb-sep-recursos', ap.mostrarRecursosBarra);
+}
+
+$('apr-fonte-log')?.addEventListener('input', e => {
+  const px = Math.min(18, Math.max(10, Number(e.target.value) || 12));
+  if ($('apr-preview-code')) $('apr-preview-code').style.fontSize = `${px}px`;
+  if ($('log')) $('log').style.fontSize = `${px}px`;
+});
+
+function atualizarPermissaoNotifUI() {
+  const el = $('notif-perm-desc');
+  if (!el) return;
+  if (typeof Notification === 'undefined') { el.textContent = 'Este navegador não suporta a API de Notificações.'; return; }
+  const map = {
+    granted: 'Permissão concedida pelo navegador. Alertas aparecerão na área de trabalho.',
+    denied: 'Permissão bloqueada no navegador. Libere nas configurações do site para receber alertas visuais.',
+    default: 'Clique em "Enviar notificação de teste" para autorizar alertas do navegador.'
+  };
+  el.textContent = map[Notification.permission] || map.default;
+}
+
+$('btn-ouvir-som')?.addEventListener('click', () => tocarChime($('ntf-som')?.value || 'triunfo', true));
+$('btn-testar-notif')?.addEventListener('click', () => {
+  dispararNotificacao('MinkAyni · Notificação de Teste', 'Os alertas da Cidade e o timbre sonoro selecionado estão ativos.', true);
+});
+
+// Comandos Rápidos (Settings + Campus Dock)
+function renderizarComandosRapidosCampus() {
+  const bar = $('campus-quick-cmds');
+  if (!bar) return;
+  const cmds = configServidor.comandosRapidos || [];
+  bar.innerHTML = '';
+  if (!cmds.length) { bar.style.display = 'none'; return; }
+  bar.style.display = 'flex';
+  for (const c of cmds) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'quick-cmd-pill';
+    b.title = c.prompt || '';
+    b.innerHTML = `${icone('command', 11)} <span>${esc(c.titulo)}</span>`;
+    b.onclick = () => {
+      if (c.salaAlvo && [...$('sala-alvo').options].some(o => o.value === c.salaAlvo)) $('sala-alvo').value = c.salaAlvo;
+      $('t').value = c.prompt || '';
+      $('t').focus();
+    };
+    bar.append(b);
+  }
+}
+
+function renderizarComandosRapidosConfig() {
+  const grp = $('cfg-lista-comandos');
+  if (!grp || !rascunho) return;
+  const cmds = (rascunho.comandosRapidos ||= []);
+  grp.innerHTML = '';
+  if (!cmds.length) {
+    grp.innerHTML = '<div class="cfg-row"><div class="cfg-row-info"><div class="cfg-row-desc">Nenhum comando rápido cadastrado. Clique em "Novo comando" para criar macros de 1 clique.</div></div></div>';
+    return;
+  }
+  const salasOpts = ['auto', 'core', 'frontend', 'dados', 'entrega', 'devops'];
+  cmds.forEach((c, idx) => {
+    const r = document.createElement('div');
+    r.className = 'cfg-row stack';
+    const opts = salasOpts.map(s => `<option value="${s}" ${(c.salaAlvo || 'auto') === s ? 'selected' : ''}>${s === 'auto' ? 'Roteamento automático' : s}</option>`).join('');
+    r.innerHTML = `
+      <div style="display:flex;gap:8px;width:100%;align-items:center;flex-wrap:wrap">
+        <input class="cfg-input" data-ck="titulo" style="width:190px" placeholder="Título curto" value="${esc(c.titulo || '')}">
+        <select class="cfg-select" data-ck="salaAlvo" style="width:180px">${opts}</select>
+        <div style="flex:1"></div>
+        <button class="cfg-btn cfg-btn-danger" type="button">${icone('trash', 13)}</button>
+      </div>
+      <input class="cfg-input" data-ck="prompt" style="width:100%" placeholder="Instrução completa enviada ao Diretor Geral…" value="${esc(c.prompt || '')}">
+    `;
+    r.querySelector('[data-ck="titulo"]').onchange = e => { c.titulo = e.target.value.trim() || 'Comando'; marcarAlteracaoConfig(); renderizarComandosRapidosCampus(); };
+    r.querySelector('[data-ck="salaAlvo"]').onchange = e => { c.salaAlvo = e.target.value; marcarAlteracaoConfig(); };
+    r.querySelector('[data-ck="prompt"]').onchange = e => { c.prompt = e.target.value; marcarAlteracaoConfig(); };
+    r.querySelector('button').onclick = () => { cmds.splice(idx, 1); renderizarComandosRapidosConfig(); marcarAlteracaoConfig(); };
+    grp.append(r);
+  });
+}
+
+$('btn-novo-cmd')?.addEventListener('click', () => {
+  if (!rascunho) return;
+  (rascunho.comandosRapidos ||= []).push({
+    id: 'cmd_' + Math.random().toString(36).slice(2, 6),
+    titulo: 'Novo Comando',
+    salaAlvo: 'auto',
+    prompt: 'Analise o projeto atual e proponha melhorias de qualidade e desempenho.'
+  });
+  renderizarComandosRapidosConfig();
+  marcarAlteracaoConfig();
+});
+
+// Busca de Sessões (Full-text em toda a cidade)
+function dispararBuscaSessoes() {
+  const q = $('inp-busca-sessoes')?.value.trim() || '';
+  const box = $('res-busca-sessoes');
+  if (!box) return;
+  if (!q) {
+    box.innerHTML = '<div class="cfg-row-desc">Digite um termo para pesquisar nos logs e artefatos de todos os edifícios.</div>';
+    return;
+  }
+  box.innerHTML = '<div class="cfg-row-desc">Pesquisando em todos os edifícios…</div>';
+  enviar({ t: 'buscarSessoes', termo: q });
+}
+
+function renderizarResultadoBuscaSessoes(termo, resultados) {
+  const box = $('res-busca-sessoes');
+  if (!box) return;
+  if (!resultados.length) {
+    box.innerHTML = `<div class="cfg-row-desc">Nenhuma ocorrência encontrada para "${esc(termo)}".</div>`;
+    return;
+  }
+  box.innerHTML = '';
+  for (const r of resultados) {
+    const item = document.createElement('div');
+    item.className = 'cfg-row';
+    item.style.cssText = 'border:1px solid var(--cfg-border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02)';
+    item.innerHTML = `
+      <div class="cfg-row-info">
+        <div class="cfg-row-title">
+          <span class="st-tag ${r.origem === 'Artefato' ? 'ok' : ''}">${esc(r.origem || 'Log')}</span>
+          <span>${esc(r.projetoNome)}</span>
+          <span style="font-size:11px;color:var(--cfg-muted)">${esc(r.titulo)}</span>
+        </div>
+        <div class="cfg-row-desc mono" style="margin-top:4px">${esc(r.trecho)}</div>
+      </div>
+      <div class="cfg-row-ctrl">
+        <button class="cfg-btn" type="button">Abrir</button>
+      </div>
+    `;
+    item.querySelector('button').onclick = () => {
+      if (r.origem === 'Artefato' && r.titulo) {
+        if (r.projetoId) projetoAtivoId = r.projetoId;
+        ativarPaneConfig('pane-artefatos');
+        enviar({ t: 'lerArtefato', projetoId: r.projetoId, nome: r.titulo });
+      } else if (r.projetoId) {
+        alternarSuperficie('campus');
+        focarPredio(r.projetoId, true);
+      }
+    };
+    box.append(item);
+  }
+}
+
+$('btn-buscar-sessoes')?.addEventListener('click', dispararBuscaSessoes);
+$('inp-busca-sessoes')?.addEventListener('keydown', e => { if (e.key === 'Enter') dispararBuscaSessoes(); });
+
+// Atalhos (Pesquisável)
+const LISTA_ATALHOS = [
+  { keys: ['⌘', 'Enter'], desc: 'Enviar pedido na Sala do Diretor Geral', cat: 'Cidade' },
+  { keys: ['/'], desc: 'Focar o campo de novo pedido no edifício ativo', cat: 'Cidade' },
+  { keys: ['P'], desc: 'Alternar visão panorâmica de todos os edifícios da cidade', cat: 'Cidade' },
+  { keys: ['1', '–', '6'], desc: 'Voar diretamente para o Lote 1 a 6 da cidade', cat: 'Cidade' },
+  { keys: ['⌘', 'F'], desc: 'Pesquisar configurações (quando em Settings)', cat: 'Configurações' },
+  { keys: ['Esc'], desc: 'Fechar popover, modal ou voltar das Configurações para a Cidade', cat: 'Global' },
+  { keys: ['Scroll'], desc: 'Zoom progressivo no mapa urbano (abre/fecha telhados)', cat: 'Mapa' },
+  { keys: ['Arrastar'], desc: 'Mover câmera livremente entre os quarteirões da cidade', cat: 'Mapa' }
+];
+
+function renderizarAtalhos(filtro = '') {
+  const grp = $('cfg-lista-atalhos');
+  if (!grp) return;
+  const q = filtro.toLowerCase().trim();
+  const lista = LISTA_ATALHOS.filter(a => !q || `${a.desc} ${a.cat} ${a.keys.join(' ')}`.toLowerCase().includes(q));
+  grp.innerHTML = '';
+  if (!lista.length) {
+    grp.innerHTML = '<div class="cfg-row"><div class="cfg-row-info"><div class="cfg-row-desc">Nenhum atalho corresponde ao filtro.</div></div></div>';
+    return;
+  }
+  for (const a of lista) {
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    r.innerHTML = `
+      <div class="cfg-row-info">
+        <div class="cfg-row-title">${esc(a.desc)}</div>
+        <div class="cfg-row-desc">${esc(a.cat)}</div>
+      </div>
+      <div class="cfg-row-ctrl" style="display:flex;gap:4px">
+        ${a.keys.map(k => `<span class="kbd-badge">${esc(k)}</span>`).join('')}
+      </div>
+    `;
+    grp.append(r);
+  }
+}
+$('inp-filtro-atalhos')?.addEventListener('input', e => renderizarAtalhos(e.target.value));
+
+// Estatísticas & Uso
+function renderizarEstatisticas() {
+  const grid = $('stats-kpi-grid'), grp = $('stats-contas-group');
+  if (!grid || !grp) return;
+  const totalTok = Object.values(contas).reduce((s, c) => s + (c.tokensUsados || 0), 0);
+  const segTot = Math.round((estatisticas.tempoTotalMs || 0) / 1000);
+  grid.innerHTML = `
+    <div class="stat-box"><span>Tarefas concluídas</span><b>${estatisticas.tarefasConcluidas || 0}</b><small>${projetos.length} edifícios na cidade</small></div>
+    <div class="stat-box"><span>Tokens acumulados</span><b>${totalTok.toLocaleString('pt-BR')}</b><small>${Object.keys(contas).length} contas ativas</small></div>
+    <div class="stat-box"><span>Passagens de Bastão</span><b>${estatisticas.passagensBastao || 0}</b><small>Tempo útil: ${segTot}s</small></div>
+  `;
+  grp.innerHTML = '';
+  for (const c of Object.values(contas)) {
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    r.innerHTML = `
+      <div class="cfg-row-info">
+        <div class="cfg-row-title">
+          <span class="badge-sm" style="background:${esc(c.cor || '#64748b')}">${esc(c.id)}</span>
+          <span>${esc(c.nome)}</span>
+          <span class="st-tag">${esc(c.adapter || 'demo')}</span>
+        </div>
+        <div class="cfg-row-desc mono">${esc(c.modelo || 'padrao')}</div>
+      </div>
+      <div class="cfg-row-ctrl">
+        <span class="mono" style="font-size:12.5px;color:var(--cfg-ink)">${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok</span>
+      </div>
+    `;
+    grp.append(r);
+  }
+}
+
+// Mobile (BETA) + Matriz QR SVG determinística
+function gerarQrSvgDeterministico(texto) {
+  const n = 21, cell = 4, pad = 6, size = n * cell + pad * 2;
+  let hash = 2166136261;
+  for (let i = 0; i < texto.length; i++) { hash ^= texto.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+  const rects = [];
+  const finder = (ox, oy) => {
+    for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+      const b = x === 0 || x === 6 || y === 0 || y === 6 || (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+      if (b) rects.push(`<rect x="${pad + (ox + x) * cell}" y="${pad + (oy + y) * cell}" width="${cell}" height="${cell}" fill="#09090b"/>`);
+    }
+  };
+  finder(0, 0); finder(n - 7, 0); finder(0, n - 7);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const inF = (x < 8 && y < 8) || (x >= n - 8 && y < 8) || (x < 8 && y >= n - 8);
+      if (inF) continue;
+      hash ^= (x * 31 + y * 17); hash = Math.imul(hash, 16777619);
+      if ((hash >>> 0) % 3 === 0) {
+        rects.push(`<rect x="${pad + x * cell}" y="${pad + y * cell}" width="${cell}" height="${cell}" fill="#09090b"/>`);
+      }
+    }
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg"><rect width="${size}" height="${size}" rx="4" fill="#ffffff"/>${rects.join('')}</svg>`;
+}
+
+function renderizarMobileBeta() {
+  const porta = configServidor.porta || 4760;
+  const modo = (rascunho?.sistema?.mobileModo) || configServidor.sistema?.mobileModo || 'lan';
+  const hostTxt = modo === 'relay' ? `relay://minkayni.local/${hostnameLocal}` : `http://${ipLan}:${porta}`;
+  if ($('mob-lan-badge')) $('mob-lan-badge').textContent = `${ipLan}:${porta}`;
+  if ($('mob-host-desc')) $('mob-host-desc').textContent = `Máquina: ${hostnameLocal} · IP LAN: ${ipLan}`;
+  if ($('mob-endpoint-txt')) $('mob-endpoint-txt').textContent = hostTxt;
+  if ($('mob-qr-svg')) $('mob-qr-svg').innerHTML = gerarQrSvgDeterministico(hostTxt);
+}
+
+// PROJETOS dinâmicos na barra lateral de Configurações
+function renderizarSidebarProjetos() {
+  const cont = $('cfg-nav-projetos');
+  if (!cont) return;
+  cont.innerHTML = '';
+  for (const p of projetos) {
+    const bt = document.createElement('button');
+    bt.type = 'button';
+    bt.className = 'cfg-nav-item' + ($('pane-projeto-detalhe')?.classList.contains('ativa') && projetoDetalheId === p.id ? ' ativa' : '');
+    bt.innerHTML = `
+      <span style="width:9px;height:9px;border-radius:50%;background:${esc(p.cor || '#3b82f6')};flex-shrink:0;display:inline-block"></span>
+      <span class="nav-lbl">${esc(p.nome)}</span>
+      <span class="cfg-nav-count">L${p.lote + 1}</span>
+    `;
+    bt.onclick = () => abrirDetalheProjeto(p.id);
+    cont.append(bt);
+  }
+}
+
+function abrirDetalheProjeto(projId) {
+  const p = projetos.find(x => x.id === projId);
+  if (!p) return;
+  projetoDetalheId = p.id;
+  ativarPaneConfig('pane-projeto-detalhe');
+  $('cfg-bc-atual').textContent = p.nome;
+  $('prj-det-titulo').textContent = `${p.nome} · Lote ${p.lote + 1}`;
+  $('prj-det-nome').value = p.nome || '';
+  $('prj-det-pasta').value = p.pasta || '';
+  $('prj-det-setup').value = p.comandoSetup || '';
+  $('prj-det-pos').value = p.comandoPosEntrega || '';
+  $('prj-det-git').checked = Boolean(p.checkpointGit);
+
+  const sw = $('prj-det-swatches');
+  sw.innerHTML = '';
+  for (const cor of CORES_PROJETO) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch-btn' + ((p.cor || '#3b82f6') === cor ? ' ativo' : '');
+    b.style.background = cor;
+    b.dataset.cor = cor;
+    b.onclick = () => {
+      sw.querySelectorAll('.swatch-btn').forEach(x => x.classList.remove('ativo'));
+      b.classList.add('ativo');
+    };
+    sw.append(b);
+  }
+  $('btn-prj-remover').style.display = projetos.length > 1 ? 'inline-flex' : 'none';
+  renderizarSidebarProjetos();
+}
+
+$('btn-prj-ir-equipe')?.addEventListener('click', () => {
+  if (!projetoDetalheId) return;
+  trocarProjetoEmEdicao(projetoDetalheId);
+  ativarPaneConfig('pane-agentes');
+});
+
+$('btn-prj-ir-cidade')?.addEventListener('click', () => {
+  if (!projetoDetalheId) return;
+  alternarSuperficie('campus');
+  focarPredio(projetoDetalheId, true);
+});
+
+$('btn-prj-salvar')?.addEventListener('click', () => {
+  if (!projetoDetalheId) return;
+  const corSel = $('prj-det-swatches')?.querySelector('.swatch-btn.ativo')?.dataset.cor || '#3b82f6';
+  enviar({
+    t: 'atualizarProjeto',
+    projetoId: projetoDetalheId,
+    nome: $('prj-det-nome').value.trim(),
+    pasta: $('prj-det-pasta').value.trim(),
+    cor: corSel,
+    comandoSetup: $('prj-det-setup').value.trim(),
+    comandoPosEntrega: $('prj-det-pos').value.trim(),
+    checkpointGit: $('prj-det-git').checked
+  });
+});
+
+$('btn-prj-remover')?.addEventListener('click', async () => {
+  const p = projetos.find(x => x.id === projetoDetalheId);
+  if (!p) return;
+  const ok = await pedirConfirmacao('Demolir edifício', `Deseja desvincular "${p.nome}" da cidade? Os arquivos em ${p.pasta} permanecerão no disco.`);
+  if (ok) {
+    enviar({ t: 'removerProjeto', projetoId: p.id });
+    ativarPaneConfig('pane-workspaces');
+  }
+});
+
+// 4 Popovers Flutuantes da Barra de Status
+function fecharTodosPopovers() {
+  document.querySelectorAll('.sb-popover.aberto, .topbar-ias-pop.aberto').forEach(p => p.classList.remove('aberto'));
+}
+
+function alternarPopover(popId) {
+  const el = $(popId);
+  if (!el) return;
+  const estava = el.classList.contains('aberto');
+  fecharTodosPopovers();
+  if (!estava) {
+    el.classList.add('aberto');
+    if (popId === 'pop-uso') renderizarPopoverUso();
+    else if (popId === 'pop-manter') renderizarPopoverManter();
+    else if (popId === 'pop-clis') renderizarPopoverClis();
+    else if (popId === 'pop-recursos') { enviar({ t: 'lerRecursos' }); renderizarPopoverRecursos(); }
+  }
+}
+
+function atualizarPopoversAbertos() {
+  if ($('pop-uso')?.classList.contains('aberto')) renderizarPopoverUso();
+  if ($('pop-manter')?.classList.contains('aberto')) renderizarPopoverManter();
+  if ($('pop-clis')?.classList.contains('aberto')) renderizarPopoverClis();
+  if ($('pop-recursos')?.classList.contains('aberto')) renderizarPopoverRecursos();
+}
+
+function renderizarPopoverUso() {
+  const body = $('pop-uso-body');
+  if (!body) return;
+  const lista = Object.values(contas);
+  const maxTok = Math.max(1000, ...lista.map(c => c.tokensUsados || 0));
+  body.innerHTML = lista.map(c => {
+    const pct = Math.min(100, Math.round(((c.tokensUsados || 0) / maxTok) * 100));
+    return `
+      <div style="display:flex;flex-direction:column;gap:4px;padding:6px 4px">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+          <span style="display:flex;align-items:center;gap:6px"><span class="badge-sm" style="background:${esc(c.cor || '#64748b')}">${esc(c.id)}</span> <b>${esc(c.nome)}</b></span>
+          <span class="mono" style="color:var(--cfg-sub)">${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok</span>
+        </div>
+        ${popUsoModo === 'detalhado' ? `<div style="height:4px;border-radius:3px;background:rgba(255,255,255,0.08);overflow:hidden"><i style="display:block;height:100%;width:${pct}%;background:${esc(c.cor || '#3b82f6')}"></i></div><span class="mono" style="font-size:10.5px;color:var(--cfg-muted)">${esc(c.adapter || 'demo')} · ${esc(c.modelo || 'padrao')}</span>` : ''}
+      </div>
+    `;
+  }).join('') || '<div style="font-size:12px;color:var(--cfg-muted)">Nenhuma conta cadastrada.</div>';
+}
+
+function renderizarPopoverManter() {
+  const atual = configServidor.sistema?.manterAtivo || 'agente';
+  $('pop-manter-body')?.querySelectorAll('[data-check]').forEach(el => {
+    const ok = el.dataset.check === atual;
+    el.className = 'st-tag ' + (ok ? 'ok' : '');
+    el.textContent = ok ? 'Ativo' : '';
+    el.style.display = ok ? 'inline-flex' : 'none';
+  });
+}
+
+function renderizarPopoverClis() {
+  const body = $('pop-clis-body');
+  if (!body) return;
+  body.innerHTML = clisDetectadas.map(c => `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,0.04)">
+      <div style="min-width:0">
+        <div style="font-size:12px;font-weight:600;color:var(--cfg-ink)">${esc(c.nome)}</div>
+        <div class="mono" style="font-size:10.5px;color:var(--cfg-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.versao || c.comando)}</div>
+      </div>
+      <span class="st-tag ${c.instalado ? 'ok' : ''}">${c.instalado ? 'OK' : 'Ausente'}</span>
+    </div>
+  `).join('') || '<div style="font-size:12px;color:var(--cfg-muted)">Nenhuma CLI escaneada ainda.</div>';
+}
+
+function renderizarPopoverRecursos() {
+  const body = $('pop-rec-body');
+  if (!body) return;
+  const d = recursosSistema;
+  if (!d) { body.innerHTML = '<div style="font-size:12px;color:var(--cfg-muted);padding:8px 4px">Coletando telemetria do host…</div>'; return; }
+  if (popRecTab === 'portas') {
+    const p0 = (d.portas && d.portas[0]) || { porta: configServidor.porta || 4760, bind: '127.0.0.1' };
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;padding:7px 4px;font-size:12px">
+        <span>HTTP + WebSocket MinkAyni</span>
+        <span class="st-tag ok mono">:${esc(p0.porta)}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:7px 4px;font-size:12px;color:var(--cfg-sub)">
+        <span>Bind de Segurança</span>
+        <span class="mono">${esc(p0.bind || '127.0.0.1')}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:7px 4px;font-size:12px;color:var(--cfg-sub)">
+        <span>IP LAN (Preview Mobile)</span>
+        <span class="mono">${esc(d.ipLan || ipLan)}</span>
+      </div>
+    `;
+  } else {
+    const ramPct = d.ramTotalMb ? Math.round((d.ramUsadaMb / d.ramTotalMb) * 100) : 0;
+    body.innerHTML = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:4px 0">
+        <div class="stat-box"><span>CPU Load</span><b>${d.cpuPct ?? 0}%</b><small>${d.cpus ?? 1} núcleos</small></div>
+        <div class="stat-box"><span>Memória RAM</span><b>${ramPct}%</b><small>${d.ramUsadaMb ?? 0}/${d.ramTotalMb ?? 0} MB</small></div>
+        <div class="stat-box"><span>Processo Node</span><b>${d.procMb ?? 0} MB</b><small>Uptime ${d.uptimeSeg ?? 0}s</small></div>
+        <div class="stat-box"><span>Subprocessos CLI</span><b>${d.filhosAtivos ?? 0}</b><small>${projetos.length} prédios</small></div>
+      </div>
+    `;
+  }
+}
+
+$('sb-btn-uso')?.addEventListener('click', e => { e.stopPropagation(); alternarPopover('pop-uso'); });
+$('sb-btn-manter')?.addEventListener('click', e => { e.stopPropagation(); alternarPopover('pop-manter'); });
+$('sb-btn-clis')?.addEventListener('click', e => { e.stopPropagation(); alternarPopover('pop-clis'); });
+$('sb-btn-recursos')?.addEventListener('click', e => { e.stopPropagation(); alternarPopover('pop-recursos'); });
+
+$('pop-uso-modo')?.addEventListener('click', e => {
+  const b = e.target.closest('.seg-btn');
+  if (!b) return;
+  popUsoModo = b.dataset.val;
+  atualizarSegmentedUI('pop-uso-modo', popUsoModo);
+  renderizarPopoverUso();
+});
+$('pop-uso-gerenciar')?.addEventListener('click', () => { fecharTodosPopovers(); ativarPaneConfig('pane-contas'); });
+$('pop-manter-body')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-manter]');
+  if (!b) return;
+  const val = b.dataset.manter;
+  enviar({ t: 'definirManterAtivo', valor: val });
+  if (rascunho) (rascunho.sistema ||= {}).manterAtivo = val;
+  atualizarSegmentedUI('seg-manter-ativo', val);
+  fecharTodosPopovers();
+});
+$('pop-clis-refresh')?.addEventListener('click', () => enviar({ t: 'escanearClis' }));
+$('pop-rec-tabs')?.addEventListener('click', e => {
+  const b = e.target.closest('.seg-btn');
+  if (!b) return;
+  popRecTab = b.dataset.tab;
+  $('pop-rec-tabs').querySelectorAll('.seg-btn').forEach(x => x.classList.toggle('ativo', x.dataset.tab === popRecTab));
+  renderizarPopoverRecursos();
+});
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('.sb-popover') && !e.target.closest('#cfg-statusbar') && !e.target.closest('.topbar-ias-pop') && !e.target.closest('#btn-topbar-ias')) fecharTodosPopovers();
+});
+
+// =========================================================================
+// CONSOLE & TERMINAL INTEGRADO + GAVETA INFERIOR + SESSÕES (Fiel aos frames f03/f05)
+// =========================================================================
+let termAbaAtiva = 'console', termTabSeq = 1;
+const termHistorico = {
+  console: [
+    'MinkAyni Console v0.6.0 · conectado em 127.0.0.1:4760',
+    'Digite "help" para listar comandos locais ou "run <pedido>" para despachar ao Diretor Geral.'
+  ],
+  cli: [
+    '[CLI] Aguardando saídas de agentes e execuções locais…'
+  ]
+};
+
+function renderizarSessoesTerminal() {
+  const lista = $('term-sess-lista'), cnt = $('term-sess-count');
+  if (!lista || !cnt) return;
+  cnt.textContent = `Sessões (${projetos.length})`;
+  lista.innerHTML = '';
+  for (const p of projetos) {
+    const row = document.createElement('div');
+    row.className = 'term-sess-row';
+    row.innerHTML = `
+      <span class="term-dot-on" style="background:${p.trabalhandoQtd > 0 ? '#34d399' : '#71717a'}"></span>
+      <span class="mono" style="color:var(--cfg-tx);min-width:160px">minkayni/${esc(p.id)}</span>
+      <span class="mono" style="color:var(--cfg-muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.pasta)} · ${p.trabalhandoQtd > 0 ? `${p.trabalhandoQtd} ativo(s)` : 'pronto'}</span>
+      <button class="sb-btn" type="button" title="Abrir console neste edifício">${icone('terminal', 12)}</button>
+    `;
+    row.querySelector('button').onclick = () => {
+      projetoAtivoId = p.id;
+      sincronizarContextoProjetoUI();
+      alternarGavetaTerminal(true);
+    };
+    lista.append(row);
+  }
+}
+
+function renderizarSaidaTerminal() {
+  const out = $('term-drawer-out');
+  if (!out) return;
+  if (termAbaAtiva === 'cli') {
+    const p = projetoAtivo();
+    const linhas = (p?.logs || []).slice(-30).map(l => `[${l.h || '--:--'}] ${l.nome || 'Sistema'} (${l.salaNome || 'Cidade'}): ${l.msg}`);
+    out.textContent = linhas.length ? linhas.join('\n') : termHistorico.cli.join('\n');
+  } else {
+    out.textContent = (termHistorico[termAbaAtiva] || []).join('\n');
+  }
+  out.scrollTop = out.scrollHeight;
+  if ($('term-prompt-lbl')) $('term-prompt-lbl').textContent = `minkayni@${projetoAtivo()?.id || 'cidade'} $`;
+}
+
+function alternarGavetaTerminal(forcar = null) {
+  const dr = $('cfg-term-drawer'), bt = $('btn-float-term');
+  if (!dr) return;
+  const abrir = forcar === null ? !dr.classList.contains('aberto') : Boolean(forcar);
+  dr.classList.toggle('aberto', abrir);
+  bt?.classList.toggle('ativo', abrir);
+  if (abrir) {
+    renderizarSaidaTerminal();
+    $('term-drawer-input')?.focus();
+  }
+}
+
+$('btn-float-term')?.addEventListener('click', () => alternarGavetaTerminal());
+$('btn-abrir-gaveta-term')?.addEventListener('click', () => alternarGavetaTerminal(true));
+$('btn-term-fechar')?.addEventListener('click', () => alternarGavetaTerminal(false));
+$('btn-term-max')?.addEventListener('click', () => $('cfg-term-drawer')?.classList.toggle('maximizado'));
+$('btn-term-limpar')?.addEventListener('click', () => {
+  if (termAbaAtiva !== 'cli') termHistorico[termAbaAtiva] = [];
+  renderizarSaidaTerminal();
+});
+$('btn-term-sess-refresh')?.addEventListener('click', () => {
+  renderizarSessoesTerminal();
+  atualizarIndicadorSave('Sessões sincronizadas', 'salvo');
+});
+
+$('term-drawer-tabs')?.addEventListener('click', e => {
+  const novo = e.target.closest('#btn-term-nova-aba');
+  if (novo) {
+    termTabSeq++;
+    const tid = `term_${termTabSeq}`;
+    termHistorico[tid] = [`Sessão Terminal ${termTabSeq} iniciada em ${projetoAtivo()?.pasta || './projeto'}`];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'term-tab';
+    b.dataset.ttab = tid;
+    b.innerHTML = `${icone('terminal', 12)} Terminal ${termTabSeq}`;
+    novo.before(b);
+    termAbaAtiva = tid;
+    $('term-drawer-tabs').querySelectorAll('.term-tab[data-ttab]').forEach(x => x.classList.toggle('ativa', x.dataset.ttab === tid));
+    renderizarSaidaTerminal();
+    return;
+  }
+  const tab = e.target.closest('.term-tab[data-ttab]');
+  if (!tab) return;
+  termAbaAtiva = tab.dataset.ttab;
+  $('term-drawer-tabs').querySelectorAll('.term-tab[data-ttab]').forEach(x => x.classList.toggle('ativa', x.dataset.ttab === termAbaAtiva));
+  renderizarSaidaTerminal();
+});
+
+$('term-drawer-input')?.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const cmd = e.target.value.trim();
+  e.target.value = '';
+  if (!cmd) return;
+  if (termAbaAtiva === 'cli') termAbaAtiva = 'console';
+  const buf = (termHistorico[termAbaAtiva] ||= []);
+  buf.push(`$ ${cmd}`);
+  const low = cmd.toLowerCase();
+  if (low === 'clear') {
+    termHistorico[termAbaAtiva] = [];
+  } else if (low === 'help') {
+    buf.push('Comandos disponíveis: status · projetos · clis · run <pedido> · clear');
+  } else if (low === 'status') {
+    buf.push(`Cidade: ${projetos.length} edifícios · ${Object.keys(ag).length} agentes · IP LAN ${ipLan}:${configServidor.porta || 4760}`);
+  } else if (low === 'projetos') {
+    projetos.forEach(p => buf.push(`  [Lote ${p.lote + 1}] ${p.nome} (${p.porte}) -> ${p.pasta}`));
+  } else if (low === 'clis') {
+    clisDetectadas.forEach(c => buf.push(`  ${c.instalado ? '[OK]' : '[--]'} ${c.nome} (${c.comando}) ${c.versao || ''}`));
+  } else if (low.startsWith('run ')) {
+    const pedido = cmd.slice(4).trim();
+    if (pedido) {
+      enviar({ t: 'comando', projetoId: projetoAtivoId, texto: pedido, modo: 'auto', salaAlvo: 'auto', agenteAlvo: '' });
+      buf.push(`-> Despachado para ${projetoAtivo()?.nome || 'edifício ativo'}: "${pedido}"`);
+    }
+  } else {
+    buf.push(`Comando desconhecido: "${cmd}". Use "help" para ver os comandos suportados.`);
+  }
+  renderizarSaidaTerminal();
+});
+
+// Controles segmentados do Terminal & Filtro visual de Módulos Extras
+['seg-term-scroll', 'seg-term-alt', 'seg-plugin-filtro'].forEach(id => {
+  $(id)?.addEventListener('click', e => {
+    const b = e.target.closest('.seg-btn');
+    if (!b) return;
+    $(id).querySelectorAll('.seg-btn').forEach(x => x.classList.toggle('ativo', x === b));
+  });
+});
+
+document.querySelectorAll('.plugin-cat-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.plugin-cat-btn').forEach(x => x.classList.toggle('ativo', x === btn));
+  });
+});
+
+$('inp-busca-plugins')?.addEventListener('input', e => {
+  const q = e.target.value.toLowerCase().trim();
+  document.querySelectorAll('#pane-plugins .plugin-card').forEach(card => {
+    card.style.display = !q || card.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+});
+
+// =========================================================================
+// RENDERIZAÇÃO 60 FPS DA CIDADE, TELHADOS INTELIGENTES E MINIMAPA URBANO
+// =========================================================================
+function destinoIdeal(a) {
+  if (a.estado === 'dormindo' && a.cama) return a.cama;
+  if (a.estado === 'cansado' && a.postoCopa) return a.postoCopa;
+  return a.mesa;
+}
+
+function passoAgente(a, t) {
+  if (a.wait && t < a.wait) { a.walk = 0; return; }
+  a.wait = 0;
+  let p = a.q[0];
+  if (!p) {
+    const d = destinoIdeal(a);
+    if (d && Math.hypot(d[0] - a.x, d[1] - a.y) > 4) {
+      const proj = projetos.find(x => x.id === a.projetoId);
+      const geom = proj ? obterGeometriaPredio(proj.lote, proj.porte) : null;
+      a.q = calcularRotaNoPredio(a.x, a.y, d[0], d[1], geom);
+      p = a.q[0];
+    } else {
+      a.walk = 0; a.carry = 0; return;
+    }
+  }
+  if (p.w) { a.wait = t + p.w; a.q.shift(); a.carry = 0; return; }
+  const multVel = Math.max(0.4, Number(configServidor.simulacao?.velocidadeBonecos ?? 1));
+  const dx = p[0] - a.x, dy = p[1] - a.y, dist = Math.hypot(dx, dy);
+  const vel = (a.carry === 2 ? 3.5 : 2.8) * multVel;
+  if (dist <= vel) { a.x = p[0]; a.y = p[1]; a.q.shift(); }
+  else { a.x += (dx / dist) * vel; a.y += (dy / dist) * vel; a.walk = 1; }
+}
+
+function desenharCoroaPixel(c2d, x, y) {
+  c2d.fillStyle = '#facc15';
+  c2d.fillRect(x, y + 4, 9, 3);
+  c2d.fillRect(x, y + 1, 2, 3);
+  c2d.fillRect(x + 3.5, y, 2, 4);
+  c2d.fillRect(x + 7, y + 1, 2, 3);
+}
+
+function desenharPlacasSalasPredio(proj, geom) {
+  ctx.font = '600 11px "Plus Jakarta Sans", system-ui, sans-serif';
+  for (const s of (proj.salas || [])) {
+    const r = geom.salasMundo[s.id];
+    if (!r) continue;
+    const vip = s.id === 'presidencia';
+    const membros = Object.values(ag).filter(a => {
+      if (a.projetoId !== proj.id) return false;
+      const sv = a.estado === 'dormindo' ? 'lounge' : (a.estado === 'cansado' ? 'copa' : a.sala);
+      return sv === s.id;
+    });
+    const ativo = membros.some(a => a.estado === 'trabalhando' || a.statusTipo === 'work');
+    const padCoroa = vip ? 13 : 0;
+    const wTxt = Math.ceil(ctx.measureText(`${s.nome}  ${membros.length}`).width);
+    const w = wTxt + 28 + padCoroa;
+    const bx = r.x + (r.w - w) / 2, by = r.y - 13;
+
+    ctx.fillStyle = vip ? 'rgba(24, 20, 14, 0.95)' : 'rgba(18, 21, 28, 0.92)';
+    ctx.beginPath(); ctx.roundRect(bx, by, w, 21, 10); ctx.fill();
+    ctx.strokeStyle = vip ? '#eab308' : (ativo ? 'rgba(52, 211, 153, 0.65)' : 'rgba(255,255,255,0.16)');
+    ctx.lineWidth = vip ? 1.4 : 1.1; ctx.stroke();
+
+    ctx.fillStyle = ativo ? '#34d399' : (vip ? '#facc15' : '#64748b');
+    ctx.beginPath(); ctx.arc(bx + 11, by + 10.5, 3.2, 0, Math.PI * 2); ctx.fill();
+
+    let tx = bx + 19;
+    if (vip) { desenharCoroaPixel(ctx, tx, by + 6.5); tx += 13; }
+    ctx.fillStyle = vip ? '#fef08a' : '#f1f5f9';
+    ctx.textAlign = 'left';
+    ctx.fillText(s.nome, tx, by + 14.5);
+    ctx.fillStyle = vip ? '#facc15' : '#94a3b8';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(membros.length), bx + w - 9, by + 14.5);
+  }
+  ctx.textAlign = 'left';
+}
+
+function desenharLetreiroTelhado(proj, geom, alpha) {
+  const pb = geom.predioBox;
+  const cx = pb.x + pb.w / 2, cy = pb.y + pb.h / 2 - 18;
+  const trab = proj.trabalhandoQtd || 0;
+  const prec = proj.precisamDeVoce || 0;
+  const rotuloPorte = proj.porte === 'estudio' ? 'ESTÚDIO' : proj.porte === 'agencia' ? 'AGÊNCIA' : 'SEDE';
+  const statusStr = prec > 0
+    ? `${prec} aprovação pendente`
+    : (trab > 0 ? `${trab} trabalhando agora` : `${(proj.agentes || []).length} agentes · ocioso`);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const wCard = 360, hCard = 78;
+  ctx.fillStyle = 'rgba(15, 18, 25, 0.94)';
+  ctx.beginPath(); ctx.roundRect(cx - wCard / 2, cy - hCard / 2, wCard, hCard, 12); ctx.fill();
+  ctx.strokeStyle = prec > 0 ? '#f59e0b' : (trab > 0 ? '#34d399' : 'rgba(255,255,255,0.22)');
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(proj.nome, cx, cy - 6);
+
+  ctx.fillStyle = prec > 0 ? '#fbbf24' : (trab > 0 ? '#34d399' : '#94a3b8');
+  ctx.font = '600 13px "JetBrains Mono", monospace';
+  ctx.fillText(`${rotuloPorte} · ${statusStr}`, cx, cy + 20);
+  ctx.textAlign = 'left';
+  ctx.restore();
+}
+
+function desenharTrafegoCidade(t) {
+  if (configServidor.simulacao?.mostrarCarros === false) return;
+  const faixas = [
+    { y: 978, vel: 0.065, dir: 1, cor: '#be123c', teto: '#fda4af' },
+    { y: 1044, vel: 0.052, dir: -1, cor: '#1d4ed8', teto: '#93c5fd' },
+    { y: 2028, vel: 0.048, dir: 1, cor: '#d97706', teto: '#fde68a' },
+    { y: 2068, vel: 0.041, dir: -1, cor: '#0f766e', teto: '#99f6e4' }
+  ];
+  for (let i = 0; i < faixas.length; i++) {
+    const f = faixas[i];
+    for (const defasagem of [0, 2200, 4400]) {
+      const pos = ((t * f.vel + defasagem + i * 700) % (CITY_W + 240)) - 120;
+      const cx = f.dir > 0 ? pos : (CITY_W - pos);
+      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      ctx.fillRect(cx - 2, f.y + 8, 48, 18);
+      ctx.fillStyle = f.cor;
+      ctx.fillRect(cx, f.y, 44, 18);
+      ctx.fillStyle = f.teto;
+      ctx.fillRect(cx + 10, f.y - 5, 24, 8);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(cx + 6, f.y + 15, 9, 5);
+      ctx.fillRect(cx + 29, f.y + 15, 9, 5);
+    }
+  }
+}
+
+function desenharAgenteNoMundo(a, t) {
+  const deitado = a.estado === 'dormindo' && a.cama && Math.hypot(a.cama[0] - a.x, a.cama[1] - a.y) < 6;
+  const X = a.x, Y = a.y;
+
+  if (selecionadoId === a.id) {
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(X, Y + 2, 16, 7, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  desenharSpritePersonagem(ctx, X, Y, a.visual, {
+    dormindo: deitado,
+    andando: Boolean(a.walk),
+    trabalhando: (a.estado === 'trabalhando' || a.statusTipo === 'work') && !a.walk,
+    lider: a.papel === 'lider',
+    t
+  });
+
+  if (a.carry) {
+    ctx.fillStyle = a.carry === 2 ? '#eab308' : '#f8fafc';
+    ctx.fillRect(X + 9, Y - 19, 9, 11);
+  }
+
+  const py = deitado ? Y - 28 : Y - 56;
+  if (configServidor.simulacao?.mostrarPlaquetas !== false) {
+    ctx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
+    const padLider = a.papel === 'lider' ? 12 : 0;
+    const pw = Math.ceil(ctx.measureText(a.nome).width) + 24 + padLider, ph = 16, px = X - pw / 2;
+
+    ctx.fillStyle = selecionadoId === a.id ? 'rgba(28, 36, 52, 0.96)' : 'rgba(15, 18, 25, 0.89)';
+    ctx.beginPath(); ctx.roundRect(px, py, pw, ph, 5); ctx.fill();
+    ctx.strokeStyle = a.papel === 'lider' ? '#eab308' : (a.estado === 'trabalhando' ? 'rgba(52,211,153,0.75)' : 'rgba(255,255,255,0.14)');
+    ctx.lineWidth = 1; ctx.stroke();
+
+    ctx.fillStyle = contas[a.conta]?.cor || '#e07a38';
+    ctx.beginPath(); ctx.roundRect(px + 3, py + 2.5, 11, 11, 2.5); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(a.conta || 'A', px + 8.5, py + 10.8);
+
+    let nx = px + 17;
+    if (a.papel === 'lider') { desenharCoroaPixel(ctx, nx, py + 4); nx += 12; }
+    ctx.fillStyle = a.papel === 'lider' ? '#fef08a' : '#f1f5f9';
+    ctx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(a.nome, nx, py + 11.5);
+  }
+
+  if (configServidor.simulacao?.mostrarBaloes !== false) {
+    let balao = '';
+    if (a.carry === 2) balao = 'BASTÃO';
+    else if (a.estado === 'trabalhando') balao = 'ATUAÇÃO ' + '.'.repeat(1 + ((t / 280 | 0) % 3));
+    else if (deitado && a.acordaEm) {
+      const r = Math.max(0, Math.ceil((a.acordaEm - Date.now()) / 1000));
+      balao = `Zzz ${String((r / 60) | 0).padStart(2, '0')}:${String(r % 60).padStart(2, '0')}`;
+    } else if (a.estado === 'exausto') balao = `${a.energia}%`;
+
+    if (balao) {
+      ctx.font = '600 9px "JetBrains Mono", monospace';
+      const bw = Math.ceil(ctx.measureText(balao).width) + 10;
+      ctx.fillStyle = a.carry === 2 ? '#fef08a' : 'rgba(244, 244, 246, 0.95)';
+      ctx.beginPath(); ctx.roundRect(X - bw / 2, py - 17, bw, 13.5, 4); ctx.fill();
+      ctx.fillStyle = '#09090b';
+      ctx.textAlign = 'center';
+      ctx.fillText(balao, X, py - 7.5);
+      ctx.textAlign = 'left';
+    }
+  }
+}
+
+function renderizarMinimapa(t) {
+  const W = miniCanvas.width, H = miniCanvas.height;
+  const sx = W / CITY_W, sy = H / CITY_H;
+  miniCtx.fillStyle = '#2d5222';
+  miniCtx.fillRect(0, 0, W, H);
+
+  // Avenidas no minimapa
+  miniCtx.fillStyle = '#272b33';
+  miniCtx.fillRect(0, 952 * sy, W, 136 * sy);
+  miniCtx.fillRect(2210 * sx, 0, 96 * sx, H);
+  miniCtx.fillRect(4436 * sx, 0, 96 * sx, H);
+
+  const pulso = (Math.sin(t / 220) + 1) / 2;
+
+  for (const lt of LOTES_CIDADE) {
+    const p = projetos.find(x => x.lote === lt.idx);
+    const lx = lt.x * sx, ly = lt.y * sy, lw = lt.w * sx, lh = lt.h * sy;
+    if (p) {
+      const geom = obterGeometriaPredio(p.lote, p.porte);
+      const pb = geom.predioBox;
+      const bx = pb.x * sx, by = pb.y * sy, bw = pb.w * sx, bh = pb.h * sy;
+      let cor = '#475569';
+      if (p.precisamDeVoce > 0) cor = pulso > 0.5 ? '#fbbf24' : '#d97706';
+      else if (p.trabalhandoQtd > 0) cor = pulso > 0.5 ? '#34d399' : '#059669';
+
+      miniCtx.fillStyle = cor;
+      miniCtx.fillRect(bx, by, bw, bh);
+      if (p.id === projetoAtivoId && !modoVisaoCidade) {
+        miniCtx.strokeStyle = '#ffffff';
+        miniCtx.lineWidth = 1.4;
+        miniCtx.strokeRect(bx - 1, by - 1, bw + 2, bh + 2);
+      }
+    } else {
+      miniCtx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
+      miniCtx.lineWidth = 1;
+      miniCtx.setLineDash([3, 3]);
+      miniCtx.strokeRect(lx + 4, ly + 3, lw - 8, lh - 6);
+      miniCtx.setLineDash([]);
+    }
+  }
+
+  // Retângulo da câmera atual
+  const r = palco.getBoundingClientRect();
+  const vx = (-cam.x / cam.z) * sx, vy = (-cam.y / cam.z) * sy;
+  const vw = (r.width / cam.z) * sx, vh = (r.height / cam.z) * sy;
+  miniCtx.strokeStyle = '#fde047';
+  miniCtx.lineWidth = 1.2;
+  miniCtx.strokeRect(vx, vy, vw, vh);
+  $('mini-zoom-lbl').textContent = `${Math.round(cam.z * 100)}%`;
+}
+
+miniCanvas.addEventListener('click', e => {
+  const r = miniCanvas.getBoundingClientRect();
+  const wx = ((e.clientX - r.left) / r.width) * CITY_W;
+  const wy = ((e.clientY - r.top) / r.height) * CITY_H;
+  const lt = LOTES_CIDADE.find(l => wx >= l.x - 40 && wx <= l.x + l.w + 40 && wy >= l.y - 40 && wy <= l.y + l.h + 40);
+  if (!lt) return;
+  const p = projetos.find(x => x.lote === lt.idx);
+  if (p) focarPredio(p.id, true);
+  else abrirModalConstruirLote(lt.idx);
+});
+
+function tick(t) {
+  Object.values(ag).forEach(a => passoAgente(a, t));
+
+  if (!$('aba-config').classList.contains('aberta')) {
+    if (cam.alvoZ !== null) {
+      cam.z += (cam.alvoZ - cam.z) * 0.14;
+      cam.x += (cam.alvoX - cam.x) * 0.14;
+      cam.y += (cam.alvoY - cam.y) * 0.14;
+      if (Math.hypot(cam.alvoX - cam.x, cam.alvoY - cam.y) < 1 && Math.abs(cam.alvoZ - cam.z) < 0.004) {
+        cam.alvoX = cam.alvoY = cam.alvoZ = null;
+      }
+    }
+    limitarCamera();
+
+    const rPalco = palco.getBoundingClientRect();
+    const centroMundoX = (rPalco.width / 2 - cam.x) / cam.z;
+    const centroMundoY = (rPalco.height / 2 - cam.y) / cam.z;
+
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#385d30';
+    ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+
+    ctx.save();
+    ctx.translate(cam.x, cam.y);
+    ctx.scale(cam.z, cam.z);
+
+    ctx.drawImage(entornoUrbano, -MAP_PAD_X, -MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H);
+    ctx.drawImage(cidadeBase, 0, 0);
+
+    // Desenhar os 6 quarteirões: edifícios com Telhado Inteligente ou terrenos livres
+    for (const lt of LOTES_CIDADE) {
+      const proj = projetos.find(x => x.lote === lt.idx);
+      if (!proj) {
+        desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx);
+        continue;
+      }
+
+      const geom = obterGeometriaPredio(proj.lote, proj.porte);
+      const cameraSobreEsteLote = centroMundoX >= lt.x && centroMundoX <= lt.x + lt.w && centroMundoY >= lt.y && centroMundoY <= lt.y + lt.h;
+
+      // Ao passear com zoom aberto para outro prédio, seleciona-o automaticamente!
+      if (!arrastando && cam.alvoZ === null && !modoVisaoCidade && cam.z >= 0.40 && cameraSobreEsteLote && projetoAtivoId !== proj.id) {
+        projetoAtivoId = proj.id;
+        $('sel-projeto-hud').value = proj.id;
+        sincronizarContextoProjetoUI();
+      }
+
+      const deveAbrirTelhado = !modoVisaoCidade && cam.z >= 0.32 && (proj.id === projetoAtivoId || (cam.z >= 0.38 && cameraSobreEsteLote));
+      const alvoAlpha = deveAbrirTelhado ? 0 : 1;
+      const atualAlpha = alphaTelhado[proj.id] ?? (proj.id === projetoAtivoId ? 0 : 1);
+      alphaTelhado[proj.id] = atualAlpha + (alvoAlpha - atualAlpha) * 0.16;
+
+      // Desenhar interior se o telhado não estiver 100% fechado
+      if (alphaTelhado[proj.id] < 0.99) {
+        ctx.drawImage(obterCanvasInteriorPredio(proj.porte), lt.x, lt.y);
+        const agPredio = Object.values(ag).filter(a => a.projetoId === proj.id);
+        desenharDetalhesDinamicosPredio(ctx, t, geom, agPredio);
+        agPredio.sort((a, b) => a.y - b.y).forEach(a => desenharAgenteNoMundo(a, t));
+        desenharPlacasSalasPredio(proj, geom);
+      }
+
+      // Sobrepor Telhado Inteligente quando fechado ou em transição
+      if (alphaTelhado[proj.id] > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, alphaTelhado[proj.id]);
+        ctx.drawImage(obterCanvasTelhadoPredio(proj.porte), lt.x, lt.y);
+        desenharJanelasAcesasFachada(ctx, geom, proj.trabalhandoQtd || 0, t);
+        ctx.restore();
+        if (alphaTelhado[proj.id] > 0.35) desenharLetreiroTelhado(proj, geom, alphaTelhado[proj.id]);
+      }
+    }
+
+    desenharTrafegoCidade(t);
+    ctx.restore();
+    renderizarMinimapa(t);
+  }
+  requestAnimationFrame(tick);
+}
+
+// Mouse Pan, Zoom, Hover de Terreno e Clique em Prédio/Agente
+palco.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  arrastando = true; moveuDrag = false;
+  dragIniX = e.clientX - cam.x; dragIniY = e.clientY - cam.y;
+  cam.alvoX = cam.alvoY = cam.alvoZ = null;
+  palco.classList.add('arrastando');
+});
+window.addEventListener('mousemove', e => {
+  const r = palco.getBoundingClientRect();
+  const wx = (e.clientX - r.left - cam.x) / cam.z;
+  const wy = (e.clientY - r.top - cam.y) / cam.z;
+  const lt = LOTES_CIDADE.find(l => wx >= l.x && wx <= l.x + l.w && wy >= l.y && wy <= l.y + l.h);
+  loteHoverIdx = lt ? lt.idx : -1;
+
+  if (!arrastando) return;
+  const nx = e.clientX - dragIniX, ny = e.clientY - dragIniY;
+  if (Math.hypot(nx - cam.x, ny - cam.y) > 4) moveuDrag = true;
+  cam.x = nx; cam.y = ny;
+  limitarCamera();
+});
+window.addEventListener('mouseup', e => {
+  if (!arrastando) return;
+  arrastando = false;
+  palco.classList.remove('arrastando');
+  if (moveuDrag) return;
+
+  const r = palco.getBoundingClientRect();
+  const wx = (e.clientX - r.left - cam.x) / cam.z;
+  const wy = (e.clientY - r.top - cam.y) / cam.z;
+
+  // 1. Verificar se clicou num lote
+  const lt = LOTES_CIDADE.find(l => wx >= l.x && wx <= l.x + l.w && wy >= l.y && wy <= l.y + l.h);
+  if (lt) {
+    const proj = projetos.find(x => x.lote === lt.idx);
+    if (!proj) {
+      abrirModalConstruirLote(lt.idx);
+      return;
+    }
+    // Se o telhado estava fechado, clicar no prédio voa até ele e abre o telhado!
+    if ((alphaTelhado[proj.id] ?? 0) > 0.45) {
+      focarPredio(proj.id, true);
+      return;
+    }
+  }
+
+  // 2. Verificar clique num agente de prédio aberto
+  const clicado = Object.values(ag)
+    .filter(a => (alphaTelhado[a.projetoId] ?? 0) < 0.5)
+    .sort((a, b) => b.y - a.y)
+    .find(a => Math.abs(a.x - wx) < 20 && wy <= a.y + 8 && wy >= a.y - 52);
+
+  if (clicado) {
+    if (clicado.projetoId !== projetoAtivoId) {
+      projetoAtivoId = clicado.projetoId;
+      $('sel-projeto-hud').value = projetoAtivoId;
+      sincronizarContextoProjetoUI();
+    }
+    selecionadoId = clicado.id;
+    abrirInspetor(clicado.id);
+    renderizarSidebar();
+  } else {
+    selecionadoId = null;
+    $('inspetor').style.display = 'none';
+    renderizarSidebar();
+  }
+});
+
+palco.addEventListener('wheel', e => {
+  e.preventDefault();
+  cam.alvoX = cam.alvoY = cam.alvoZ = null;
+  const r = palco.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const fator = e.deltaY < 0 ? 1.12 : 0.89;
+  const novoZ = Math.min(2.2, Math.max(obterMinZoom(), cam.z * fator));
+  if (novoZ >= 0.36 && modoVisaoCidade) {
+    modoVisaoCidade = false;
+    $('btn-visao-cidade').classList.remove('ativa');
+  }
+  cam.x = mx - ((mx - cam.x) / cam.z) * novoZ;
+  cam.y = my - ((my - cam.y) / cam.z) * novoZ;
+  cam.z = novoZ;
+  limitarCamera();
+}, { passive: false });
+
+$('btn-fit').onclick = () => focarPredio(projetoAtivoId, true);
+$('btn-zin').onclick = () => {
+  const r = palco.getBoundingClientRect();
+  const mx = r.width / 2, my = r.height / 2;
+  const novoZ = Math.min(2.2, cam.z * 1.2);
+  cam.x = mx - ((mx - cam.x) / cam.z) * novoZ;
+  cam.y = my - ((my - cam.y) / cam.z) * novoZ;
+  cam.z = novoZ;
+  if (cam.z >= 0.36) { modoVisaoCidade = false; $('btn-visao-cidade').classList.remove('ativa'); }
+  limitarCamera();
+};
+$('btn-zout').onclick = () => {
+  const r = palco.getBoundingClientRect();
+  const mx = r.width / 2, my = r.height / 2;
+  const novoZ = Math.max(obterMinZoom(), cam.z / 1.2);
+  cam.x = mx - ((mx - cam.x) / cam.z) * novoZ;
+  cam.y = my - ((my - cam.y) / cam.z) * novoZ;
+  cam.z = novoZ;
+  limitarCamera();
+};
+$('btn-foco-cmd').onclick = () => { alternarSuperficie('campus'); $('t').focus(); };
+$('btn-som').onclick = () => {
+  somAtivo = !somAtivo;
+  $('btn-som').innerHTML = icone(somAtivo ? 'volumeOn' : 'volumeOff', 14);
+  if (somAtivo) beep(660, 0.08, 'triangle');
+};
+$('btn-toggle-esq').onclick = () => {
+  const p = $('painel-esq');
+  p.classList.toggle('recolhido');
+  $('btn-toggle-esq').innerHTML = icone(p.classList.contains('recolhido') ? 'chevronRight' : 'chevronLeft', 14);
+};
+$('ativ-toggle').onclick = () => {
+  const p = $('painel-ativ');
+  p.classList.toggle('minimizado');
+  $('ativ-seta').innerHTML = icone(p.classList.contains('minimizado') ? 'chevronUp' : 'chevronDown', 14);
+};
+$('box-prec').onclick = () => {
+  const pComRev = projetos.find(x => x.revisaoAtiva);
+  if (pComRev) {
+    focarPredio(pComRev.id, true);
+    revId = pComRev.revisaoAtiva.id;
+    revisaoPendente = pComRev.revisaoAtiva;
+    promptOriginalRevisao = revisaoPendente.prompt || '';
+    $('rp').value = promptOriginalRevisao;
+    $('modal-rev').style.display = 'grid';
+  }
+};
+
+$('busca').oninput = e => { termoBusca = e.target.value; renderizarSidebar(); };
+$('filtros-bar').onclick = e => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  filtroAtivo = filtroAtivo === btn.dataset.f ? '' : btn.dataset.f;
+  renderizarFiltrosChips();
+  renderizarSidebar();
+};
+
+const enviarPedido = () => {
+  const texto = $('t').value.trim();
+  if (!texto) return;
+  enviar({
+    t: 'comando',
+    projetoId: projetoAtivoId,
+    texto,
+    modo: $('rev').checked ? 'revisar' : 'auto',
+    salaAlvo: $('sala-alvo').value,
+    agenteAlvo: agenteAlvoDireto
+  });
+  $('t').value = '';
+  agenteAlvoDireto = '';
+  $('cmd-titulo-txt').textContent = `${projetoAtivo()?.nome || ''} · Diretor Geral`;
+};
+$('env').onclick = enviarPedido;
+$('t').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) enviarPedido(); };
+
+$('par').onclick = async () => {
+  const p = projetoAtivo();
+  const haAtivo = (p?.trabalhandoQtd > 0) || p?.revisaoAtiva;
+  if (haAtivo && configServidor.confirmacoes?.pararExecucaoAtiva !== false) {
+    if (!(await pedirConfirmacao('Parar execução neste edifício', `Deseja interromper os processos ativos em "${p?.nome || ''}"? Os outros edifícios da cidade continuarão operando normalmente.`))) return;
+  }
+  enviar({ t: 'parar', projetoId: projetoAtivoId });
+};
+
+$('ok').onclick = () => {
+  enviar({ t: 'aprovar', id: revId, prompt: $('rp').value });
+  revisaoPendente = null;
+  $('modal-rev').style.display = 'none';
+};
+
+const tentarDescartarRevisao = async () => {
+  const editou = $('rp').value.trim() !== promptOriginalRevisao.trim();
+  if (editou && configServidor.confirmacoes?.descartarPromptEditado !== false) {
+    if (!(await pedirConfirmacao('Descartar prompt editado', 'Você editou a especificação. Deseja descartar mesmo assim?'))) return;
+  }
+  enviar({ t: 'descartar', id: revId });
+  revisaoPendente = null;
+  $('modal-rev').style.display = 'none';
+};
+$('no').onclick = tentarDescartarRevisao;
+
+$('btn-arqs').onclick = () => {
+  const l = $('arqs-lista');
+  l.innerHTML = '';
+  const p = projetoAtivo();
+  const arqs = p?.arquivos || [], arts = p?.artefatosRecentes || [];
+  $('arqs-path-head').textContent = `${p?.nome || 'Projeto'} (${p?.pasta || ''})`;
+  if (!arqs.length && !arts.length) {
+    $('arqs-conteudo').textContent = 'Nenhum arquivo ou artefato gerado neste edifício até o momento.';
+  } else {
+    arqs.forEach(camArq => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'viewer-pill';
+      b.innerHTML = `${icone('fileCode', 12)} <span>${esc(camArq)}</span>`;
+      b.onclick = () => enviar({ t: 'lerArquivo', projetoId: projetoAtivoId, caminho: camArq });
+      l.append(b);
+    });
+    arts.forEach(art => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'viewer-pill';
+      b.innerHTML = `${icone('layers', 12)} <span>${esc(art.nome)}</span>`;
+      b.onclick = () => enviar({ t: 'lerArtefato', projetoId: projetoAtivoId, nome: art.nome });
+      l.append(b);
+    });
+  }
+  $('modal-arqs').style.display = 'grid';
+};
+
+$('btn-ajuda').onclick = () => { $('modal-ajuda').style.display = 'grid'; };
+document.querySelectorAll('[data-close]').forEach(b => {
+  b.onclick = () => { $(b.dataset.close).style.display = 'none'; };
+});
+
+window.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && $('aba-config').classList.contains('aberta')) {
+    e.preventDefault();
+    $('cfg-busca-input').focus();
+    $('cfg-busca-input').select();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (document.querySelector('.sb-popover.aberto, .topbar-ias-pop.aberto')) { fecharTodosPopovers(); return; }
+    if ($('modal-confirm').style.display === 'grid') { $('confirm-cancel').click(); return; }
+    if ($('modal-rev').style.display === 'grid') { tentarDescartarRevisao(); return; }
+    for (const mid of ['modal-ag-skills', 'modal-skill-editor', 'modal-novo-agente', 'modal-prompt-full', 'modal-lote', 'modal-arqs', 'modal-ajuda']) {
+      if ($(mid).style.display === 'grid') { $(mid).style.display = 'none'; return; }
+    }
+    if ($('aba-config').classList.contains('aberta')) alternarSuperficie('campus');
+  } else if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !$('aba-config').classList.contains('aberta')) {
+    if (e.key === '/') {
+      e.preventDefault();
+      alternarSuperficie('campus');
+      $('t').focus();
+    } else if (e.key.toLowerCase() === 'p') {
+      if (modoVisaoCidade) focarPredio(projetoAtivoId, true);
+      else mostrarVisaoPanoramicaCidade(true);
+    } else if (e.key >= '1' && e.key <= '6') {
+      const idx = Number(e.key) - 1;
+      const p = projetos.find(x => x.lote === idx);
+      if (p) focarPredio(p.id, true);
+    }
+  }
+});
+
+conecta();
+requestAnimationFrame(tick);
