@@ -23,6 +23,8 @@ const ag = {};
 const alphaTelhado = {}; // projId -> 0..1
 let projetos = [], projetoAtivoId = '', modoVisaoCidade = false;
 let contas = {}, clisDetectadas = [], agentProfiles = {}, integracoesStatus = {}, iaConectada = false;
+const instalacaoCliEstado = {}; // cliId -> { estado, detalhe }
+let permDdAbertoId = ''; // 'global' | cliId
 let configServidor = { orquestracao: {}, simulacao: {}, ambiente: {}, confirmacoes: {}, fluxos: {}, perfisCli: {}, notificacoes: {}, aparencia: {}, sistema: {}, comandosRapidos: [] };
 let estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
 let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
@@ -500,6 +502,10 @@ function conecta() {
         const box = $('integ-modal-teste-res');
         if (box) { box.style.display = 'block'; box.innerHTML = `<span class="st-tag warn">Erro: ${esc(m.erro || '')}</span>`; }
       }
+    } else if (m.t === 'statusInstalacaoCli' && m.id) {
+      instalacaoCliEstado[m.id] = { estado: m.estado || 'idle', detalhe: m.detalhe || '' };
+      if (m.estado === 'concluido') delete instalacaoCliEstado[m.id];
+      renderizarClisDetectadas();
     } else if (m.t === 'clisEscaneadas') {
       atualizarIndicadorSave(`${m.total} ferramentas verificadas`, 'salvo');
     } else if (m.t === 'abertoExterno') {
@@ -1301,10 +1307,6 @@ function preencherCamposFixos() {
   atualizarSegmentedUI('seg-ag-keepawake', si.manterAtivo || 'agente');
 
   const ac = (rascunho.agentesConfig ||= { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} });
-  if ($('ag-perm-padrao')) {
-    $('ag-perm-padrao').value = ac.permissoesPadrao || 'ask';
-    $('ag-perm-padrao').classList.toggle('is-full', ac.permissoesPadrao === 'full_access');
-  }
   if ($('ag-env-hooks')) $('ag-env-hooks').checked = ac.hooksStatus !== false;
   if ($('ag-env-trust')) $('ag-env-trust').checked = ac.confiarPastaAuto !== false;
   if ($('ag-env-titulos')) $('ag-env-titulos').checked = ac.gerarTitulosAuto !== false;
@@ -1343,7 +1345,6 @@ function coletarCamposFixosNoRascunho() {
   if ($('seg-aprovar-term')) sg.aprovarComandosTerminal = $('seg-aprovar-term').checked;
 
   const ac = (rascunho.agentesConfig ||= { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} });
-  if ($('ag-perm-padrao')) ac.permissoesPadrao = $('ag-perm-padrao').value;
   if ($('ag-env-hooks')) ac.hooksStatus = $('ag-env-hooks').checked;
   if ($('ag-env-trust')) ac.confiarPastaAuto = $('ag-env-trust').checked;
   if ($('ag-env-titulos')) ac.gerarTitulosAuto = $('ag-env-titulos').checked;
@@ -1397,7 +1398,7 @@ function coletarCamposFixosNoRascunho() {
   'flx-agentesmd', 'flx-skillssetor', 'flx-artefatos', 'flx-verif', 'flx-cmdpos',
   'ntf-ativas', 'ntf-concluir', 'ntf-aprovacao', 'ntf-bastao', 'ntf-som',
   'apr-fonte-log', 'apr-sb-uso', 'apr-sb-manter', 'apr-sb-clis', 'apr-sb-recursos',
-  'ag-perm-padrao', 'ag-env-hooks', 'ag-env-trust', 'ag-env-titulos', 'ag-env-cache-timer',
+  'ag-env-hooks', 'ag-env-trust', 'ag-env-titulos', 'ag-env-cache-timer',
   'mob-ao-sair', 'exp-diagnostico'
 ].forEach(id => { $(id)?.addEventListener('change', () => { marcarAlteracaoConfig(); aplicarAparenciaGlobal(); }); });
 
@@ -1444,7 +1445,6 @@ $('orq-cooldown-presets')?.addEventListener('click', e => {
 
 let cliDispExpandidaId = '';
 let cliMenuAbertoId = '';
-let cliRuntimeMenuId = '';
 
 const LABELS_PERM_AGENTE = {
   ask: 'Pedir aprovação',
@@ -1519,6 +1519,97 @@ function salvarPrefAgenteCli(item, patch) {
   marcarAlteracaoConfig();
 }
 
+const ICO_PERM = {
+  hand: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2v6M5.8 3.2v5M10.2 3.4v4.8M12.3 5.2v3.6a4.2 4.2 0 0 1-4.2 4.2H7a3.5 3.5 0 0 1-3-1.7L2.6 8.6a1 1 0 0 1 1.6-1.1l1.6 1.2"/></svg>',
+  shieldAlert: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#f59e0b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2 3 4v4c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4L8 2Z"/><path d="M8 5.6v2.8M8 10.6h.01"/></svg>',
+  term: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5 6.5 8l-3 3M8 11h4.5"/></svg>',
+  check: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.8"/></svg>'
+};
+
+function rotuloHtmlPerm(modo) {
+  if (modo === 'full_access') return `<span class="perm-amber">${ICO_PERM.shieldAlert} Acesso total</span>`;
+  if (modo === 'approve_for_me') return `<span style="display:inline-flex;align-items:center;gap:5px">${ICO_PERM.check} Aprovar por mim</span>`;
+  if (modo === 'agent_own') return `<span style="display:inline-flex;align-items:center;gap:5px">${ICO_PERM.term} Configurações próprias</span>`;
+  return `<span style="display:inline-flex;align-items:center;gap:5px">${ICO_PERM.hand} Pedir aprovação</span>`;
+}
+
+function montarDropdownPermissoes({ id, valor, incluirHerdar, permGlobal, onSelect }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'perm-dd-wrap';
+  const aberto = permDdAbertoId === id;
+
+  const btnHtml = (incluirHerdar && valor === 'herdar')
+    ? `<span>Igual a todos os agentes ·</span> ${rotuloHtmlPerm(permGlobal)} ${icone('chevronDown', 12)}`
+    : `${rotuloHtmlPerm(valor === 'herdar' ? permGlobal : valor)} ${icone('chevronDown', 12)}`;
+
+  let menuHtml = '';
+  if (aberto) {
+    if (incluirHerdar) {
+      menuHtml = `
+        <div class="perm-dd-menu" role="menu">
+          <button type="button" class="perm-dd-item ${valor === 'herdar' ? 'sel' : ''}" data-p-val="herdar">
+            <span>Igual a todos os agentes ·</span> ${rotuloHtmlPerm(permGlobal)}
+            ${valor === 'herdar' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+          <div class="perm-dd-sep"></div>
+          <button type="button" class="perm-dd-item ${valor === 'ask' ? 'sel' : ''}" data-p-val="ask">
+            ${ICO_PERM.hand} <span>Pedir aprovação</span>
+            ${valor === 'ask' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+          <button type="button" class="perm-dd-item ${valor === 'full_access' ? 'sel' : ''}" data-p-val="full_access">
+            <span class="perm-amber">${ICO_PERM.shieldAlert} Acesso total</span>
+            ${valor === 'full_access' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+          <div class="perm-dd-sep"></div>
+          <button type="button" class="perm-dd-item ${valor === 'agent_own' ? 'sel' : ''}" data-p-val="agent_own">
+            ${ICO_PERM.term} <span>Usar as configurações próprias de cada agente</span>
+            ${valor === 'agent_own' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+        </div>
+      `;
+    } else {
+      menuHtml = `
+        <div class="perm-dd-menu" role="menu">
+          <button type="button" class="perm-dd-item ${valor === 'ask' ? 'sel' : ''}" data-p-val="ask">
+            ${ICO_PERM.hand} <span>Pedir aprovação</span>
+            ${valor === 'ask' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+          <button type="button" class="perm-dd-item ${valor === 'approve_for_me' ? 'sel' : ''}" data-p-val="approve_for_me">
+            ${ICO_PERM.check} <span>Aprovar por mim</span>
+            ${valor === 'approve_for_me' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+          <button type="button" class="perm-dd-item ${valor === 'full_access' ? 'sel' : ''}" data-p-val="full_access">
+            <span class="perm-amber">${ICO_PERM.shieldAlert} Acesso total</span>
+            ${valor === 'full_access' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+          <div class="perm-dd-sep"></div>
+          <button type="button" class="perm-dd-item ${valor === 'agent_own' ? 'sel' : ''}" data-p-val="agent_own">
+            ${ICO_PERM.term} <span>Usar as configurações próprias de cada agente</span>
+            ${valor === 'agent_own' ? '<i class="perm-dd-dot"></i>' : ''}
+          </button>
+        </div>
+      `;
+    }
+  }
+
+  wrap.innerHTML = `<button type="button" class="perm-dd-btn" data-p-trig>${btnHtml}</button>${menuHtml}`;
+  wrap.querySelector('[data-p-trig]').onclick = e => {
+    e.stopPropagation();
+    cliMenuAbertoId = '';
+    permDdAbertoId = aberto ? '' : id;
+    renderizarAgentesPrefsUI();
+    renderizarClisDetectadas();
+  };
+  wrap.querySelectorAll('[data-p-val]').forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
+      permDdAbertoId = '';
+      onSelect(btn.dataset.pVal);
+    };
+  });
+  return wrap;
+}
+
 function renderizarAgentesPrefsUI() {
   const ac = rascunho?.agentesConfig || configServidor?.agentesConfig || { abrirComo: 'chat', permissoesPadrao: 'ask' };
   const modo = ac.abrirComo === 'terminal' ? 'terminal' : 'chat';
@@ -1528,20 +1619,25 @@ function renderizarAgentesPrefsUI() {
     const tag = card.querySelector('[data-open-tag]');
     if (tag) tag.style.display = ativo ? 'inline-flex' : 'none';
   });
-  if ($('ag-perm-padrao')) {
-    $('ag-perm-padrao').classList.toggle('is-full', (ac.permissoesPadrao || 'ask') === 'full_access');
+  const slot = $('ag-perm-padrao-dd');
+  if (slot) {
+    slot.innerHTML = '';
+    slot.append(montarDropdownPermissoes({
+      id: 'global',
+      valor: ac.permissoesPadrao || 'ask',
+      incluirHerdar: false,
+      permGlobal: ac.permissoesPadrao || 'ask',
+      onSelect: val => {
+        if (!rascunho) inicializarRascunhoConfig();
+        if (!rascunho) return;
+        (rascunho.agentesConfig ||= {}).permissoesPadrao = val;
+        renderizarAgentesPrefsUI();
+        renderizarClisDetectadas();
+        marcarAlteracaoConfig();
+      }
+    }));
   }
 }
-
-$('ag-perm-padrao')?.addEventListener('change', () => {
-  if (!rascunho) inicializarRascunhoConfig();
-  if (!rascunho) return;
-  const val = $('ag-perm-padrao').value;
-  (rascunho.agentesConfig ||= {}).permissoesPadrao = val;
-  $('ag-perm-padrao').classList.toggle('is-full', val === 'full_access');
-  renderizarClisDetectadas();
-  marcarAlteracaoConfig();
-});
 
 $('ag-open-mode-grid')?.addEventListener('click', e => {
   const card = e.target.closest('[data-abrir-como]');
@@ -1613,6 +1709,15 @@ function conectarCliComoConta(item) {
   alternarCliComoConta(item, true);
 }
 
+function iniciarInstalacaoCli(item) {
+  cliDispExpandidaId = item.id;
+  cliMenuAbertoId = '';
+  permDdAbertoId = '';
+  instalacaoCliEstado[item.id] = { estado: 'instalando', detalhe: `Instalando ${item.nome}…` };
+  renderizarClisDetectadas();
+  enviar({ t: 'instalarAgenteCli', id: item.id });
+}
+
 function renderizarClisDetectadas() {
   const grpIa = $('cli-ia-group'), grpSys = $('cli-sys-group');
   if (!grpIa || !grpSys) return;
@@ -1627,29 +1732,28 @@ function renderizarClisDetectadas() {
   const contasLista = rascunho?.contas || Object.values(contas);
   const padraoId = (rascunho?.agentesConfig?.agentePadrao || configServidor?.agentesConfig?.agentePadrao || '') || instaladas[0]?.id || '';
 
-  const montarLinhaAgente = (item) => {
+  // =========================================================================
+  // LAYOUT A: AGENTE EM "INSTALADO" (ENXUTO E FIEL À REFERÊNCIA)
+  // =========================================================================
+  const montarLinhaInstalado = (item) => {
     const pref = obterPrefAgenteCli(item);
     const calc = calcularComandoPreviewAgente(item, pref);
-    const { profile, permGlobal, permEfetiva, managedFlags, extraArgs, permEnv, envEfetivo, previewLine } = calc;
+    const { profile, permGlobal, managedFlags, extraArgs, permEnv, envEfetivo, previewLine } = calc;
 
     const contaVinc = contasLista.find(c =>
       (item.id === 'ollama' && c.adapter === 'ollama') ||
       (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando || c.comando === pref.comando))
     );
-    const ehPadrao = item.instalado && padraoId === item.id;
+    const ehPadrao = padraoId === item.id;
     const aberto = cliDispExpandidaId === item.id;
     const menuAb = cliMenuAbertoId === item.id;
-    const rtMenuAb = cliRuntimeMenuId === item.id;
-
-    const envStr = Object.entries(envEfetivo).map(([k, v]) => `${k}=${v}`).join('\n');
-    const authMetodos = profile.authMethods || [];
-    const authAtual = authMetodos.find(m => m.id === pref.authMethod) || authMetodos[0] || null;
+    const envInline = Object.entries(envEfetivo).map(([k, v]) => `${k}=${v}`).join(' ');
     const modelosLista = profile.models || [];
     const ehModeloCustom = Boolean(pref.modelo && !modelosLista.includes(pref.modelo));
 
     const chipsHtml = [
-      ...managedFlags.map((fl, fi) => `<span class="ag-flag-chip managed mono" title="Gerenciado por Permissões / Modelo / Effort">${esc(fl)}<button type="button" data-rem-managed="${fi}" title="Remover flag gerenciada">${icone('close', 10)}</button></span>`),
-      ...extraArgs.map((fl, fi) => `<span class="ag-flag-chip mono">${esc(fl)}<button type="button" data-rem-extra="${fi}" title="Remover argumento">${icone('close', 10)}</button></span>`)
+      ...managedFlags.map((fl, fi) => `<span class="ag-flag-chip managed mono">${esc(fl)}<button type="button" data-rem-managed="${fi}" title="Remover">${icone('close', 10)}</button></span>`),
+      ...extraArgs.map((fl, fi) => `<span class="ag-flag-chip mono">${esc(fl)}<button type="button" data-rem-extra="${fi}" title="Remover">${icone('close', 10)}</button></span>`)
     ].join('');
 
     const r = document.createElement('div');
@@ -1658,14 +1762,13 @@ function renderizarClisDetectadas() {
     r.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap">
         <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px;cursor:pointer;min-width:200px;flex:1" data-cli-exp>
-          <span style="width:28px;height:28px;border-radius:7px;background:#16161a;border:1px solid ${item.instalado ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)'};display:grid;place-items:center;color:${item.instalado ? '#e4e4e7' : '#71717a'};flex-shrink:0">${icone('terminal', 14)}</span>
+          <span style="width:28px;height:28px;border-radius:7px;background:#16161a;border:1px solid rgba(255,255,255,0.14);display:grid;place-items:center;color:#e4e4e7;flex-shrink:0">${icone('terminal', 14)}</span>
           <div style="min-width:0">
             <div class="cfg-row-title">
               <span>${esc(item.nome)}</span>
               ${ehPadrao ? '<span class="st-tag">Padrão</span>' : ''}
-              ${contaVinc ? `<span class="st-tag ok">Ativo · ${esc(contaVinc.id)}</span>` : ''}
             </div>
-            <div class="cfg-row-desc mono" data-cli-preview="${esc(item.id)}" style="font-size:11px">${esc(previewLine)}${item.instalado && item.versao ? ' · ' + esc(item.versao) : ''}</div>
+            <div class="cfg-row-desc mono" data-cli-preview="${esc(item.id)}" style="font-size:11px">${esc(previewLine)}</div>
           </div>
         </div>
         <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -1673,64 +1776,29 @@ function renderizarClisDetectadas() {
             <button type="button" class="seg-btn ${pref.modo === 'chat' ? 'ativo' : ''}" data-m="chat" style="padding:3px 8px;font-size:11px">Chat</button>
             <button type="button" class="seg-btn ${pref.modo === 'cli' ? 'ativo' : ''}" data-m="cli" style="padding:3px 8px;font-size:11px">CLI</button>
           </div>
-          <label class="pill-switch" title="${item.instalado ? (contaVinc ? 'Desativar conta' : 'Ativar como conta') : 'Instale a CLI primeiro para ativar'}">
-            <input type="checkbox" data-cli-switch ${contaVinc ? 'checked' : ''} ${item.instalado ? '' : 'disabled'}><i></i>
+          <label class="pill-switch">
+            <input type="checkbox" data-cli-switch ${contaVinc ? 'checked' : ''}><i></i>
           </label>
           <div class="ag-cli-menu-wrap">
-            <button class="cfg-btn" type="button" data-cli-menu-btn style="padding:3px 7px;font-size:12px" title="Mais opções">…</button>
+            <button class="cfg-btn" type="button" data-cli-menu-btn style="padding:3px 7px;font-size:12px" aria-label="Opções">…</button>
             ${menuAb ? `
             <div class="ag-cli-menu">
-              ${item.instalado ? `<button type="button" data-menu-padrao>${icone('check', 12)} Definir como padrão</button>` : ''}
-              ${item.instalado ? `<button type="button" data-menu-testar>${icone('plug', 12)} Testar conexão</button>` : ''}
-              ${item.installCmd ? `<button type="button" data-menu-copiar>${icone('copy', 12)} Copiar comando de instalação</button>` : ''}
+              <button type="button" data-menu-docs>Documentação <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="margin-left:auto"><path d="M5 11 11 5M6 5h5v5"/></svg></button>
+              <button type="button" data-menu-padrao>Definir como padrão</button>
             </div>` : ''}
           </div>
-          <button class="cfg-btn" type="button" data-cli-exp-btn style="padding:4px 7px" title="Expandir configuração">${icone(aberto ? 'chevronDown' : 'chevronRight', 13)}</button>
+          <button class="cfg-btn" type="button" data-cli-exp-btn style="padding:4px 7px" aria-label="Expandir">${icone(aberto ? 'chevronDown' : 'chevronRight', 13)}</button>
         </div>
       </div>
       ${aberto ? `
       <div class="ag-cli-expand">
-        <!-- 1. Runtime de chat -->
         <div class="ag-exp-row">
           <div class="ag-exp-lbl">
             <span>Runtime de chat</span>
-            <small>${item.instalado ? `Usa a sua própria cópia · ${esc(item.caminho)}` : 'Usa a sua própria cópia (binário ainda não detectado no PATH)'}</small>
-          </div>
-          <div class="ag-exp-ctrl">
-            <div class="ag-cli-menu-wrap">
-              <button class="cfg-btn" type="button" data-rt-menu-btn style="padding:3px 8px;font-size:12px" title="Ações do runtime">…</button>
-              ${rtMenuAb ? `
-              <div class="ag-cli-menu">
-                <button type="button" data-rt-redetect>${icone('refresh', 12)} Re-detectar binário</button>
-                <button type="button" data-rt-reset>${icone('sliders', 12)} Restaurar padrões</button>
-              </div>` : ''}
-            </div>
+            <small>Usa a sua própria cópia</small>
           </div>
         </div>
 
-        <!-- 2. Conta (somente quando o perfil suportar autenticação própria) -->
-        ${authMetodos.length ? `
-        <div class="ag-exp-row stack">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-            <div class="ag-exp-lbl">
-              <span>Conta</span>
-              <small>${authAtual?.id === 'cli' ? 'Usando a sessão já autenticada no seu terminal local.' : (authAtual?.envVar ? `Credencial salva no ambiente deste agente (${esc(authAtual.envVar)}).` : `Autenticação via ${esc(authAtual?.label || 'CLI')}.`)}</small>
-            </div>
-            <div class="ag-exp-ctrl">
-              <select class="cfg-select" data-exp-auth style="min-width:210px">
-                ${authMetodos.map(m => `<option value="${esc(m.id)}" ${authAtual?.id === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
-              </select>
-              ${authAtual?.loginCmd ? `<button class="cfg-btn" type="button" data-exp-login="${esc(authAtual.loginCmd)}" style="padding:5px 10px;font-size:11.5px">${icone('terminal', 12)} Entrar no terminal</button>` : ''}
-            </div>
-          </div>
-          ${authAtual?.id === 'apikey' && authAtual?.envVar ? `
-          <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
-            <input type="password" autocomplete="off" class="cfg-input mono-in" data-exp-apikey placeholder="${pref.env?.[authAtual.envVar] ? '•••••••••••• (salva no ambiente — digite para atualizar)' : `Cole ${authAtual.envVar} aqui`}" style="flex:1">
-            <button class="cfg-btn" type="button" data-exp-savekey="${esc(authAtual.envVar)}" style="padding:5px 11px;font-size:11.5px">Salvar chave</button>
-          </div>` : ''}
-        </div>` : ''}
-
-        <!-- 3. Comando -->
         <div class="ag-exp-row">
           <div class="ag-exp-lbl"><span>Comando</span></div>
           <div class="ag-exp-ctrl">
@@ -1738,7 +1806,6 @@ function renderizarClisDetectadas() {
           </div>
         </div>
 
-        <!-- 4. Modelo (somente se supportsModel) -->
         ${profile.supportsModel ? `
         <div class="ag-exp-row">
           <div class="ag-exp-lbl"><span>Modelo</span></div>
@@ -1748,11 +1815,10 @@ function renderizarClisDetectadas() {
               ${modelosLista.map(m => `<option value="${esc(m)}" ${pref.modelo === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
               <option value="__custom__" ${ehModeloCustom ? 'selected' : ''}>Personalizado…</option>
             </select>
-            ${ehModeloCustom ? `<input class="cfg-input mono-in" data-exp-modelo-custom value="${esc(pref.modelo)}" placeholder="nome-do-modelo" style="width:170px">` : ''}
+            ${ehModeloCustom ? `<input class="cfg-input mono-in" data-exp-modelo-custom value="${esc(pref.modelo)}" placeholder="nome-do-modelo" style="width:160px">` : ''}
           </div>
         </div>` : ''}
 
-        <!-- 5. Reasoning effort (somente se supportsEffort) -->
         ${profile.supportsEffort ? `
         <div class="ag-exp-row">
           <div class="ag-exp-lbl"><span>Reasoning effort</span></div>
@@ -1767,21 +1833,11 @@ function renderizarClisDetectadas() {
           </div>
         </div>` : ''}
 
-        <!-- 6. Permissões -->
         <div class="ag-exp-row">
           <div class="ag-exp-lbl"><span>Permissões</span></div>
-          <div class="ag-exp-ctrl">
-            <select class="cfg-select ag-perm-select ${permEfetiva === 'full_access' ? 'is-full' : ''}" data-exp-perm style="min-width:250px">
-              <option value="herdar" ${pref.permissoes === 'herdar' ? 'selected' : ''}>Igual a todos os agentes · ${esc(LABELS_PERM_AGENTE[permGlobal] || 'Pedir aprovação')}</option>
-              <option value="ask" ${pref.permissoes === 'ask' ? 'selected' : ''}>Pedir aprovação</option>
-              <option value="approve_for_me" ${pref.permissoes === 'approve_for_me' ? 'selected' : ''}>Aprovar por mim</option>
-              <option value="full_access" ${pref.permissoes === 'full_access' ? 'selected' : ''}>Acesso total</option>
-              <option value="agent_own" ${pref.permissoes === 'agent_own' ? 'selected' : ''}>Configurações próprias</option>
-            </select>
-          </div>
+          <div class="ag-exp-ctrl" data-perm-slot></div>
         </div>
 
-        <!-- 7. Argumentos (chips removíveis + sincronização em tempo real) -->
         <div class="ag-exp-row stack">
           <div class="ag-exp-lbl"><span>Argumentos</span></div>
           <div class="ag-flags-wrap" data-flags-box>
@@ -1790,26 +1846,18 @@ function renderizarClisDetectadas() {
           </div>
         </div>
 
-        <!-- 8. Ambiente -->
-        <div class="ag-exp-row stack">
-          <div class="ag-exp-lbl">
-            <span>Ambiente</span>
-            ${Object.keys(permEnv).length ? `<small>Injetado automaticamente em ${esc(LABELS_PERM_AGENTE[permEfetiva])}: ${esc(Object.entries(permEnv).map(([k, v]) => `${k}=${v}`).join(', '))}</small>` : ''}
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl"><span>Ambiente</span></div>
+          <div class="ag-exp-ctrl" style="flex:1;max-width:340px">
+            <input class="cfg-input mono-in" data-exp-env value="${esc(envInline)}" placeholder="Nenhum ambiente padrão" style="width:100%">
           </div>
-          <textarea class="cfg-textarea mono-in" rows="2" data-exp-env placeholder="Nenhum ambiente padrão">${esc(envStr)}</textarea>
         </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;flex-wrap:wrap">
-          <span class="mono" style="font-size:11px;color:var(--cfg-muted)" data-teste-res="cli_${esc(item.id)}">${item.instalado ? esc(item.caminho) : (item.installCmd ? 'Instalar: ' + esc(item.installCmd) : 'Não instalado no PATH')}</span>
-          <div style="display:flex;gap:6px">
-            ${item.installCmd && !item.instalado ? `<button class="cfg-btn" type="button" data-exp-copiar style="padding:4px 10px;font-size:11.5px">${icone('copy', 12)} Copiar comando</button>` : ''}
-            ${item.instalado ? `<button class="cfg-btn" type="button" data-exp-testar style="padding:4px 10px;font-size:11.5px">${icone('plug', 12)} Testar</button>` : ''}
-          </div>
-        </div>
+        <div class="ag-exp-foot">Substitua o caminho ou nome do binário, e edite os argumentos de inicialização padrão ou o ambiente deste agente.</div>
       </div>` : ''}
     `;
 
-    const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; cliMenuAbertoId = ''; cliRuntimeMenuId = ''; renderizarClisDetectadas(); };
+    const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; cliMenuAbertoId = ''; permDdAbertoId = ''; renderizarClisDetectadas(); };
     r.querySelector('[data-cli-exp]')?.addEventListener('click', toggleExp);
     r.querySelector('[data-cli-exp-btn]')?.addEventListener('click', toggleExp);
 
@@ -1819,162 +1867,221 @@ function renderizarClisDetectadas() {
       salvarPrefAgenteCli(item, { modo: b.dataset.m });
       renderizarClisDetectadas();
     });
-
     r.querySelector('[data-cli-switch]')?.addEventListener('change', e => alternarCliComoConta(item, e.target.checked));
-
     r.querySelector('[data-cli-menu-btn]')?.addEventListener('click', e => {
       e.stopPropagation();
+      permDdAbertoId = '';
       cliMenuAbertoId = menuAb ? '' : item.id;
-      cliRuntimeMenuId = '';
       renderizarClisDetectadas();
     });
-    r.querySelector('[data-rt-menu-btn]')?.addEventListener('click', e => {
+    r.querySelector('[data-menu-docs]')?.addEventListener('click', e => {
       e.stopPropagation();
-      cliRuntimeMenuId = rtMenuAb ? '' : item.id;
       cliMenuAbertoId = '';
+      if (profile.docsUrl) window.open(profile.docsUrl, '_blank', 'noopener,noreferrer');
       renderizarClisDetectadas();
     });
-    r.querySelector('[data-rt-redetect]')?.addEventListener('click', () => {
-      cliRuntimeMenuId = '';
-      enviar({ t: 'escanearClis' });
-    });
-    r.querySelector('[data-rt-reset]')?.addEventListener('click', () => {
-      cliRuntimeMenuId = '';
-      salvarPrefAgenteCli(item, { comando: profile.bin, modelo: '', effort: '', authMethod: 'cli', extraArgs: [], permissoes: 'herdar', env: {} });
-      renderizarClisDetectadas();
-    });
-
-    r.querySelector('[data-menu-padrao]')?.addEventListener('click', () => {
+    r.querySelector('[data-menu-padrao]')?.addEventListener('click', e => {
+      e.stopPropagation();
       if (!rascunho) inicializarRascunhoConfig();
       if (rascunho) { (rascunho.agentesConfig ||= {}).agentePadrao = item.id; marcarAlteracaoConfig(); }
       cliMenuAbertoId = '';
       renderizarClisDetectadas();
     });
 
-    const dispararTeste = () => {
-      const sp = document.querySelector(`[data-teste-res="cli_${item.id}"]`);
-      if (sp) { sp.className = 'st-tag'; sp.textContent = 'Testando conexão real…'; }
-      enviar({
-        t: 'testarConta',
-        conta: item.id === 'ollama'
-          ? { id: `cli_${item.id}`, adapter: 'ollama', url: 'http://localhost:11434', modelo: pref.modelo || 'qwen2.5-coder:7b' }
-          : { id: `cli_${item.id}`, adapter: 'cli', comando: pref.comando }
-      });
-    };
-    r.querySelector('[data-menu-testar]')?.addEventListener('click', () => {
-      cliMenuAbertoId = '';
-      cliDispExpandidaId = item.id;
-      renderizarClisDetectadas();
-      setTimeout(dispararTeste, 30);
-    });
-    r.querySelector('[data-exp-testar]')?.addEventListener('click', dispararTeste);
-
-    const copiarInstall = async (btn) => {
-      try {
-        await navigator.clipboard.writeText(item.installCmd);
-        if (btn) {
-          const orig = btn.innerHTML;
-          btn.innerHTML = `${icone('check', 12)} Copiado`;
-          setTimeout(() => { btn.innerHTML = orig; }, 1500);
-        }
-      } catch {}
-    };
-    r.querySelector('[data-menu-copiar]')?.addEventListener('click', () => { copiarInstall(null); cliMenuAbertoId = ''; renderizarClisDetectadas(); });
-    r.querySelector('[data-exp-copiar]')?.addEventListener('click', e => copiarInstall(e.currentTarget));
-
-    // Conta / Auth
-    r.querySelector('[data-exp-auth]')?.addEventListener('change', e => {
-      salvarPrefAgenteCli(item, { authMethod: e.target.value });
-      renderizarClisDetectadas();
-    });
-    r.querySelector('[data-exp-login]')?.addEventListener('click', e => {
-      const cmdLogin = e.currentTarget.dataset.expLogin;
-      if (!cmdLogin) return;
-      alternarGavetaTerminal(true);
-      const inp = $('term-drawer-input');
-      if (inp) { inp.value = cmdLogin; inp.focus(); }
-      enviar({ t: 'executarTerminal', projetoId: projetoAtivoId, sessaoId: termAbaAtiva, comando: cmdLogin });
-    });
-    r.querySelector('[data-exp-savekey]')?.addEventListener('click', e => {
-      const envName = e.currentTarget.dataset.expSavekey;
-      const val = r.querySelector('[data-exp-apikey]')?.value.trim() || '';
-      if (!envName || !val) return;
-      salvarPrefAgenteCli(item, { env: { ...(pref.env || {}), [envName]: val } });
-      renderizarClisDetectadas();
-    });
-
-    // Comando, Modelo, Effort, Permissões
-    r.querySelector('[data-exp-cmd]')?.addEventListener('change', e => {
-      salvarPrefAgenteCli(item, { comando: e.target.value.trim() || profile.bin });
-      renderizarClisDetectadas();
-    });
-    r.querySelector('[data-exp-modelo]')?.addEventListener('change', e => {
-      const v = e.target.value;
-      if (v === '__custom__') {
-        salvarPrefAgenteCli(item, { modelo: 'modelo-customizado' });
-      } else {
-        salvarPrefAgenteCli(item, { modelo: v });
+    if (aberto) {
+      const pSlot = r.querySelector('[data-perm-slot]');
+      if (pSlot) {
+        pSlot.append(montarDropdownPermissoes({
+          id: item.id,
+          valor: pref.permissoes || 'herdar',
+          incluirHerdar: true,
+          permGlobal,
+          onSelect: val => {
+            salvarPrefAgenteCli(item, { permissoes: val });
+            renderizarClisDetectadas();
+          }
+        }));
       }
-      renderizarClisDetectadas();
-    });
-    r.querySelector('[data-exp-modelo-custom]')?.addEventListener('change', e => {
-      salvarPrefAgenteCli(item, { modelo: e.target.value.trim() });
-      renderizarClisDetectadas();
-    });
-    r.querySelector('[data-exp-effort]')?.addEventListener('change', e => {
-      salvarPrefAgenteCli(item, { effort: e.target.value });
-      renderizarClisDetectadas();
-    });
-    r.querySelector('[data-exp-perm]')?.addEventListener('change', e => {
-      salvarPrefAgenteCli(item, { permissoes: e.target.value });
-      renderizarClisDetectadas();
-    });
-
-    // Argumentos (chips removíveis)
-    r.querySelectorAll('[data-rem-managed]').forEach(btn => {
-      btn.onclick = () => {
-        const idx = Number(btn.dataset.remManaged);
-        if (idx < calc.permFlags.length) {
-          salvarPrefAgenteCli(item, { permissoes: 'agent_own' });
-        } else if (idx < calc.permFlags.length + calc.modelFlags.length) {
-          salvarPrefAgenteCli(item, { modelo: '' });
-        } else {
-          salvarPrefAgenteCli(item, { effort: '' });
-        }
+      r.querySelector('[data-exp-cmd]')?.addEventListener('change', e => {
+        salvarPrefAgenteCli(item, { comando: e.target.value.trim() || profile.bin });
         renderizarClisDetectadas();
-      };
-    });
-    r.querySelectorAll('[data-rem-extra]').forEach(btn => {
-      btn.onclick = () => {
-        const novos = [...extraArgs];
-        novos.splice(Number(btn.dataset.remExtra), 1);
-        salvarPrefAgenteCli(item, { extraArgs: novos });
-        renderizarClisDetectadas();
-      };
-    });
-    r.querySelector('[data-add-flag]')?.addEventListener('keydown', e => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      const val = e.target.value.trim();
-      if (!val) return;
-      salvarPrefAgenteCli(item, { extraArgs: [...extraArgs, ...val.split(/\s+/)] });
-      renderizarClisDetectadas();
-    });
-
-    // Ambiente
-    r.querySelector('[data-exp-env]')?.addEventListener('change', e => {
-      const envObj = {};
-      e.target.value.split(/\r?\n/).forEach(line => {
-        const idx = line.indexOf('=');
-        if (idx > 0) {
-          const kk = line.slice(0, idx).trim();
-          const vv = line.slice(idx + 1).trim();
-          if (kk && permEnv[kk] !== vv) envObj[kk] = vv;
-        }
       });
-      salvarPrefAgenteCli(item, { env: envObj });
+      r.querySelector('[data-exp-modelo]')?.addEventListener('change', e => {
+        const v = e.target.value;
+        salvarPrefAgenteCli(item, { modelo: v === '__custom__' ? 'modelo-customizado' : v });
+        renderizarClisDetectadas();
+      });
+      r.querySelector('[data-exp-modelo-custom]')?.addEventListener('change', e => {
+        salvarPrefAgenteCli(item, { modelo: e.target.value.trim() });
+        renderizarClisDetectadas();
+      });
+      r.querySelector('[data-exp-effort]')?.addEventListener('change', e => {
+        salvarPrefAgenteCli(item, { effort: e.target.value });
+        renderizarClisDetectadas();
+      });
+      r.querySelectorAll('[data-rem-managed]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = Number(btn.dataset.remManaged);
+          if (idx < calc.permFlags.length) salvarPrefAgenteCli(item, { permissoes: 'agent_own' });
+          else if (idx < calc.permFlags.length + calc.modelFlags.length) salvarPrefAgenteCli(item, { modelo: '' });
+          else salvarPrefAgenteCli(item, { effort: '' });
+          renderizarClisDetectadas();
+        };
+      });
+      r.querySelectorAll('[data-rem-extra]').forEach(btn => {
+        btn.onclick = () => {
+          const novos = [...extraArgs];
+          novos.splice(Number(btn.dataset.remExtra), 1);
+          salvarPrefAgenteCli(item, { extraArgs: novos });
+          renderizarClisDetectadas();
+        };
+      });
+      r.querySelector('[data-add-flag]')?.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const val = e.target.value.trim();
+        if (!val) return;
+        salvarPrefAgenteCli(item, { extraArgs: [...extraArgs, ...val.split(/\s+/)] });
+        renderizarClisDetectadas();
+      });
+      r.querySelector('[data-exp-env]')?.addEventListener('change', e => {
+        const envObj = {};
+        e.target.value.trim().split(/[\s,]+/).forEach(tok => {
+          const idx = tok.indexOf('=');
+          if (idx > 0) {
+            const kk = tok.slice(0, idx).trim();
+            const vv = tok.slice(idx + 1).trim();
+            if (kk && permEnv[kk] !== vv) envObj[kk] = vv;
+          }
+        });
+        salvarPrefAgenteCli(item, { env: envObj });
+      });
+    }
+    return r;
+  };
+
+  // =========================================================================
+  // LAYOUT B: AGENTE EM "DISPONÍVEL PARA INSTALAR" (SOMENTE 3 BLOCOS)
+  // =========================================================================
+  const montarLinhaDisponivel = (item) => {
+    const pref = obterPrefAgenteCli(item);
+    const calc = calcularComandoPreviewAgente(item, pref);
+    const { profile, permGlobal, previewLine } = calc;
+    const aberto = cliDispExpandidaId === item.id;
+    const menuAb = cliMenuAbertoId === item.id;
+    const stInst = instalacaoCliEstado[item.id] || { estado: 'idle', detalhe: '' };
+
+    let rtLeftHtml = `<span>Runtime de chat</span><small>${esc(profile.installCmd ? `Instala a CLI oficial (${profile.installCmd})` : 'Instala a CLI oficial')}</small>`;
+    let rtRightHtml = `<button class="cfg-btn-primary" type="button" data-inst-go style="padding:5px 12px;font-size:12px">Instalar</button>`;
+
+    if (stInst.estado === 'instalando') {
+      rtLeftHtml = `<span>Runtime de chat</span><small style="display:inline-flex;align-items:center;gap:7px;color:#e4e4e7"><i class="spin-mini"></i> ${esc(stInst.detalhe || 'Instalando…')}</small>`;
+      rtRightHtml = `<button class="cfg-btn" type="button" data-inst-cancel style="padding:5px 12px;font-size:12px">Cancelar</button>`;
+    } else if (stInst.estado === 'cancelado' || stInst.estado === 'erro') {
+      const msg = stInst.estado === 'cancelado' ? 'Cancelado' : (stInst.detalhe || 'Erro na instalação');
+      rtLeftHtml = `<span>Runtime de chat</span><small style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:${stInst.estado === 'erro' ? '#f87171' : '#a1a1aa'}">${esc(msg)}</span><button type="button" class="ag-open-link" data-inst-retry style="color:#fafafa;text-decoration:underline;font-size:11.5px">Tentar novamente</button></small>`;
+      rtRightHtml = '';
+    }
+
+    const r = document.createElement('div');
+    r.className = 'cfg-row stack';
+    r.style.gap = '6px';
+    r.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap">
+        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px;cursor:pointer;min-width:200px;flex:1" data-cli-exp>
+          <span style="width:28px;height:28px;border-radius:7px;background:#16161a;border:1px solid rgba(255,255,255,0.06);display:grid;place-items:center;color:#71717a;flex-shrink:0">${icone('terminal', 14)}</span>
+          <div style="min-width:0">
+            <div class="cfg-row-title"><span>${esc(item.nome)}</span></div>
+            <div class="cfg-row-desc mono" data-cli-preview="${esc(item.id)}" style="font-size:11px">${esc(previewLine)}</div>
+          </div>
+        </div>
+        <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="seg-ctrl" data-cli-modo>
+            <button type="button" class="seg-btn ${pref.modo === 'chat' ? 'ativo' : ''}" data-m="chat" style="padding:3px 8px;font-size:11px">Chat</button>
+            <button type="button" class="seg-btn ${pref.modo === 'cli' ? 'ativo' : ''}" data-m="cli" style="padding:3px 8px;font-size:11px">CLI</button>
+          </div>
+          <label class="pill-switch"><input type="checkbox" disabled><i></i></label>
+          <div class="ag-cli-menu-wrap">
+            <button class="cfg-btn" type="button" data-cli-menu-btn style="padding:3px 7px;font-size:12px" aria-label="Opções">…</button>
+            ${menuAb ? `
+            <div class="ag-cli-menu">
+              <button type="button" class="disabled" disabled>Definir como padrão</button>
+              <button type="button" data-menu-instalar>Instalar</button>
+            </div>` : ''}
+          </div>
+          <button class="cfg-btn" type="button" data-cli-exp-btn style="padding:4px 7px" aria-label="Expandir">${icone(aberto ? 'chevronDown' : 'chevronRight', 13)}</button>
+        </div>
+      </div>
+      ${aberto ? `
+      <div class="ag-cli-expand">
+        <!-- 1. Runtime de chat (Instalar / Cancelar / Tentar novamente) -->
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl">${rtLeftHtml}</div>
+          <div class="ag-exp-ctrl">${rtRightHtml}</div>
+        </div>
+
+        <!-- 2. Permissões -->
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl"><span>Permissões</span></div>
+          <div class="ag-exp-ctrl" data-perm-slot></div>
+        </div>
+
+        <!-- 3. Comando -->
+        <div class="ag-exp-row stack">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div class="ag-exp-lbl"><span>Comando</span></div>
+            <input class="cfg-input mono-in" data-exp-cmd value="${esc(pref.comando)}" style="width:220px">
+          </div>
+          <small style="font-size:11px;color:var(--cfg-muted)">Se a CLI do ${esc(item.nome)} estiver instalada fora do PATH, informe o caminho completo do executável neste host.</small>
+        </div>
+      </div>` : ''}
+    `;
+
+    const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; cliMenuAbertoId = ''; permDdAbertoId = ''; renderizarClisDetectadas(); };
+    r.querySelector('[data-cli-exp]')?.addEventListener('click', toggleExp);
+    r.querySelector('[data-cli-exp-btn]')?.addEventListener('click', toggleExp);
+
+    r.querySelector('[data-cli-modo]')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-m]');
+      if (!b) return;
+      salvarPrefAgenteCli(item, { modo: b.dataset.m });
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-cli-menu-btn]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      permDdAbertoId = '';
+      cliMenuAbertoId = menuAb ? '' : item.id;
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-menu-instalar]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      iniciarInstalacaoCli(item);
     });
 
+    if (aberto) {
+      r.querySelector('[data-inst-go]')?.addEventListener('click', () => iniciarInstalacaoCli(item));
+      r.querySelector('[data-inst-retry]')?.addEventListener('click', () => iniciarInstalacaoCli(item));
+      r.querySelector('[data-inst-cancel]')?.addEventListener('click', () => {
+        enviar({ t: 'cancelarInstalacaoCli', id: item.id });
+      });
+      const pSlot = r.querySelector('[data-perm-slot]');
+      if (pSlot) {
+        pSlot.append(montarDropdownPermissoes({
+          id: item.id,
+          valor: pref.permissoes || 'herdar',
+          incluirHerdar: true,
+          permGlobal,
+          onSelect: val => {
+            salvarPrefAgenteCli(item, { permissoes: val });
+            renderizarClisDetectadas();
+          }
+        }));
+      }
+      r.querySelector('[data-exp-cmd]')?.addEventListener('change', e => {
+        salvarPrefAgenteCli(item, { comando: e.target.value.trim() || profile.bin });
+        enviar({ t: 'escanearClis' });
+      });
+    }
     return r;
   };
 
@@ -1989,7 +2096,7 @@ function renderizarClisDetectadas() {
   if (!instaladas.length) {
     boxInst.innerHTML = '<div class="cfg-row"><div class="cfg-row-desc">Nenhuma CLI de IA encontrada para o filtro atual.</div></div>';
   } else {
-    instaladas.forEach(item => boxInst.append(montarLinhaAgente(item)));
+    instaladas.forEach(item => boxInst.append(montarLinhaInstalado(item)));
   }
   grpIa.append(boxInst);
 
@@ -2002,7 +2109,7 @@ function renderizarClisDetectadas() {
 
     const boxDisp = document.createElement('div');
     boxDisp.className = 'cfg-group';
-    disponiveis.forEach(item => boxDisp.append(montarLinhaAgente(item)));
+    disponiveis.forEach(item => boxDisp.append(montarLinhaDisponivel(item)));
     grpIa.append(boxDisp);
   }
 
@@ -2026,9 +2133,18 @@ function renderizarClisDetectadas() {
 }
 
 document.addEventListener('click', () => {
-  if (cliMenuAbertoId || cliRuntimeMenuId) {
+  if (cliMenuAbertoId || permDdAbertoId) {
     cliMenuAbertoId = '';
-    cliRuntimeMenuId = '';
+    permDdAbertoId = '';
+    renderizarAgentesPrefsUI();
+    renderizarClisDetectadas();
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && (cliMenuAbertoId || permDdAbertoId)) {
+    cliMenuAbertoId = '';
+    permDdAbertoId = '';
+    renderizarAgentesPrefsUI();
     renderizarClisDetectadas();
   }
 });

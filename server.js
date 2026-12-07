@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.5.0';
+const VERSAO = 'v1.6.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -45,355 +45,301 @@ const DEFAULTS_FLUXOS = {
 const AGENT_PROFILES = {
   agy: {
     id: 'agy', nome: 'Antigravity', bin: 'agy', aliases: ['agy'],
-    installCmd: 'Instale o Antigravity e habilite agy no PATH',
-    descricao: 'Antigravity CLI com sessão local autenticada',
+    docsUrl: 'https://antigravity.google/docs',
+    installCmd: 'Instale o app Antigravity e habilite agy no PATH',
+    installSpec: null,
+    descricao: 'Antigravity CLI',
     promptFlag: ['-p'],
-    permissionFlags: {
-      ask: [],
-      approve_for_me: ['--mode', 'auto'],
-      full_access: ['--dangerously-skip-permissions'],
-      agent_own: []
-    },
-    supportsModel: true, modelFlag: '--model',
-    models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'claude-sonnet-4'],
-    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'google', label: 'Conta Google (login CLI)', loginCmd: 'agy login' },
-      { id: 'apikey', label: 'Chave de API', envVar: 'GEMINI_API_KEY' }
-    ]
+    permissionFlags: { ask: [], approve_for_me: ['--mode', 'auto'], full_access: ['--dangerously-skip-permissions'], agent_own: [] },
+    supportsModel: true, modelFlag: '--model', models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'claude-sonnet-4'],
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max']
   },
   claude: {
     id: 'claude', nome: 'Claude Code', bin: 'claude', aliases: ['claude'],
-    installCmd: 'npm i -g @anthropic-ai/claude-code',
+    docsUrl: 'https://docs.anthropic.com/en/docs/claude-code',
+    installCmd: 'npm install -g @anthropic-ai/claude-code',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@anthropic-ai/claude-code'] },
     descricao: 'Anthropic Claude Code CLI',
     promptFlag: ['-p'],
-    permissionFlags: {
-      ask: ['--permission-mode', 'default'],
-      approve_for_me: ['--permission-mode', 'acceptEdits'],
-      full_access: ['--dangerously-skip-permissions'],
-      agent_own: []
-    },
-    supportsModel: true, modelFlag: '--model',
-    models: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514', 'claude-3-5-haiku-latest'],
-    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'anthropic', label: 'Conta Anthropic (claude login)', loginCmd: 'claude login' },
-      { id: 'apikey', label: 'Chave de API', envVar: 'ANTHROPIC_API_KEY' }
-    ]
+    permissionFlags: { ask: ['--permission-mode', 'default'], approve_for_me: ['--permission-mode', 'acceptEdits'], full_access: ['--dangerously-skip-permissions'], agent_own: [] },
+    supportsModel: true, modelFlag: '--model', models: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514', 'claude-3-5-haiku-latest'],
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max']
   },
   codex: {
     id: 'codex', nome: 'OpenAI Codex', bin: 'codex', aliases: ['codex'],
-    installCmd: 'npm i -g @openai/codex',
+    docsUrl: 'https://github.com/openai/codex',
+    installCmd: 'npm install -g @openai/codex',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@openai/codex'] },
     descricao: 'OpenAI Codex CLI',
     promptFlag: ['exec'],
-    permissionFlags: {
-      ask: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'],
-      approve_for_me: ['--approve-for-me'],
-      full_access: ['--dangerously-bypass-approvals-and-sandbox'],
-      agent_own: []
-    },
-    supportsModel: true, modelFlag: '--model',
-    models: ['o3', 'o4-mini', 'gpt-4.1', 'gpt-5-codex'],
-    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'openai', label: 'Conta OpenAI (codex login)', loginCmd: 'codex login' },
-      { id: 'apikey', label: 'Chave de API', envVar: 'OPENAI_API_KEY' }
-    ]
+    permissionFlags: { ask: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], approve_for_me: ['--approve-for-me'], full_access: ['--dangerously-bypass-approvals-and-sandbox'], agent_own: [] },
+    supportsModel: true, modelFlag: '--model', models: ['o3', 'o4-mini', 'gpt-4.1', 'gpt-5-codex'],
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max']
   },
   gemini: {
     id: 'gemini', nome: 'Gemini CLI', bin: 'gemini', aliases: ['gemini'],
-    installCmd: 'npm i -g @google/gemini-cli',
+    docsUrl: 'https://github.com/google-gemini/gemini-cli',
+    installCmd: 'npm install -g @google/gemini-cli',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@google/gemini-cli'] },
     descricao: 'Google Gemini CLI',
     promptFlag: ['-p'],
-    permissionFlags: {
-      ask: ['--approval-mode=default'],
-      approve_for_me: ['--approval-mode=auto_edit'],
-      full_access: ['--approval-mode=yolo'],
-      agent_own: []
-    },
-    supportsModel: true, modelFlag: '-m',
-    models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'google', label: 'Conta Google (gemini)', loginCmd: 'gemini' },
-      { id: 'apikey', label: 'Chave de API', envVar: 'GEMINI_API_KEY' }
-    ]
+    permissionFlags: { ask: ['--approval-mode=default'], approve_for_me: ['--approval-mode=auto_edit'], full_access: ['--approval-mode=yolo'], agent_own: [] },
+    supportsModel: true, modelFlag: '-m', models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   copilot: {
     id: 'copilot', nome: 'GitHub Copilot', bin: 'copilot', aliases: ['copilot'],
+    docsUrl: 'https://docs.github.com/en/copilot',
     installCmd: 'brew install copilot-cli',
-    descricao: 'GitHub Copilot CLI oficial no terminal',
+    installSpec: { cmd: 'brew', args: ['install', 'copilot-cli'] },
+    descricao: 'GitHub Copilot CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: ['--yolo'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'github', label: 'Conta GitHub (copilot login)', loginCmd: 'copilot login' }
-    ]
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   kimi: {
     id: 'kimi', nome: 'Kimi', bin: 'kimi', aliases: ['kimi'],
+    docsUrl: 'https://github.com/MoonshotAI/kimi-cli',
     installCmd: 'brew install kimi-cli',
-    descricao: 'Kimi CLI para agentes de código',
+    installSpec: { cmd: 'brew', args: ['install', 'kimi-cli'] },
+    descricao: 'Kimi CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: ['--yolo'], full_access: ['--auto'], agent_own: [] },
-    supportsModel: true, modelFlag: '--model',
-    models: ['kimi-k2', 'kimi-k2-thinking'],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'apikey', label: 'Chave de API', envVar: 'MOONSHOT_API_KEY' }
-    ]
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   'cursor-agent': {
     id: 'cursor-agent', nome: 'Cursor CLI', bin: 'cursor-agent', aliases: ['agent', 'cursor-agent'],
+    docsUrl: 'https://docs.cursor.com/cli/overview',
     installCmd: 'curl https://cursor.com/install -fsS | bash',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@cursor/cli'] },
     descricao: 'Cursor Agent CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: ['--force', '--sandbox', 'enabled'], full_access: ['--force'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   grok: {
     id: 'grok', nome: 'Grok', bin: 'grok', aliases: ['grok'],
-    installCmd: 'npm i -g @vibe-kit/grok-cli',
-    descricao: 'Grok CLI para desenvolvimento',
+    docsUrl: 'https://github.com/superagent-ai/grok-cli',
+    installCmd: 'npm install -g @vibe-kit/grok-cli',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@vibe-kit/grok-cli'] },
+    descricao: 'Grok CLI',
     promptFlag: ['-p'],
-    permissionFlags: {
-      ask: ['--permission-mode', 'default'],
-      approve_for_me: ['--yolo'],
-      full_access: ['--permission-mode', 'bypassPermissions'],
-      agent_own: []
-    },
+    permissionFlags: { ask: ['--permission-mode', 'default'], approve_for_me: ['--yolo'], full_access: ['--permission-mode', 'bypassPermissions'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'apikey', label: 'Chave de API', envVar: 'XAI_API_KEY' }
-    ]
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max']
   },
   qwen: {
     id: 'qwen', nome: 'Qwen Code', bin: 'qwen', aliases: ['qwen'],
-    installCmd: 'npm i -g @qwen-code/qwen-code',
-    descricao: 'Qwen Code agent CLI',
+    docsUrl: 'https://github.com/QwenLM/qwen-code',
+    installCmd: 'npm install -g @qwen-code/qwen-code',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@qwen-code/qwen-code'] },
+    descricao: 'Qwen Code CLI',
     promptFlag: ['-p'],
-    permissionFlags: {
-      ask: ['--approval-mode', 'default'],
-      approve_for_me: ['--approval-mode', 'auto'],
-      full_access: ['--approval-mode', 'yolo'],
-      agent_own: []
-    },
-    supportsModel: true, modelFlag: '--model',
-    models: ['qwen3-coder-plus', 'qwen2.5-coder-32b'],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: [
-      { id: 'cli', label: 'CLI já autenticada no terminal' },
-      { id: 'apikey', label: 'Chave de API', envVar: 'DASHSCOPE_API_KEY' }
-    ]
+    permissionFlags: { ask: ['--approval-mode', 'default'], approve_for_me: ['--approval-mode', 'auto'], full_access: ['--approval-mode', 'yolo'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   vibe: {
     id: 'vibe', nome: 'Mistral Vibe', bin: 'vibe', aliases: ['vibe'],
+    docsUrl: 'https://github.com/mistralai/mistral-vibe',
     installCmd: 'pip install mistral-vibe',
-    descricao: 'Mistral Vibe coding CLI',
+    installSpec: { cmd: 'pip', args: ['install', 'mistral-vibe'] },
+    descricao: 'Mistral Vibe CLI',
     promptFlag: ['-p'],
-    permissionFlags: {
-      ask: ['--approval-policy', 'ask'],
-      approve_for_me: ['--approval-policy', 'smart-approve'],
-      full_access: ['--auto-approve'],
-      agent_own: []
-    },
+    permissionFlags: { ask: ['--approval-policy', 'ask'], approve_for_me: ['--approval-policy', 'smart-approve'], full_access: ['--auto-approve'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   aider: {
     id: 'aider', nome: 'Aider', bin: 'aider', aliases: ['aider'],
+    docsUrl: 'https://aider.chat/docs/',
     installCmd: 'pip install aider-chat',
-    descricao: 'Aider pair programming CLI',
+    installSpec: { cmd: 'pip', args: ['install', 'aider-chat'] },
+    descricao: 'Aider CLI',
     promptFlag: ['--message'],
-    permissionFlags: {
-      ask: [],
-      approve_for_me: ['--yes-always', '--no-suggest-shell-commands'],
-      full_access: ['--yes-always'],
-      agent_own: []
-    },
-    supportsModel: true, modelFlag: '--model',
-    models: ['sonnet', 'o3-mini', 'gemini/gemini-2.5-pro', 'deepseek'],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    permissionFlags: { ask: [], approve_for_me: ['--yes-always', '--no-suggest-shell-commands'], full_access: ['--yes-always'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   cline: {
     id: 'cline', nome: 'Cline', bin: 'cline', aliases: ['cline'],
-    installCmd: 'npm i -g cline',
-    descricao: 'Cline autonomous coding agent CLI',
+    docsUrl: 'https://docs.cline.bot',
+    installCmd: 'npm install -g cline',
+    installSpec: { cmd: 'npm', args: ['install', '-g', 'cline'] },
+    descricao: 'Cline CLI',
     promptFlag: ['-p'],
-    permissionFlags: {
-      ask: ['--auto-approve', 'false'],
-      approve_for_me: [],
-      full_access: ['--auto-approve', 'true'],
-      agent_own: []
-    },
-    supportsModel: true, modelFlag: '--model',
-    models: ['claude-sonnet-4', 'gpt-4.1', 'gemini-2.5-pro'],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    permissionFlags: { ask: ['--auto-approve', 'false'], approve_for_me: [], full_access: ['--auto-approve', 'true'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   opencode: {
     id: 'opencode', nome: 'OpenCode', bin: 'opencode', aliases: ['opencode'],
-    installCmd: 'curl -fsSL https://opencode.ai/install | bash',
-    descricao: 'OpenCode CLI open-source',
+    docsUrl: 'https://opencode.ai/docs',
+    installCmd: 'npm install -g opencode-ai',
+    installSpec: { cmd: 'npm', args: ['install', '-g', 'opencode-ai'] },
+    descricao: 'OpenCode CLI',
     promptFlag: ['run'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: ['--yolo'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   amp: {
     id: 'amp', nome: 'Amp', bin: 'amp', aliases: ['amp'],
-    installCmd: 'npm i -g @sourcegraph/amp',
-    descricao: 'Sourcegraph Amp coding agent',
+    docsUrl: 'https://ampcode.com/manual',
+    installCmd: 'npm install -g @sourcegraph/amp',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@sourcegraph/amp'] },
+    descricao: 'Amp CLI',
     promptFlag: ['-x'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: ['--dangerously-allow-all'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   droid: {
     id: 'droid', nome: 'Factory Droid', bin: 'droid', aliases: ['droid'],
-    installCmd: 'curl -fsSL https://app.factory.ai/cli | sh',
-    descricao: 'Factory Droid coding CLI',
+    docsUrl: 'https://docs.factory.ai/cli',
+    installCmd: 'npm install -g @factory-ai/droid',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@factory-ai/droid'] },
+    descricao: 'Factory Droid CLI',
     promptFlag: ['exec'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: ['--skip-permissions-unsafe'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   'kiro-cli': {
     id: 'kiro-cli', nome: 'Kiro', bin: 'kiro-cli', aliases: ['kiro-cli', 'kiro'],
+    docsUrl: 'https://kiro.dev/docs/cli/',
     installCmd: 'brew install kiro-cli',
-    descricao: 'Kiro CLI coding agent',
+    installSpec: { cmd: 'brew', args: ['install', 'kiro-cli'] },
+    descricao: 'Kiro CLI',
     promptFlag: ['chat'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: ['chat', '--trust-all-tools'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   hermes: {
     id: 'hermes', nome: 'Hermes', bin: 'hermes', aliases: ['hermes'],
+    docsUrl: 'https://github.com/NousResearch/hermes-agent',
     installCmd: 'pip install hermes-agent',
-    descricao: 'Hermes agent CLI',
+    installSpec: { cmd: 'pip', args: ['install', 'hermes-agent'] },
+    descricao: 'Hermes CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: ['--yolo'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   mimo: {
     id: 'mimo', nome: 'MiMo Code', bin: 'mimo', aliases: ['mimo'],
-    installCmd: 'npm i -g mimo-code',
+    docsUrl: 'https://github.com/XiaomiMiMo/mimo-code',
+    installCmd: 'npm install -g mimo-code',
+    installSpec: { cmd: 'npm', args: ['install', '-g', 'mimo-code'] },
     descricao: 'MiMo Code CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: ['--dangerously-skip-permissions'], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   goose: {
     id: 'goose', nome: 'Goose', bin: 'goose', aliases: ['goose'],
+    docsUrl: 'https://block.github.io/goose/',
     installCmd: 'brew install block-goose-cli',
-    descricao: 'Block Goose autonomous agent CLI',
+    installSpec: { cmd: 'brew', args: ['install', 'block-goose-cli'] },
+    descricao: 'Goose CLI',
     promptFlag: ['run', '-t'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     permissionEnv: { full_access: { GOOSE_MODE: 'auto' } },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   ollama: {
     id: 'ollama', nome: 'Ollama', bin: 'ollama', aliases: ['ollama'],
+    docsUrl: 'https://ollama.com/download',
     installCmd: 'brew install ollama',
-    descricao: 'Runtime local de modelos abertos',
+    installSpec: { cmd: 'brew', args: ['install', 'ollama'] },
+    descricao: 'Ollama Local',
     promptFlag: ['run', 'qwen2.5-coder:7b'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
-    supportsModel: true, modelFlag: '', models: ['qwen2.5-coder:7b', 'deepseek-coder-v2', 'llama3.3'],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   cn: {
     id: 'cn', nome: 'Continue', bin: 'cn', aliases: ['cn'],
-    installCmd: 'npm i -g @continuedev/cli',
-    descricao: 'Continue open-source coding CLI',
+    docsUrl: 'https://docs.continue.dev/cli',
+    installCmd: 'npm install -g @continuedev/cli',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@continuedev/cli'] },
+    descricao: 'Continue CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   qodercli: {
     id: 'qodercli', nome: 'Qoder CLI', bin: 'qodercli', aliases: ['qodercli'],
-    installCmd: 'npm i -g @qoder-ai/cli',
-    descricao: 'Qoder engineering CLI',
+    docsUrl: 'https://qoder.com/docs',
+    installCmd: 'npm install -g @qoder-ai/cli',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@qoder-ai/cli'] },
+    descricao: 'Qoder CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   kilo: {
     id: 'kilo', nome: 'Kilo', bin: 'kilo', aliases: ['kilo'],
-    installCmd: 'npm i -g @kilocode/cli',
-    descricao: 'Kilo Code CLI',
+    docsUrl: 'https://kilocode.ai/docs',
+    installCmd: 'npm install -g @kilocode/cli',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@kilocode/cli'] },
+    descricao: 'Kilo CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   trae: {
     id: 'trae', nome: 'Trae', bin: 'trae', aliases: ['trae'],
+    docsUrl: 'https://github.com/bytedance/trae-agent',
     installCmd: 'pip install trae-agent',
+    installSpec: { cmd: 'pip', args: ['install', 'trae-agent'] },
     descricao: 'Trae Agent CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   codebuff: {
     id: 'codebuff', nome: 'CodeBuff', bin: 'codebuff', aliases: ['codebuff'],
-    installCmd: 'npm i -g codebuff',
-    descricao: 'CodeBuff multi-file agent CLI',
+    docsUrl: 'https://www.codebuff.com/docs',
+    installCmd: 'npm install -g codebuff',
+    installSpec: { cmd: 'npm', args: ['install', '-g', 'codebuff'] },
+    descricao: 'CodeBuff CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   roo: {
     id: 'roo', nome: 'Roo Code', bin: 'roo', aliases: ['roo'],
-    installCmd: 'npm i -g @roocode/cli',
+    docsUrl: 'https://docs.roocode.com',
+    installCmd: 'npm install -g @roocode/cli',
+    installSpec: { cmd: 'npm', args: ['install', '-g', '@roocode/cli'] },
     descricao: 'Roo Code CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   },
   deepseek: {
     id: 'deepseek', nome: 'DeepSeek', bin: 'deepseek', aliases: ['deepseek'],
-    installCmd: 'npm i -g deepseek-cli',
-    descricao: 'DeepSeek coding CLI',
+    docsUrl: 'https://api-docs.deepseek.com',
+    installCmd: 'npm install -g deepseek-cli',
+    installSpec: { cmd: 'npm', args: ['install', '-g', 'deepseek-cli'] },
+    descricao: 'DeepSeek CLI',
     promptFlag: ['-p'],
     permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
     supportsModel: false, modelFlag: '', models: [],
-    supportsEffort: false, effortFlag: '', efforts: [],
-    authMethods: []
+    supportsEffort: false, effortFlag: '', efforts: []
   }
 };
 
@@ -991,7 +937,7 @@ function buscarSessoesCidade(termo) {
 
 const CONTAS = {};
 const PROJETOS = new Map(); // projId -> runtime isolado
-const clients = new Set(), filhos = new Set(), pend = new Map();
+const clients = new Set(), filhos = new Set(), pend = new Map(), instalacoesAtivas = new Map();
 let revSeq = 0, clisDetectadas = [];
 
 class Limite extends Error {
@@ -2509,6 +2455,64 @@ wss.on('connection', ws => {
       } catch (err) {
         clearTimeout(tmr);
         ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: d.provedor, ok: false, ms: Date.now() - ini, detalhe: err.message }));
+      }
+    } else if (d.t === 'instalarAgenteCli' && typeof d.id === 'string') {
+      const id = String(d.id);
+      const profile = AGENT_PROFILES[id];
+      if (!profile) return;
+      if (instalacoesAtivas.has(id)) return;
+      if (!profile.installSpec) {
+        send({ t: 'statusInstalacaoCli', id, estado: 'erro', detalhe: profile.installCmd || 'Instalação manual necessária.' });
+        return;
+      }
+      const bin = procurarBinarioNoSistema(profile.installSpec.cmd);
+      if (!bin) {
+        send({ t: 'statusInstalacaoCli', id, estado: 'erro', detalhe: `Gerenciador "${profile.installSpec.cmd}" não encontrado no PATH.` });
+        return;
+      }
+      send({ t: 'statusInstalacaoCli', id, estado: 'instalando', detalhe: `Instalando ${profile.nome}…` });
+      try {
+        const proc = spawn(bin, profile.installSpec.args, { cwd: ROOT, shell: false, env: montarEnvCli() });
+        const rec = { proc, cancelado: false };
+        instalacoesAtivas.set(id, rec);
+        filhos.add(proc);
+        let out = '', err = '';
+        proc.stdout.on('data', chunk => { out += chunk.toString(); });
+        proc.stderr.on('data', chunk => { err += chunk.toString(); });
+        proc.on('error', e => {
+          instalacoesAtivas.delete(id);
+          filhos.delete(proc);
+          if (rec.cancelado) send({ t: 'statusInstalacaoCli', id, estado: 'cancelado', detalhe: 'Cancelado' });
+          else send({ t: 'statusInstalacaoCli', id, estado: 'erro', detalhe: e.message });
+        });
+        proc.on('close', async (code, signal) => {
+          instalacoesAtivas.delete(id);
+          filhos.delete(proc);
+          if (rec.cancelado || signal) {
+            send({ t: 'statusInstalacaoCli', id, estado: 'cancelado', detalhe: 'Cancelado' });
+            return;
+          }
+          if (code === 0) {
+            await escanearClisSistema();
+            snap();
+            send({ t: 'statusInstalacaoCli', id, estado: 'concluido', detalhe: 'Instalado' });
+          } else {
+            const ultLinha = (err || out || '').trim().split(/\r?\n/).filter(Boolean).pop() || `Falha na instalação (código ${code})`;
+            send({ t: 'statusInstalacaoCli', id, estado: 'erro', detalhe: ultLinha.slice(0, 140) });
+          }
+        });
+      } catch (e) {
+        instalacoesAtivas.delete(id);
+        send({ t: 'statusInstalacaoCli', id, estado: 'erro', detalhe: e.message });
+      }
+    } else if (d.t === 'cancelarInstalacaoCli' && typeof d.id === 'string') {
+      const id = String(d.id);
+      const rec = instalacoesAtivas.get(id);
+      if (rec) {
+        rec.cancelado = true;
+        try { rec.proc.kill('SIGTERM'); } catch {}
+        instalacoesAtivas.delete(id);
+        send({ t: 'statusInstalacaoCli', id, estado: 'cancelado', detalhe: 'Cancelado' });
       }
     } else if (d.t === 'escanearClis') {
       const l = await escanearClisSistema();
