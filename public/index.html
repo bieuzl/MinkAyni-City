@@ -27,7 +27,7 @@
         <div class="brand-title">MinkAyni</div>
         <div class="brand-sub">
           <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v1.3.0</span>
+          <span id="ver" class="mono">v1.4.0</span>
         </div>
       </div>
     </div>
@@ -219,7 +219,7 @@
           </button>
           <button class="cfg-nav-item" data-pane="pane-motores" type="button">
             <span data-ico="terminal" data-sz="15"></span>
-            <span class="nav-lbl">Motores IA</span>
+            <span class="nav-lbl">Agentes</span>
             <span class="cfg-nav-count" id="nav-cli-count">0</span>
           </button>
           <button class="cfg-nav-item" data-pane="pane-orquestracao" type="button">
@@ -232,7 +232,7 @@
           </button>
           <button class="cfg-nav-item" data-pane="pane-mcps" type="button">
             <span data-ico="plug" data-sz="15"></span>
-            <span class="nav-lbl">MCPs</span>
+            <span class="nav-lbl">Integrações</span>
             <span class="cfg-nav-count" id="nav-mcp-count" style="display:none"></span>
           </button>
 
@@ -264,11 +264,6 @@
           <button class="cfg-nav-item" data-pane="pane-fut-rotinas" type="button">
             <span data-ico="clock" data-sz="15"></span>
             <span class="nav-lbl">Rotinas Agendadas</span>
-            <span class="badge-breve">EM BREVE</span>
-          </button>
-          <button class="cfg-nav-item" data-pane="pane-fut-integracoes" type="button">
-            <span data-ico="globe" data-sz="15"></span>
-            <span class="nav-lbl">Integrações</span>
             <span class="badge-breve">EM BREVE</span>
           </button>
           <button class="cfg-nav-item" data-pane="pane-fut-mensageiros" type="button">
@@ -362,45 +357,144 @@
               </div>
             </div>
 
-            <!-- PANE 2: MOTORES IA (2 sub-abas limpas: Contas e Motores | Limites e Proteção) -->
-            <div class="cfg-pane" id="pane-motores" data-titulo="Motores IA">
-              <div class="cfg-pane-banner-busca">Motores IA</div>
+            <!-- PANE 2: AGENTES (Catálogo 24+ CLIs + Contas API + Ambiente Local | Limites e Proteção) -->
+            <div class="cfg-pane" id="pane-motores" data-titulo="Agentes">
+              <div class="cfg-pane-banner-busca">Agentes</div>
               <div class="cfg-page-head">
                 <div>
-                  <h2>Motores IA</h2>
-                  <p>Conecte 1, 2, 3, 4 ou mais contas de IA, inspecione CLIs instaladas e defina a política global de proteção de cota.</p>
+                  <h2>Agentes</h2>
+                  <p>Escolha como abrir agentes, gerencie CLIs instaladas, chaves de API e preferências do ambiente local.</p>
                 </div>
-                <button class="cfg-btn-primary" id="btn-nova-conta" type="button"><span data-ico="plus" data-sz="13"></span> Adicionar conta</button>
+                <button class="cfg-btn-primary" id="btn-nova-conta" type="button"><span data-ico="plus" data-sz="13"></span> Adicionar conta via API Key</button>
               </div>
 
               <div class="cfg-subtabs" data-subtabs="motores">
-                <button type="button" class="cfg-subtab ativa" data-sub="sub-mot-contas">Contas e Motores</button>
+                <button type="button" class="cfg-subtab ativa" data-sub="sub-mot-contas">Agentes & Catálogo</button>
                 <button type="button" class="cfg-subtab" data-sub="sub-mot-cota">Limites e Proteção</button>
               </div>
 
-              <!-- Sub-aba 1: Contas e Motores -->
+              <!-- Sub-aba 1: Agentes & Catálogo -->
               <div class="cfg-subpane ativa" id="sub-mot-contas">
-                <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Contas de IA configuradas (<span id="cli-contas-qtd">2</span>)</h3></div>
-                  <div id="cfg-lista-contas"></div>
-                </div>
-
+                <!-- 1. Abrir agentes como -->
                 <div class="cfg-sec-wrap">
                   <div class="cfg-sec-head">
-                    <h3 class="cfg-sec-title">CLIs de IA</h3>
-                    <button class="cfg-btn" id="btn-rescan-clis" type="button"><span data-ico="refresh" data-sz="13"></span> Re-escanear</button>
+                    <h3 class="cfg-sec-title">Abrir agentes como</h3>
+                    <button class="ag-open-link" id="btn-ag-scroll-cat" type="button">Escolher por agente <span data-ico="chevronRight" data-sz="12"></span></button>
+                  </div>
+                  <div class="ag-open-grid" id="ag-open-mode-grid">
+                    <button type="button" class="ag-open-card ativo" data-abrir-como="chat">
+                      <div class="ag-open-preview" aria-hidden="true">
+                        <div class="ag-prev-bubble user"></div>
+                        <div class="ag-prev-bubble"></div>
+                        <div class="ag-prev-bubble sm"></div>
+                      </div>
+                      <div class="ag-open-head">
+                        <b>Chat</b>
+                        <span class="st-tag" data-open-tag="chat">Selecionado</span>
+                      </div>
+                      <small>Mensagens formatadas, recursos visuais e imagens</small>
+                    </button>
+                    <button type="button" class="ag-open-card" data-abrir-como="terminal">
+                      <div class="ag-open-preview" aria-hidden="true">
+                        <div class="ag-prev-term-line"><b>$</b> agy -p --mode accept-edits</div>
+                        <div class="ag-prev-term-line">› analisando workspace local…</div>
+                        <div class="ag-prev-term-line">✓ 2 arquivos atualizados</div>
+                      </div>
+                      <div class="ag-open-head">
+                        <b>Terminal</b>
+                        <span class="st-tag" data-open-tag="terminal" style="display:none">Selecionado</span>
+                      </div>
+                      <small>A CLI própria de cada agente</small>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 2. Novos agentes (Padrão Global) -->
+                <div class="cfg-sec-wrap">
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Novos agentes</h3></div>
+                  <div class="cfg-group">
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Permissões</div>
+                        <div class="cfg-row-desc">Nível padrão de autonomia aplicado ao iniciar novos agentes de código.</div>
+                      </div>
+                      <div class="cfg-row-ctrl">
+                        <select class="cfg-select" id="ag-perm-padrao">
+                          <option value="full">Acesso total</option>
+                          <option value="ask" selected>Pedir aprovação</option>
+                          <option value="readonly">Somente leitura</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 3. Catálogo Amplo de Agentes (24+ CLIs) -->
+                <div class="cfg-sec-wrap" id="sec-cat-agentes">
+                  <div class="cfg-sec-head">
+                    <h3 class="cfg-sec-title">Catálogo de Agentes (CLIs)</h3>
+                    <div style="display:flex;gap:8px;align-items:center">
+                      <input class="cfg-input" id="inp-filtro-clis" style="width:190px" placeholder="Filtrar agentes…">
+                      <button class="cfg-btn" id="btn-rescan-clis" type="button"><span data-ico="refresh" data-sz="13"></span> Re-escanear</button>
+                    </div>
                   </div>
                   <div id="cli-ia-group"></div>
                 </div>
 
+                <!-- 4. Contas conectadas (API Key & CLIs ativas) -->
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Ambiente do Sistema (informativo)</h3></div>
-                  <div class="cfg-group" id="cli-sys-group"></div>
+                  <div class="cfg-sec-head">
+                    <h3 class="cfg-sec-title">Contas configuradas (<span id="cli-contas-qtd">0</span>)</h3>
+                    <button class="cfg-btn" id="btn-nova-conta-api" type="button"><span data-ico="key" data-sz="12"></span> Adicionar conta via API Key</button>
+                  </div>
+                  <div id="cfg-lista-contas"></div>
                 </div>
 
+                <!-- 5. Ambiente Local -->
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Resolução de PATH (macOS / Linux / Windows)</h3></div>
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Ambiente Local</h3></div>
                   <div class="cfg-group">
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Hooks de status do agente</div>
+                        <div class="cfg-row-desc">Exibe em tempo real quando cada agente está trabalhando, esperando aprovação ou concluído.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="ag-env-hooks" checked><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Confiar automaticamente na pasta do projeto ao iniciar agente</div>
+                        <div class="cfg-row-desc">Aprova o diretório de trabalho atual sem prompts extras de confiança da CLI.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="ag-env-trust" checked><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Gerar títulos de sessão automaticamente</div>
+                        <div class="cfg-row-desc">Resume o primeiro pedido em um título curto para o histórico e abas de sessão.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="ag-env-titulos" checked><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Manter o computador ativo (Keep-Awake)</div>
+                        <div class="cfg-row-desc">Evita suspensão do sistema durante sessões longas de agentes.</div>
+                      </div>
+                      <div class="cfg-row-ctrl">
+                        <div class="seg-ctrl" id="seg-ag-keepawake" role="radiogroup">
+                          <button type="button" class="seg-btn" data-val="ativado">Ativado</button>
+                          <button type="button" class="seg-btn ativo" data-val="agente">Agente</button>
+                          <button type="button" class="seg-btn" data-val="desativado">Desativado</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Cronômetro de Cache de Prompt</div>
+                        <div class="cfg-row-desc">Exibe contador regressivo de validade do cache quando um agente fica inativo.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="ag-env-cache-timer"><i></i></label></div>
+                    </div>
                     <div class="cfg-row">
                       <div class="cfg-row-info">
                         <div class="cfg-row-title">Diretórios extras no PATH</div>
@@ -411,6 +505,11 @@
                       </div>
                     </div>
                   </div>
+                </div>
+
+                <div class="cfg-sec-wrap">
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Ferramentas do Sistema (informativo)</h3></div>
+                  <div class="cfg-group" id="cli-sys-group"></div>
                 </div>
               </div>
 
@@ -661,25 +760,45 @@
               </div>
             </div>
 
-            <!-- PANE 5: MCPs -->
-            <div class="cfg-pane" id="pane-mcps" data-titulo="MCPs">
-              <div class="cfg-pane-banner-busca">MCPs</div>
+            <!-- PANE 5: INTEGRAÇÕES (Provedores de Código & Revisão + Servidores MCP) -->
+            <div class="cfg-pane" id="pane-mcps" data-titulo="Integrações">
+              <div class="cfg-pane-banner-busca">Integrações</div>
               <div class="cfg-page-head">
                 <div>
-                  <h2>MCPs</h2>
-                  <p>Servidores Model Context Protocol persistidos no config.json, exportados em .minkayni/mcps.json e injetados nos agentes compatíveis.</p>
+                  <h2>Integrações</h2>
+                  <p>Conecte provedores de código, rastreadores de issues e servidores MCP locais para dar contexto real aos seus agentes.</p>
                 </div>
-                <button class="cfg-btn-primary" id="btn-novo-mcp" type="button"><span data-ico="plus" data-sz="13"></span> MCP personalizado</button>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <button class="cfg-btn" id="btn-integ-recheck" type="button"><span data-ico="refresh" data-sz="13"></span> Verificar novamente</button>
+                  <button class="cfg-btn-primary" id="btn-novo-mcp" type="button"><span data-ico="plus" data-sz="13"></span> MCP personalizado</button>
+                </div>
               </div>
 
-              <div class="cfg-sec-wrap">
-                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Ativos no sistema (<span id="mcp-ativos-qtd">0</span>)</h3></div>
-                <div class="mcp-list" id="mcp-lista-box"></div>
+              <div class="cfg-subtabs" id="integ-subtabs">
+                <button type="button" class="cfg-subtab ativa" data-integ-tab="todas">Todas</button>
+                <button type="button" class="cfg-subtab" data-integ-tab="provedores">Provedores & Git</button>
+                <button type="button" class="cfg-subtab" data-integ-tab="mcps">Servidores MCP</button>
               </div>
 
-              <div class="cfg-sec-wrap">
-                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Catálogo disponível para ativar</h3></div>
-                <div class="mcp-list" id="mcp-catalogo-box"></div>
+              <!-- Seção 1: Provedores de Código & Revisão -->
+              <div id="sec-int-prov">
+                <div class="cfg-sec-wrap">
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Provedores de Código & Revisão</h3></div>
+                  <div class="cfg-group" id="integ-provedores-box"></div>
+                </div>
+              </div>
+
+              <!-- Seção 2: Servidores MCP -->
+              <div id="sec-int-mcp">
+                <div class="cfg-sec-wrap">
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Servidores MCP ativos (<span id="mcp-ativos-qtd">0</span>)</h3></div>
+                  <div class="mcp-list" id="mcp-lista-box"></div>
+                </div>
+
+                <div class="cfg-sec-wrap">
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Catálogo MCP pronto para ativar</h3></div>
+                  <div class="mcp-list" id="mcp-catalogo-box"></div>
+                </div>
               </div>
             </div>
 
@@ -1242,7 +1361,7 @@
                   <div class="cfg-group">
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">MinkAyni City <span class="st-tag mono" id="sobre-versao-lbl">v1.3.0</span></div>
+                        <div class="cfg-row-title">MinkAyni City <span class="st-tag mono" id="sobre-versao-lbl">v1.4.0</span></div>
                         <div class="cfg-row-desc" id="sobre-status-txt">Orquestrador local multi-agente com execução 100% em disco e loopback (127.0.0.1).</div>
                       </div>
                       <div class="cfg-row-ctrl">
@@ -1254,7 +1373,7 @@
               </div>
             </div>
 
-            <!-- PRÓXIMAS VERSÕES: 5 PÁGINAS MONOCROMÁTICAS DEDICADAS -->
+            <!-- PRÓXIMAS VERSÕES: 4 PÁGINAS MONOCROMÁTICAS DEDICADAS -->
             <div class="cfg-pane" id="pane-fut-rotinas" data-titulo="Rotinas Agendadas">
               <div class="cfg-pane-banner-busca">Rotinas Agendadas</div>
               <div class="cfg-page-head">
@@ -1286,42 +1405,6 @@
                       <div class="cfg-row-desc">Consolida o progresso de todos os quarteirões ao final do expediente.</div>
                     </div>
                     <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" disabled><i></i></label></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="cfg-pane" id="pane-fut-integracoes" data-titulo="Integrações">
-              <div class="cfg-pane-banner-busca">Integrações</div>
-              <div class="cfg-page-head">
-                <div>
-                  <h2>Integrações <span class="badge-breve">EM BREVE</span></h2>
-                  <p>Sincronize issues, pull requests e ciclos de trabalho diretamente com os projetos da cidade.</p>
-                </div>
-              </div>
-              <div class="cfg-sec-wrap">
-                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Plataformas de Engenharia</h3></div>
-                <div class="cfg-group">
-                  <div class="cfg-row">
-                    <div class="cfg-row-info">
-                      <div class="cfg-row-title">GitHub Issues & Pull Requests</div>
-                      <div class="cfg-row-desc">Importa issues atribuídas como pedidos e abre PRs automáticos ao concluir entregas.</div>
-                    </div>
-                    <div class="cfg-row-ctrl"><button class="cfg-btn" type="button" disabled>Conectar</button></div>
-                  </div>
-                  <div class="cfg-row">
-                    <div class="cfg-row-info">
-                      <div class="cfg-row-title">Linear</div>
-                      <div class="cfg-row-desc">Sincronização bidirecional de ciclos, prioridades e status de tarefas.</div>
-                    </div>
-                    <div class="cfg-row-ctrl"><button class="cfg-btn" type="button" disabled>Conectar</button></div>
-                  </div>
-                  <div class="cfg-row">
-                    <div class="cfg-row-info">
-                      <div class="cfg-row-title">Jira</div>
-                      <div class="cfg-row-desc">Vincula épicos e sprints de equipe diretamente aos edifícios locais.</div>
-                    </div>
-                    <div class="cfg-row-ctrl"><button class="cfg-btn" type="button" disabled>Conectar</button></div>
                   </div>
                 </div>
               </div>
@@ -1847,6 +1930,30 @@
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
         <button class="cfg-btn" id="btn-prompt-full-copiar" type="button"><span data-ico="copy" data-sz="13"></span> Copiar</button>
         <button class="cfg-btn-primary" id="btn-prompt-full-aplicar" type="button"><span data-ico="check" data-sz="13"></span> Aplicar e fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Universal de Conexão de Integrações -->
+  <div class="modal-bg" id="modal-integracao" role="dialog" aria-modal="true" aria-labelledby="integ-modal-title">
+    <div class="modal-card" style="max-width:480px">
+      <div class="modal-head">
+        <h3 id="integ-modal-title"><span data-ico="plug" data-sz="15"></span> Conectar Integração</h3>
+        <button class="cfg-close-btn" data-close="modal-integracao" type="button" aria-label="Fechar"><span data-ico="close" data-sz="14"></span></button>
+      </div>
+      <p id="integ-modal-sub" style="color:var(--cfg-sub);margin:0 0 12px;font-size:12.5px;line-height:1.45"></p>
+      <div class="modal-auth-tabs" id="integ-auth-tabs" style="display:none"></div>
+      <div id="integ-modal-fields" style="display:flex;flex-direction:column;gap:11px;margin-bottom:14px"></div>
+      <div id="integ-modal-teste-res" style="font-size:12px;margin-bottom:12px;display:none"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px">
+          <button class="cfg-btn" id="btn-integ-testar" type="button">Testar conexão</button>
+          <button class="cfg-btn ghost-danger" id="btn-integ-desconectar" type="button" style="display:none">Desconectar</button>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="cfg-btn" data-close="modal-integracao" type="button">Cancelar</button>
+          <button class="cfg-btn-primary" id="btn-integ-salvar" type="button">Salvar e conectar</button>
+        </div>
       </div>
     </div>
   </div>

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.3.0';
+const VERSAO = 'v1.4.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -41,14 +41,29 @@ const DEFAULTS_FLUXOS = {
 
 const DEFAULTS_PERFIS_CLI = {
   agy: { comando: 'agy', args: ['-p', '--mode', 'accept-edits'], modoPermissao: 'accept-edits', descricao: 'Antigravity / Gemini CLI com sessão local autenticada' },
-  gemini: { comando: 'gemini', args: ['-p', '--approval-mode', 'auto_edit'], modoPermissao: 'auto_edit', descricao: 'Google Gemini CLI headless' },
   claude: { comando: 'claude', args: ['-p', '--permission-mode', 'acceptEdits'], modoPermissao: 'acceptEdits', descricao: 'Anthropic Claude Code headless' },
   codex: { comando: 'codex', args: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], modoPermissao: 'workspace-write', descricao: 'OpenAI Codex CLI não-interativo' },
+  gemini: { comando: 'gemini', args: ['-p', '--approval-mode', 'auto_edit'], modoPermissao: 'auto_edit', descricao: 'Google Gemini CLI headless' },
   copilot: { comando: 'copilot', args: ['-p'], modoPermissao: 'padrao', descricao: 'GitHub Copilot CLI não-interativo' },
   kimi: { comando: 'kimi', args: ['-p'], modoPermissao: 'padrao', descricao: 'Kimi CLI não-interativo' },
+  'cursor-agent': { comando: 'cursor-agent', args: ['-p'], modoPermissao: 'padrao', descricao: 'Cursor CLI headless' },
   aider: { comando: 'aider', args: ['--yes-always', '--no-pretty', '--message'], modoPermissao: 'yes-always', descricao: 'Aider pair programming CLI' },
+  ollama: { comando: 'ollama', args: ['run', 'qwen2.5-coder:7b'], modoPermissao: 'padrao', descricao: 'Runtime local de modelos abertos' },
   opencode: { comando: 'opencode', args: ['run'], modoPermissao: 'padrao', descricao: 'OpenCode CLI' },
-  grok: { comando: 'grok', args: ['-p'], modoPermissao: 'padrao', descricao: 'Grok CLI' }
+  grok: { comando: 'grok', args: ['-p'], modoPermissao: 'padrao', descricao: 'Grok CLI' },
+  cline: { comando: 'cline', args: ['-y'], modoPermissao: 'padrao', descricao: 'Cline autonomous coding CLI' },
+  cn: { comando: 'cn', args: ['-p'], modoPermissao: 'padrao', descricao: 'Continue CLI' },
+  qodercli: { comando: 'qodercli', args: ['-p'], modoPermissao: 'padrao', descricao: 'Qoder CLI' },
+  qwen: { comando: 'qwen', args: ['-p'], modoPermissao: 'padrao', descricao: 'Qwen Code CLI' },
+  vibe: { comando: 'vibe', args: ['-p'], modoPermissao: 'padrao', descricao: 'Mistral Vibe CLI' },
+  kilo: { comando: 'kilo', args: ['-p'], modoPermissao: 'padrao', descricao: 'Kilo Code CLI' },
+  amp: { comando: 'amp', args: ['-x'], modoPermissao: 'padrao', descricao: 'Sourcegraph Amp CLI' },
+  trae: { comando: 'trae', args: ['-p'], modoPermissao: 'padrao', descricao: 'Trae Agent CLI' },
+  codebuff: { comando: 'codebuff', args: ['-p'], modoPermissao: 'padrao', descricao: 'CodeBuff CLI' },
+  roo: { comando: 'roo', args: ['-p'], modoPermissao: 'padrao', descricao: 'Roo Code CLI' },
+  droid: { comando: 'droid', args: ['exec'], modoPermissao: 'padrao', descricao: 'Factory Droid CLI' },
+  deepseek: { comando: 'deepseek', args: ['-p'], modoPermissao: 'padrao', descricao: 'DeepSeek CLI' },
+  hermes: { comando: 'hermes', args: ['-p'], modoPermissao: 'padrao', descricao: 'Hermes CLI' }
 };
 
 const EDITORES_VALIDOS = new Set(['vscode', 'cursor', 'zed', 'finder', 'terminal']);
@@ -68,18 +83,33 @@ const DIRETRIZES_SETOR = {
 const MOTORES_SISTEMA_BLOQUEADOS = new Set(['git', 'gh', 'node', 'code', 'cursor', 'zed']);
 
 const CATALOGO_CLIS = [
-  { id: 'agy', nome: 'Antigravity (Gemini)', comando: 'agy', categoria: 'agente-cli', installCmd: 'Instale o app Antigravity e habilite o comando agy no PATH', presetArgs: ['-p', '--mode', 'accept-edits'], descricao: 'Antigravity / Gemini CLI com sessão local autenticada' },
-  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', installCmd: 'npm i -g @google/gemini-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
+  { id: 'agy', nome: 'Antigravity', comando: 'agy', categoria: 'agente-cli', installCmd: 'Instale o app Antigravity e habilite agy no PATH', presetArgs: ['-p', '--mode', 'accept-edits'], descricao: 'Antigravity / Gemini CLI com sessão local autenticada' },
   { id: 'claude', nome: 'Claude Code', comando: 'claude', categoria: 'agente-cli', installCmd: 'npm i -g @anthropic-ai/claude-code', presetArgs: ['-p', '--permission-mode', 'acceptEdits'], descricao: 'Anthropic Claude Code headless' },
   { id: 'codex', nome: 'OpenAI Codex', comando: 'codex', categoria: 'agente-cli', installCmd: 'npm i -g @openai/codex', presetArgs: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], descricao: 'OpenAI Codex CLI não-interativo' },
-  { id: 'copilot', nome: 'GitHub Copilot CLI', comando: 'copilot', categoria: 'agente-cli', installCmd: 'brew install copilot-cli', presetArgs: ['-p'], descricao: 'GitHub Copilot CLI oficial no terminal' },
-  { id: 'kimi', nome: 'Kimi CLI', comando: 'kimi', categoria: 'agente-cli', installCmd: 'brew install kimi-cli', presetArgs: ['-p'], descricao: 'Kimi CLI para agentes de código' },
+  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', installCmd: 'npm i -g @google/gemini-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
+  { id: 'copilot', nome: 'GitHub Copilot', comando: 'copilot', categoria: 'agente-cli', installCmd: 'brew install copilot-cli', presetArgs: ['-p'], descricao: 'GitHub Copilot CLI oficial no terminal' },
+  { id: 'kimi', nome: 'Kimi', comando: 'kimi', categoria: 'agente-cli', installCmd: 'brew install kimi-cli', presetArgs: ['-p'], descricao: 'Kimi CLI para agentes de código' },
+  { id: 'cursor-agent', nome: 'Cursor CLI', comando: 'cursor-agent', categoria: 'agente-cli', installCmd: 'curl https://cursor.com/install -fsS | bash', presetArgs: ['-p'], descricao: 'Cursor CLI para automação de código' },
   { id: 'aider', nome: 'Aider', comando: 'aider', categoria: 'agente-cli', installCmd: 'pip install aider-chat', presetArgs: ['--yes-always', '--no-pretty', '--message'], descricao: 'Aider pair programming CLI' },
-  { id: 'opencode', nome: 'OpenCode', comando: 'opencode', categoria: 'agente-cli', installCmd: 'curl -fsSL https://opencode.ai/install | bash', presetArgs: ['run'], descricao: 'OpenCode CLI open-source' },
-  { id: 'grok', nome: 'Grok CLI', comando: 'grok', categoria: 'agente-cli', installCmd: 'npm i -g @vibe-kit/grok-cli', presetArgs: ['-p'], descricao: 'Grok CLI para desenvolvimento' },
   { id: 'ollama', nome: 'Ollama', comando: 'ollama', categoria: 'agente-cli', installCmd: 'brew install ollama', presetArgs: ['run', 'qwen2.5-coder:7b'], descricao: 'Runtime local de modelos abertos' },
+  { id: 'opencode', nome: 'OpenCode', comando: 'opencode', categoria: 'agente-cli', installCmd: 'curl -fsSL https://opencode.ai/install | bash', presetArgs: ['run'], descricao: 'OpenCode CLI open-source' },
+  { id: 'grok', nome: 'Grok', comando: 'grok', categoria: 'agente-cli', installCmd: 'npm i -g @vibe-kit/grok-cli', presetArgs: ['-p'], descricao: 'Grok CLI para desenvolvimento' },
+  { id: 'cline', nome: 'Cline', comando: 'cline', categoria: 'agente-cli', installCmd: 'npm i -g cline', presetArgs: ['-y'], descricao: 'Cline autonomous coding agent CLI' },
+  { id: 'cn', nome: 'Continue', comando: 'cn', categoria: 'agente-cli', installCmd: 'npm i -g @continuedev/cli', presetArgs: ['-p'], descricao: 'Continue open-source coding CLI' },
+  { id: 'qodercli', nome: 'Qoder CLI', comando: 'qodercli', categoria: 'agente-cli', installCmd: 'npm i -g @qoder-ai/cli', presetArgs: ['-p'], descricao: 'Qoder engineering CLI' },
+  { id: 'qwen', nome: 'Qwen Code', comando: 'qwen', categoria: 'agente-cli', installCmd: 'npm i -g @qwen-code/qwen-code', presetArgs: ['-p'], descricao: 'Qwen Code agent CLI' },
+  { id: 'vibe', nome: 'Mistral Vibe', comando: 'vibe', categoria: 'agente-cli', installCmd: 'pip install mistral-vibe', presetArgs: ['-p'], descricao: 'Mistral Vibe coding CLI' },
+  { id: 'kilo', nome: 'Kilo', comando: 'kilo', categoria: 'agente-cli', installCmd: 'npm i -g @kilocode/cli', presetArgs: ['-p'], descricao: 'Kilo Code CLI' },
+  { id: 'amp', nome: 'Amp', comando: 'amp', categoria: 'agente-cli', installCmd: 'npm i -g @sourcegraph/amp', presetArgs: ['-x'], descricao: 'Sourcegraph Amp coding agent' },
+  { id: 'trae', nome: 'Trae', comando: 'trae', categoria: 'agente-cli', installCmd: 'pip install trae-agent', presetArgs: ['-p'], descricao: 'Trae Agent CLI' },
+  { id: 'codebuff', nome: 'CodeBuff', comando: 'codebuff', categoria: 'agente-cli', installCmd: 'npm i -g codebuff', presetArgs: ['-p'], descricao: 'CodeBuff multi-file agent CLI' },
+  { id: 'roo', nome: 'Roo Code', comando: 'roo', categoria: 'agente-cli', installCmd: 'npm i -g @roocode/cli', presetArgs: ['-p'], descricao: 'Roo Code CLI' },
+  { id: 'droid', nome: 'Droid', comando: 'droid', categoria: 'agente-cli', installCmd: 'curl -fsSL https://app.factory.ai/cli | sh', presetArgs: ['exec'], descricao: 'Factory Droid coding CLI' },
+  { id: 'deepseek', nome: 'DeepSeek', comando: 'deepseek', categoria: 'agente-cli', installCmd: 'npm i -g deepseek-cli', presetArgs: ['-p'], descricao: 'DeepSeek coding CLI' },
+  { id: 'hermes', nome: 'Hermes', comando: 'hermes', categoria: 'agente-cli', installCmd: 'pip install hermes-agent', presetArgs: ['-p'], descricao: 'Hermes agent CLI' },
   { id: 'git', nome: 'Git', comando: 'git', categoria: 'sistema', presetArgs: [], descricao: 'Controle de versão e isolamento por worktrees' },
-  { id: 'gh', nome: 'GitHub CLI', comando: 'gh', categoria: 'sistema', presetArgs: [], descricao: 'Automação de PRs e repositórios' },
+  { id: 'gh', nome: 'GitHub CLI', comando: 'gh', categoria: 'sistema', presetArgs: [], descricao: 'Automação de PRs e repositórios GitHub' },
+  { id: 'glab', nome: 'GitLab CLI', comando: 'glab', categoria: 'sistema', presetArgs: [], descricao: 'Automação de MRs e repositórios GitLab' },
   { id: 'node', nome: 'Node.js', comando: 'node', categoria: 'sistema', presetArgs: [], descricao: 'Runtime JavaScript local' },
   { id: 'code', nome: 'VS Code', comando: 'code', categoria: 'sistema', presetArgs: [], descricao: 'Visual Studio Code CLI' },
   { id: 'cursor', nome: 'Cursor', comando: 'cursor', categoria: 'sistema', presetArgs: [], descricao: 'Cursor AI Editor CLI' }
@@ -477,6 +507,72 @@ function verificarComandoDestrutivo(textoCmd) {
   return seg().padroesBloqueados.find(p => low.includes(p.toLowerCase())) || '';
 }
 
+const DEFAULTS_AGENTES_CFG = {
+  abrirComo: 'chat',
+  permissoesPadrao: 'ask',
+  hooksStatus: true,
+  confiarPastaAuto: true,
+  gerarTitulosAuto: true,
+  cronometroCachePrompt: false,
+  agentePadrao: '',
+  preferencias: {}
+};
+function normalizarAgentesCfg(raw = {}) {
+  const m = { ...DEFAULTS_AGENTES_CFG, ...(raw && typeof raw === 'object' ? raw : {}) };
+  const prefs = {};
+  if (m.preferencias && typeof m.preferencias === 'object') {
+    for (const [k, v] of Object.entries(m.preferencias)) {
+      if (!v || typeof v !== 'object') continue;
+      const envLimpo = {};
+      if (v.env && typeof v.env === 'object') {
+        for (const [ek, ev] of Object.entries(v.env)) {
+          const kk = String(ek).trim().slice(0, 64);
+          if (kk) envLimpo[kk] = String(ev ?? '').slice(0, 500);
+        }
+      }
+      prefs[String(k).slice(0, 40)] = {
+        modo: v.modo === 'chat' ? 'chat' : 'cli',
+        comando: String(v.comando || '').trim().slice(0, 120),
+        args: Array.isArray(v.args) ? v.args.map(x => String(x).slice(0, 120)).slice(0, 24) : null,
+        permissoes: ['herdar', 'full', 'ask', 'readonly'].includes(v.permissoes) ? v.permissoes : 'herdar',
+        env: envLimpo
+      };
+    }
+  }
+  return {
+    abrirComo: m.abrirComo === 'terminal' ? 'terminal' : 'chat',
+    permissoesPadrao: ['full', 'ask', 'readonly'].includes(m.permissoesPadrao) ? m.permissoesPadrao : 'ask',
+    hooksStatus: m.hooksStatus !== false,
+    confiarPastaAuto: m.confiarPastaAuto !== false,
+    gerarTitulosAuto: m.gerarTitulosAuto !== false,
+    cronometroCachePrompt: Boolean(m.cronometroCachePrompt),
+    agentePadrao: String(m.agentePadrao || '').slice(0, 40),
+    preferencias: prefs
+  };
+}
+
+const PROVEDORES_INTEGRACAO = ['github', 'gitlab', 'bitbucket', 'azure', 'linear'];
+function normalizarIntegracoes(raw = {}) {
+  const out = {};
+  const src = raw && typeof raw === 'object' ? raw : {};
+  for (const id of PROVEDORES_INTEGRACAO) {
+    const it = src[id] && typeof src[id] === 'object' ? src[id] : {};
+    out[id] = {
+      metodo: String(it.metodo || '').slice(0, 32),
+      email: String(it.email || '').trim().slice(0, 140),
+      usuario: String(it.usuario || '').trim().slice(0, 100),
+      org: String(it.org || '').trim().slice(0, 140),
+      host: String(it.host || '').trim().slice(0, 200),
+      token: String(it.token || '').trim().slice(0, 400)
+    };
+  }
+  return out;
+}
+
+const agCfg = () => (cfg.agentesConfig = normalizarAgentesCfg(cfg.agentesConfig));
+const integs = () => (cfg.integracoes = normalizarIntegracoes(cfg.integracoes));
+let integracoesStatus = {};
+
 const cmdsRapidos = () => Array.isArray(cfg.comandosRapidos) ? cfg.comandosRapidos : [];
 const skillsLista = () => (cfg.skills = normalizarSkills(cfg.skills));
 const mcpsLista = () => (cfg.mcps = normalizarMcps(cfg.mcps));
@@ -608,7 +704,7 @@ function contaEstaPronta(c) {
     if (!cmd || MOTORES_SISTEMA_BLOQUEADOS.has(cmd)) return false;
     return Boolean(procurarBinarioNoSistema(cmd));
   }
-  if (c.adapter === 'gemini' || c.adapter === 'openai') {
+  if (c.adapter === 'gemini' || c.adapter === 'openai' || c.adapter === 'anthropic') {
     return Boolean((c.apiKey && String(c.apiKey).trim()) || (c.chaveEnv && process.env[c.chaveEnv]));
   }
   if (c.adapter === 'ollama') {
@@ -915,6 +1011,59 @@ async function escanearClisSistema() {
   }));
   return clisDetectadas;
 }
+async function checarCliAuth(comando, args) {
+  const bin = procurarBinarioNoSistema(comando);
+  if (!bin) return { instalado: false, logado: false, conta: '', detalhe: '' };
+  return new Promise(resolve => {
+    execFile(bin, args, { timeout: 3500, shell: false, env: montarEnvCli() }, (err, out, errOut) => {
+      const txt = `${out || ''}\n${errOut || ''}`.trim();
+      const logado = !err && /logged in/i.test(txt);
+      const mAcc = txt.match(/account\s+([^\s(]+)/i) || txt.match(/as\s+([^\s(]+)/i);
+      resolve({ instalado: true, logado, conta: mAcc?.[1] || '', detalhe: txt.split(/\r?\n/)[0]?.slice(0, 100) || '' });
+    });
+  });
+}
+
+async function escanearIntegracoesSistema() {
+  const cfgInt = integs();
+  const [gh, glab] = await Promise.all([
+    checarCliAuth('gh', ['auth', 'status']),
+    checarCliAuth('glab', ['auth', 'status'])
+  ]);
+  const res = {};
+  // GitHub
+  if (cfgInt.github.token) {
+    res.github = { status: 'conectado', via: 'token', detalhe: cfgInt.github.usuario ? `Conectado via token (${cfgInt.github.usuario})` : 'Conectado via Token de API', temToken: true, cliInstalada: gh.instalado, email: '', org: '', host: cfgInt.github.host || 'github.com', metodo: cfgInt.github.metodo || 'token' };
+  } else if (gh.logado) {
+    res.github = { status: 'conectado', via: 'cli', detalhe: `Autenticado via gh CLI${gh.conta ? ' (' + gh.conta + ')' : ''}`, temToken: false, cliInstalada: true, email: '', org: '', host: 'github.com', metodo: 'cli' };
+  } else {
+    res.github = { status: gh.instalado ? 'nao-configurado' : 'nao-instalado', via: '', detalhe: gh.instalado ? 'gh CLI instalado, mas sem autenticação' : 'gh CLI não instalado — conecte via token ou instale gh', temToken: false, cliInstalada: gh.instalado, email: '', org: '', host: 'github.com', metodo: gh.instalado ? 'cli' : 'token' };
+  }
+  // GitLab
+  if (cfgInt.gitlab.token) {
+    res.gitlab = { status: 'conectado', via: 'token', detalhe: `Conectado via token (${cfgInt.gitlab.host || 'gitlab.com'})`, temToken: true, cliInstalada: glab.instalado, email: '', org: '', host: cfgInt.gitlab.host || 'gitlab.com', metodo: cfgInt.gitlab.metodo || 'token' };
+  } else if (glab.logado) {
+    res.gitlab = { status: 'conectado', via: 'cli', detalhe: `Autenticado via glab CLI${glab.conta ? ' (' + glab.conta + ')' : ''}`, temToken: false, cliInstalada: true, email: '', org: '', host: 'gitlab.com', metodo: 'cli' };
+  } else {
+    res.gitlab = { status: glab.instalado ? 'nao-configurado' : 'nao-instalado', via: '', detalhe: glab.instalado ? 'glab CLI instalado, mas sem autenticação' : 'glab CLI não instalado — conecte via token ou instale glab', temToken: false, cliInstalada: glab.instalado, email: '', org: '', host: cfgInt.gitlab.host || 'gitlab.com', metodo: glab.instalado ? 'cli' : 'token' };
+  }
+  // Bitbucket
+  res.bitbucket = cfgInt.bitbucket.token
+    ? { status: 'conectado', via: cfgInt.bitbucket.metodo || 'email-token', detalhe: cfgInt.bitbucket.email ? `Conectado (${cfgInt.bitbucket.email})` : 'Conectado via Token de acesso', temToken: true, email: cfgInt.bitbucket.email, org: '', host: 'bitbucket.org', metodo: cfgInt.bitbucket.metodo || 'email-token' }
+    : { status: 'nao-configurado', via: '', detalhe: 'Nenhum token configurado ainda', temToken: false, email: cfgInt.bitbucket.email, org: '', host: 'bitbucket.org', metodo: 'email-token' };
+  // Azure DevOps
+  res.azure = (cfgInt.azure.token && cfgInt.azure.org)
+    ? { status: 'conectado', via: 'pat', detalhe: `Organização ${cfgInt.azure.org}`, temToken: true, email: '', org: cfgInt.azure.org, host: 'dev.azure.com', metodo: 'pat' }
+    : { status: 'nao-configurado', via: '', detalhe: 'Organização e PAT não configurados', temToken: false, email: '', org: cfgInt.azure.org, host: 'dev.azure.com', metodo: 'pat' };
+  // Linear
+  res.linear = cfgInt.linear.token
+    ? { status: 'conectado', via: 'apikey', detalhe: 'Chave de API configurada', temToken: true, email: '', org: '', host: 'api.linear.app', metodo: 'apikey' }
+    : { status: 'nao-configurado', via: '', detalhe: 'Chave de API Linear não configurada', temToken: false, email: '', org: '', host: 'api.linear.app', metodo: 'apikey' };
+
+  integracoesStatus = res;
+  return res;
+}
+
 clisDetectadas = CATALOGO_CLIS.map(item => {
   const pf = perfis()[item.id];
   const cmdAlvo = pf?.comando || item.comando;
@@ -1068,12 +1217,14 @@ const snap = () => {
       comandosRapidos: cmdsRapidos(),
       skills: skillsLista(),
       mcps: mcpsLista(),
+      agentesConfig: agCfg(),
       seguranca: seg()
     },
     estatisticas,
     ipLan: obterIpLan(),
     hostname: os.hostname(),
     clisDetectadas,
+    integracoesStatus,
     contas: contasSnap,
     projetos: projs,
     // Compatibilidade direta para painéis que leem o 1º projeto como fallback
@@ -1193,12 +1344,14 @@ const cfgEfetiva = a => {
   const adEf = a.adapter || c.adapter || '';
   const urlPadrao = adEf === 'gemini'
     ? 'https://generativelanguage.googleapis.com/v1beta'
-    : (adEf === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434');
+    : (adEf === 'anthropic'
+      ? 'https://api.anthropic.com/v1'
+      : (adEf === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434'));
   return {
     contaId: c.id || a.conta || '',
     adapter: adEf,
     modelo: a.modelo || c.modelo || '',
-    chaveEnv: a.chaveEnv || c.chaveEnv || (adEf === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY'),
+    chaveEnv: a.chaveEnv || c.chaveEnv || (adEf === 'anthropic' ? 'ANTHROPIC_API_KEY' : (adEf === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY')),
     apiKey: String(a.apiKey || c.apiKey || '').trim(),
     url: a.url || c.url || urlPadrao,
     comando: a.comando || c.comando || '',
@@ -1248,6 +1401,28 @@ const ad = {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j?.error?.message ? `OpenAI (${r.status}): ${j.error.message}` : `OpenAI HTTP ${r.status}`);
     return { texto: j.choices?.[0]?.message?.content ?? '', tokens: j.usage?.total_tokens ?? Math.ceil(p.length / 4) };
+  },
+  async anthropic(a, p, sig, ef) {
+    const chave = String(ef.apiKey || (ef.chaveEnv ? process.env[ef.chaveEnv] : '') || '').trim();
+    if (!chave) throw new Error(`Chave ausente: cole sua API Key ou defina ${ef.chaveEnv || 'ANTHROPIC_API_KEY'} no ambiente`);
+    const base = (ef.url && !ef.url.includes('localhost:11434') ? ef.url : 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+    const body = {
+      model: ef.modelo || 'claude-sonnet-4-20250514',
+      max_tokens: Number(ef.maxTokens ?? 4096),
+      temperature: Number(ef.temperatura ?? 0.3),
+      messages: [{ role: 'user', content: p }]
+    };
+    if (ef.promptSistema) body.system = ef.promptSistema;
+    const r = await fetch(`${base}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': chave, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify(body), signal: sig
+    });
+    if (r.status === 429) throw new Limite();
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message ? `Anthropic (${r.status}): ${j.error.message}` : `Anthropic HTTP ${r.status}`);
+    const txt = (j.content || []).map(x => x.text || '').join('');
+    return { texto: txt, tokens: (j.usage?.input_tokens || 0) + (j.usage?.output_tokens || 0) || Math.ceil(p.length / 4) };
   },
   async ollama(a, p, sig, ef) {
     const body = { model: ef.modelo, prompt: p, stream: false, options: { temperature: Number(ef.temperatura ?? 0.3), num_predict: Number(ef.maxTokens ?? 4096) } };
@@ -1765,6 +1940,7 @@ wss.on('connection', ws => {
         if (Array.isArray(nc.comandosRapidos)) cfg.comandosRapidos = nc.comandosRapidos.slice(0, 40);
         if (Array.isArray(nc.skills)) cfg.skills = normalizarSkills(nc.skills);
         if (Array.isArray(nc.mcps)) cfg.mcps = normalizarMcps(nc.mcps);
+        if (nc.agentesConfig && typeof nc.agentesConfig === 'object') cfg.agentesConfig = normalizarAgentesCfg({ ...agCfg(), ...nc.agentesConfig });
         if (nc.seguranca && typeof nc.seguranca === 'object') cfg.seguranca = normalizarSeguranca(nc.seguranca);
         cfg.contas = (Array.isArray(nc.contas) ? nc.contas : [])
           .filter(c => c && c.adapter && c.adapter !== 'demo')
@@ -1823,13 +1999,13 @@ wss.on('connection', ws => {
           const qtd = Array.isArray(j.models) ? j.models.length : 0;
           clearTimeout(tmr);
           ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: `Conectado · Ollama ativo (${qtd} modelo(s) local)` }));
-        } else if (c.adapter === 'gemini' || c.adapter === 'openai') {
+        } else if (c.adapter === 'gemini' || c.adapter === 'openai' || c.adapter === 'anthropic') {
           const fn = ad[c.adapter];
           const r = await fn({ nome: 'Teste', papel: 'codador' }, 'Responda apenas: CONECTADO', ctrl.signal, { ...c, maxTokens: 32 }, ROOT);
           clearTimeout(tmr);
           ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: `Conectado · ${r.texto.trim().slice(0, 90) || (c.modelo || c.adapter)}` }));
         } else {
-          throw new Error('Adaptador inválido. Escolha CLI Local, Gemini, OpenAI ou Ollama.');
+          throw new Error('Adaptador inválido. Escolha CLI Local, Gemini, OpenAI, Anthropic ou Ollama.');
         }
       } catch (err) {
         clearTimeout(tmr);
@@ -1852,6 +2028,110 @@ wss.on('connection', ws => {
         }
       } catch (err) {
         ws.send(JSON.stringify({ t: 'resultadoTesteMcp', id: m.id, ok: false, ms: Date.now() - ini, detalhe: err.message }));
+      }
+    } else if (d.t === 'verificarIntegracoes') {
+      await escanearIntegracoesSistema();
+      snap();
+    } else if (d.t === 'salvarIntegracao' && PROVEDORES_INTEGRACAO.includes(d.provedor)) {
+      try {
+        const atual = integs()[d.provedor] || {};
+        const tokenNovo = String(d.token || '').trim();
+        cfg.integracoes[d.provedor] = {
+          metodo: String(d.metodo || atual.metodo || '').slice(0, 32),
+          email: String(d.email ?? atual.email ?? '').trim().slice(0, 140),
+          usuario: String(d.usuario ?? atual.usuario ?? '').trim().slice(0, 100),
+          org: String(d.org ?? atual.org ?? '').trim().slice(0, 140),
+          host: String(d.host ?? atual.host ?? '').trim().slice(0, 200),
+          token: d.limparToken ? '' : (tokenNovo || atual.token || '')
+        };
+        persistirConfigDisco();
+        await escanearIntegracoesSistema();
+        snap();
+        ws.send(JSON.stringify({ t: 'integracaoSalva', provedor: d.provedor, ok: true }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'integracaoSalva', provedor: d.provedor, ok: false, erro: err.message }));
+      }
+    } else if (d.t === 'desconectarIntegracao' && PROVEDORES_INTEGRACAO.includes(d.provedor)) {
+      cfg.integracoes = integs();
+      cfg.integracoes[d.provedor] = { metodo: '', email: '', usuario: '', org: '', host: '', token: '' };
+      persistirConfigDisco();
+      await escanearIntegracoesSistema();
+      snap();
+      ws.send(JSON.stringify({ t: 'integracaoSalva', provedor: d.provedor, ok: true }));
+    } else if (d.t === 'testarIntegracao' && PROVEDORES_INTEGRACAO.includes(d.provedor)) {
+      const ini = Date.now(), ctrl = new AbortController();
+      const tmr = setTimeout(() => ctrl.abort(new Error('Timeout (10s)')), 10000);
+      try {
+        const cur = integs()[d.provedor] || {};
+        const token = String(d.token || cur.token || '').trim();
+        const email = String(d.email ?? cur.email ?? '').trim();
+        const org = String(d.org ?? cur.org ?? '').trim();
+        const host = String(d.host ?? cur.host ?? '').trim();
+        const metodo = String(d.metodo || cur.metodo || '');
+        if (d.provedor === 'github') {
+          if (metodo === 'cli' && !token) {
+            const gh = await checarCliAuth('gh', ['auth', 'status']);
+            if (!gh.instalado) throw new Error('gh CLI não encontrado no PATH');
+            if (!gh.logado) throw new Error('gh CLI não autenticado — rode "gh auth login" no terminal');
+            clearTimeout(tmr);
+            ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: 'github', ok: true, ms: Date.now() - ini, detalhe: `Conectado via gh CLI (${gh.conta || 'ativo'})` }));
+            return;
+          }
+          if (!token) throw new Error('Informe um Personal Access Token do GitHub');
+          const r = await fetch('https://api.github.com/user', { headers: { authorization: `Bearer ${token}`, 'user-agent': 'MinkAyni' }, signal: ctrl.signal });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.message ? `GitHub (${r.status}): ${j.message}` : `GitHub HTTP ${r.status}`);
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: 'github', ok: true, ms: Date.now() - ini, detalhe: `Conectado como @${j.login || 'usuário'}` }));
+        } else if (d.provedor === 'gitlab') {
+          if (metodo === 'cli' && !token) {
+            const gl = await checarCliAuth('glab', ['auth', 'status']);
+            if (!gl.instalado) throw new Error('glab CLI não encontrado no PATH');
+            if (!gl.logado) throw new Error('glab CLI não autenticado — rode "glab auth login"');
+            clearTimeout(tmr);
+            ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: 'gitlab', ok: true, ms: Date.now() - ini, detalhe: `Conectado via glab CLI (${gl.conta || 'ativo'})` }));
+            return;
+          }
+          if (!token) throw new Error('Informe um Personal Access Token do GitLab');
+          const base = (host || 'gitlab.com').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+          const r = await fetch(`https://${base}/api/v4/user`, { headers: { 'PRIVATE-TOKEN': token }, signal: ctrl.signal });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.message ? `GitLab (${r.status}): ${j.message}` : `GitLab HTTP ${r.status}`);
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: 'gitlab', ok: true, ms: Date.now() - ini, detalhe: `Conectado como @${j.username || 'usuário'}` }));
+        } else if (d.provedor === 'bitbucket') {
+          if (!token) throw new Error('Informe seu token de API ou token de acesso do Bitbucket');
+          const headers = metodo === 'token-acesso'
+            ? { authorization: `Bearer ${token}` }
+            : { authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64') };
+          const r = await fetch('https://api.bitbucket.org/2.0/user', { headers, signal: ctrl.signal });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j?.error?.message ? `Bitbucket (${r.status}): ${j.error.message}` : `Bitbucket HTTP ${r.status}`);
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: 'bitbucket', ok: true, ms: Date.now() - ini, detalhe: `Conectado como ${j.display_name || j.username || 'usuário'}` }));
+        } else if (d.provedor === 'azure') {
+          if (!org || !token) throw new Error('Informe o nome da organização e o PAT do Azure DevOps');
+          const r = await fetch(`https://dev.azure.com/${encodeURIComponent(org)}/_apis/projects?api-version=7.0`, {
+            headers: { authorization: 'Basic ' + Buffer.from(`:${token}`).toString('base64') }, signal: ctrl.signal
+          });
+          if (!r.ok) throw new Error(`Azure DevOps HTTP ${r.status} — verifique organização e PAT`);
+          const j = await r.json().catch(() => ({}));
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: 'azure', ok: true, ms: Date.now() - ini, detalhe: `Conectado · ${org} (${j.count ?? 0} projeto(s))` }));
+        } else if (d.provedor === 'linear') {
+          if (!token) throw new Error('Informe sua chave de API do Linear');
+          const r = await fetch('https://api.linear.app/graphql', {
+            method: 'POST', headers: { 'content-type': 'application/json', authorization: token },
+            body: JSON.stringify({ query: '{ viewer { id name } }' }), signal: ctrl.signal
+          });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok || j.errors?.length) throw new Error(j.errors?.[0]?.message || `Linear HTTP ${r.status}`);
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: 'linear', ok: true, ms: Date.now() - ini, detalhe: `Conectado como ${j.data?.viewer?.name || 'Linear'}` }));
+        }
+      } catch (err) {
+        clearTimeout(tmr);
+        ws.send(JSON.stringify({ t: 'resultadoTesteIntegracao', provedor: d.provedor, ok: false, ms: Date.now() - ini, detalhe: err.message }));
       }
     } else if (d.t === 'escanearClis') {
       const l = await escanearClisSistema();
@@ -2017,5 +2297,5 @@ wss.on('connection', ws => {
   });
 });
 
-Promise.all([escanearClisSistema(), atualizarGitInfoCidade()]).then(() => snap());
+Promise.all([escanearClisSistema(), escanearIntegracoesSistema(), atualizarGitInfoCidade()]).then(() => snap());
 srv.listen(porta, '127.0.0.1', () => console.log(`MinkAyni City ${VERSAO} em http://127.0.0.1:${porta}`));

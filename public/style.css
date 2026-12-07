@@ -3683,6 +3683,202 @@ textarea:focus-visible,
   color: var(--cfg-muted);
 }
 
+/* ============================================================================
+   v1.4.0 — AGENTES (CHAT/TERMINAL + CATÁLOGO 24+ CLIS) & INTEGRAÇÕES + MODAL
+   ============================================================================ */
+.ag-open-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ag-open-card {
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 11px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--cfg-tx);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ag-open-card:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: #121216;
+}
+.ag-open-card.ativo {
+  border-color: rgba(255, 255, 255, 0.48);
+  background: #141418;
+}
+.ag-open-preview {
+  height: 76px;
+  border-radius: 8px;
+  background: #070709;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  overflow: hidden;
+}
+.ag-prev-bubble {
+  height: 10px;
+  border-radius: 5px;
+  background: #232329;
+  width: 68%;
+}
+.ag-prev-bubble.user {
+  align-self: flex-end;
+  background: #e4e4e7;
+  width: 46%;
+}
+.ag-prev-bubble.sm {
+  width: 52%;
+  background: #1a1a20;
+}
+.ag-prev-term-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: #a1a1aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ag-prev-term-line b { color: #fafafa; font-weight: 600; }
+.ag-open-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ag-open-head b { font-size: 13.5px; color: #fafafa; }
+.ag-open-card small { font-size: 12px; color: var(--cfg-sub); line-height: 1.4; }
+.ag-open-link {
+  background: none;
+  border: 0;
+  color: var(--cfg-sub);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+}
+.ag-open-link:hover { color: #fafafa; }
+
+.ag-cli-expand {
+  width: 100%;
+  margin-top: 8px;
+  padding: 14px;
+  border-radius: 9px;
+  background: #09090b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ag-flags-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  min-height: 36px;
+  border-radius: 8px;
+  background: #111114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ag-flag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #e4e4e7;
+  font-size: 11.5px;
+}
+.ag-flag-chip button {
+  background: none;
+  border: 0;
+  color: #a1a1aa;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+}
+.ag-flag-chip button:hover { color: #fafafa; }
+.ag-flag-add {
+  background: transparent;
+  border: 0;
+  color: #fafafa;
+  font-size: 12px;
+  outline: none;
+  min-width: 110px;
+  flex: 1;
+}
+
+.ag-cli-menu-wrap { position: relative; }
+.ag-cli-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 170px;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 4px;
+  z-index: 40;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ag-cli-menu button {
+  background: transparent;
+  border: 0;
+  color: #e4e4e7;
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ag-cli-menu button:hover { background: rgba(255, 255, 255, 0.07); }
+
+.modal-auth-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #111114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 14px;
+}
+.modal-auth-tab {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  color: var(--cfg-sub);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.modal-auth-tab.ativo {
+  background: #222228;
+  color: #fafafa;
+}
+
 @media (max-width: 720px) {
   .inicio-grid { grid-template-columns: 1fr; }
+  .ag-open-grid { grid-template-columns: 1fr; }
 }

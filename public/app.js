@@ -22,7 +22,7 @@ const entornoUrbano = criarCanvasEntornoUrbano();
 const ag = {};
 const alphaTelhado = {}; // projId -> 0..1
 let projetos = [], projetoAtivoId = '', modoVisaoCidade = false;
-let contas = {}, clisDetectadas = [], iaConectada = false;
+let contas = {}, clisDetectadas = [], integracoesStatus = {}, iaConectada = false;
 let configServidor = { orquestracao: {}, simulacao: {}, ambiente: {}, confirmacoes: {}, fluxos: {}, perfisCli: {}, notificacoes: {}, aparencia: {}, sistema: {}, comandosRapidos: [] };
 let estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
 let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
@@ -293,22 +293,22 @@ function atualizarIndicadorSave(txt, cls = '', persistir = false) {
   clearTimeout(saveFadeTimer);
   const el = $('cfg-save-indicator');
   const pill = $('ag-save-pill');
-  if (!txt || txt === 'Sincronizado') {
+  // Sem toasts de "Salvo" / "Salvando…" (estética Orca silenciosa) — exibe apenas erros reais
+  if (!txt || txt === 'Sincronizado' || txt === 'Salvo' || txt === 'Salvando…' || cls === 'salvo' || cls === 'pendente') {
     ultimoStatusSave = { txt: '', cls: '', visivel: false };
     if (el) { el.className = ''; el.textContent = ''; }
     if (pill) { pill.className = 'ag-save-pill'; pill.textContent = ''; }
     return;
   }
-  const rotulo = cls === 'salvo' && txt === 'Salvo' ? 'Salvo ✓' : txt;
-  ultimoStatusSave = { txt: rotulo, cls, visivel: true };
-  if (el) { el.textContent = rotulo; el.className = `visivel ${cls}`.trim(); }
-  if (pill) { pill.textContent = rotulo; pill.className = `ag-save-pill visivel ${cls}`.trim(); }
-  if (!persistir && cls !== 'pendente') {
+  ultimoStatusSave = { txt, cls, visivel: true };
+  if (el) { el.textContent = txt; el.className = `visivel ${cls}`.trim(); }
+  if (pill) { pill.textContent = txt; pill.className = `ag-save-pill visivel ${cls}`.trim(); }
+  if (!persistir) {
     saveFadeTimer = setTimeout(() => {
       ultimoStatusSave.visivel = false;
       el?.classList.remove('visivel');
       pill?.classList.remove('visivel');
-    }, 2000);
+    }, 3200);
   }
 }
 
@@ -364,6 +364,7 @@ function conecta() {
       (m.contas || []).forEach(c => { contas[c.id] = c; });
       configServidor = m.configCompleta || configServidor;
       clisDetectadas = m.clisDetectadas || [];
+      integracoesStatus = m.integracoesStatus || {};
       if (m.estatisticas) estatisticas = m.estatisticas;
       if (m.ipLan) ipLan = m.ipLan;
       if (m.hostname) hostnameLocal = m.hostname;
@@ -391,6 +392,7 @@ function conecta() {
         renderizarChecklist();
         renderizarClisDetectadas();
         renderizarSkillsDetectadas();
+        renderizarIntegracoesProvedores();
         renderizarMcps();
         renderizarArtefatosPills();
         renderizarGitStatusEWorktrees();
@@ -483,6 +485,19 @@ function conecta() {
       if (el) {
         el.className = 'st-tag ' + (m.ok ? 'ok' : 'warn');
         el.textContent = m.ok ? `OK (${m.ms}ms): ${m.detalhe}` : `Falha (${m.ms}ms): ${m.detalhe}`;
+      }
+    } else if (m.t === 'resultadoTesteIntegracao') {
+      const box = $('integ-modal-teste-res');
+      if (box) {
+        box.style.display = 'block';
+        box.innerHTML = `<span class="st-tag ${m.ok ? 'ok' : 'warn'}">${m.ok ? `Conectado (${m.ms}ms): ` : `Falha (${m.ms}ms): `}${esc(m.detalhe || '')}</span>`;
+      }
+    } else if (m.t === 'integracaoSalva') {
+      if (m.ok) {
+        if ($('modal-integracao')) $('modal-integracao').style.display = 'none';
+      } else {
+        const box = $('integ-modal-teste-res');
+        if (box) { box.style.display = 'block'; box.innerHTML = `<span class="st-tag warn">Erro: ${esc(m.erro || '')}</span>`; }
       }
     } else if (m.t === 'clisEscaneadas') {
       atualizarIndicadorSave(`${m.total} ferramentas verificadas`, 'salvo');
@@ -993,6 +1008,7 @@ function inicializarRascunhoConfig() {
     comandosRapidos: structuredClone(configServidor.comandosRapidos || []),
     skills: structuredClone(configServidor.skills || []),
     mcps: structuredClone(configServidor.mcps || []),
+    agentesConfig: structuredClone(configServidor.agentesConfig || { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} }),
     seguranca: structuredClone(configServidor.seguranca || { restringirPastaProjeto: true, bloquearDestrutivos: true, padroesBloqueados: ['rm -rf /', 'git push --force', 'drop database'], aprovarComandosTerminal: false }),
     contas: Object.values(contas).map(({ tokensUsados, chaveDefinida, ...c }) => structuredClone(c)),
     agentes: (p?.agentes || []).map(a => ({
@@ -1083,11 +1099,13 @@ function atualizarStatusBarConfig() {
     }
   }
   const clisAg = clisDetectadas.filter(c => c.categoria === 'agente-cli');
-  if ($('nav-cli-count')) $('nav-cli-count').textContent = `${clisAg.filter(c => c.instalado).length}/${clisAg.length || 10}`;
+  if ($('nav-cli-count')) $('nav-cli-count').textContent = `${clisAg.filter(c => c.instalado).length}/${clisAg.length || 24}`;
+  const provConectados = Object.values(integracoesStatus || {}).filter(s => s?.status === 'conectado').length;
   const mcpsAtivosQtd = (rascunho?.mcps || configServidor?.mcps || []).filter(m => m.ativo).length;
+  const totalInteg = provConectados + mcpsAtivosQtd;
   if ($('nav-mcp-count')) {
-    $('nav-mcp-count').textContent = mcpsAtivosQtd > 0 ? String(mcpsAtivosQtd) : '';
-    $('nav-mcp-count').style.display = mcpsAtivosQtd > 0 ? '' : 'none';
+    $('nav-mcp-count').textContent = totalInteg > 0 ? String(totalInteg) : '';
+    $('nav-mcp-count').style.display = totalInteg > 0 ? '' : 'none';
   }
   if ($('sb-clis-lbl')) $('sb-clis-lbl').textContent = `${clisDetectadas.filter(c => c.instalado).length} CLIs`;
   if ($('sb-agentes-lbl')) $('sb-agentes-lbl').textContent = `${projetos.length} ${projetos.length === 1 ? 'prédio' : 'prédios'} · ${Object.keys(ag).length} ${Object.keys(ag).length === 1 ? 'agente' : 'agentes'}`;
@@ -1189,6 +1207,7 @@ function renderizarTudoConfig() {
   renderizarLotesCidadeSettings();
   renderizarChecklist();
   renderizarClisDetectadas();
+  renderizarAgentesPrefsUI();
   renderizarContasAtivasNoCli();
   renderizarPerfisCli();
   renderizarConfigAgentes();
@@ -1196,6 +1215,7 @@ function renderizarTudoConfig() {
   renderizarRegrasRoteamento();
   renderizarBibliotecaSkills();
   renderizarSkillsDetectadas();
+  renderizarIntegracoesProvedores();
   renderizarMcps();
   renderizarPipelineOrquestracao();
   renderizarSegurancaPadroes();
@@ -1277,6 +1297,15 @@ function preencherCamposFixos() {
   $('apr-sb-recursos').checked = ap.mostrarRecursosBarra !== false;
 
   atualizarSegmentedUI('seg-manter-ativo', si.manterAtivo || 'agente');
+  atualizarSegmentedUI('seg-ag-keepawake', si.manterAtivo || 'agente');
+
+  const ac = (rascunho.agentesConfig ||= { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} });
+  if ($('ag-perm-padrao')) $('ag-perm-padrao').value = ac.permissoesPadrao || 'ask';
+  if ($('ag-env-hooks')) $('ag-env-hooks').checked = ac.hooksStatus !== false;
+  if ($('ag-env-trust')) $('ag-env-trust').checked = ac.confiarPastaAuto !== false;
+  if ($('ag-env-titulos')) $('ag-env-titulos').checked = ac.gerarTitulosAuto !== false;
+  if ($('ag-env-cache-timer')) $('ag-env-cache-timer').checked = Boolean(ac.cronometroCachePrompt);
+  renderizarAgentesPrefsUI();
 }
 
 function coletarCamposFixosNoRascunho() {
@@ -1308,6 +1337,13 @@ function coletarCamposFixosNoRascunho() {
   if ($('seg-restringir-pasta')) sg.restringirPastaProjeto = $('seg-restringir-pasta').checked;
   if ($('seg-bloquear-destr')) sg.bloquearDestrutivos = $('seg-bloquear-destr').checked;
   if ($('seg-aprovar-term')) sg.aprovarComandosTerminal = $('seg-aprovar-term').checked;
+
+  const ac = (rascunho.agentesConfig ||= { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} });
+  if ($('ag-perm-padrao')) ac.permissoesPadrao = $('ag-perm-padrao').value;
+  if ($('ag-env-hooks')) ac.hooksStatus = $('ag-env-hooks').checked;
+  if ($('ag-env-trust')) ac.confiarPastaAuto = $('ag-env-trust').checked;
+  if ($('ag-env-titulos')) ac.gerarTitulosAuto = $('ag-env-titulos').checked;
+  if ($('ag-env-cache-timer')) ac.cronometroCachePrompt = $('ag-env-cache-timer').checked;
 
   rascunho.pasta = $('ws-pasta').value.trim() || './projeto';
   rascunho.permitirEscritaApi = $('ws-escrita').checked;
@@ -1357,6 +1393,7 @@ function coletarCamposFixosNoRascunho() {
   'flx-agentesmd', 'flx-skillssetor', 'flx-artefatos', 'flx-verif', 'flx-cmdpos',
   'ntf-ativas', 'ntf-concluir', 'ntf-aprovacao', 'ntf-bastao', 'ntf-som',
   'apr-fonte-log', 'apr-sb-uso', 'apr-sb-manter', 'apr-sb-clis', 'apr-sb-recursos',
+  'ag-perm-padrao', 'ag-env-hooks', 'ag-env-trust', 'ag-env-titulos', 'ag-env-cache-timer',
   'mob-ao-sair', 'exp-diagnostico'
 ].forEach(id => { $(id)?.addEventListener('change', () => { marcarAlteracaoConfig(); aplicarAparenciaGlobal(); }); });
 
@@ -1402,54 +1439,145 @@ $('orq-cooldown-presets')?.addEventListener('click', e => {
 });
 
 let cliDispExpandidaId = '';
+let cliMenuAbertoId = '';
 
 const PRESET_FLAGS_CLI = {
   agy: ['-p', '--mode', 'accept-edits'],
-  gemini: ['-p', '--approval-mode', 'auto_edit'],
   claude: ['-p', '--permission-mode', 'acceptEdits'],
   codex: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'],
+  gemini: ['-p', '--approval-mode', 'auto_edit'],
   copilot: ['-p'],
   kimi: ['-p'],
+  'cursor-agent': ['-p'],
   aider: ['--yes-always', '--no-pretty', '--message'],
+  ollama: ['run', 'qwen2.5-coder:7b'],
   opencode: ['run'],
-  grok: ['-p']
+  grok: ['-p'],
+  cline: ['-y'],
+  cn: ['-p'],
+  qodercli: ['-p'],
+  qwen: ['-p'],
+  vibe: ['-p'],
+  kilo: ['-p'],
+  amp: ['-x'],
+  trae: ['-p'],
+  codebuff: ['-p'],
+  roo: ['-p'],
+  droid: ['exec'],
+  deepseek: ['-p'],
+  hermes: ['-p']
 };
 
-function conectarCliComoConta(item) {
+function obterPrefAgenteCli(item) {
+  const ac = (rascunho?.agentesConfig || configServidor?.agentesConfig || {});
+  const prefs = (ac.preferencias ||= {});
+  const cur = prefs[item.id] || {};
+  return {
+    modo: cur.modo || (ac.abrirComo === 'terminal' ? 'cli' : 'chat'),
+    comando: cur.comando || item.comando,
+    args: Array.isArray(cur.args) ? cur.args : (Array.isArray(item.presetArgs) ? [...item.presetArgs] : [...(PRESET_FLAGS_CLI[item.id] || ['-p'])]),
+    permissoes: cur.permissoes || 'herdar',
+    env: cur.env && typeof cur.env === 'object' ? cur.env : {}
+  };
+}
+
+function salvarPrefAgenteCli(item, patch) {
   if (!rascunho) inicializarRascunhoConfig();
   if (!rascunho) return;
-  const existente = rascunho.contas.find(c =>
+  const ac = (rascunho.agentesConfig ||= { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} });
+  const prefs = (ac.preferencias ||= {});
+  const base = obterPrefAgenteCli(item);
+  prefs[item.id] = { ...base, ...patch };
+  // Sincroniza conta vinculada caso exista
+  const contaVinc = rascunho.contas.find(c =>
     (item.id === 'ollama' && c.adapter === 'ollama') ||
-    (c.adapter === 'cli' && c.comando === item.comando)
+    (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando || c.comando === base.comando))
   );
-  if (existente) {
-    contaExpandidaId = existente.id;
-    renderizarConfigContas();
-    renderizarClisDetectadas();
-    $('cfg-lista-contas')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    return;
+  if (contaVinc && contaVinc.adapter === 'cli') {
+    contaVinc.comando = prefs[item.id].comando || item.comando;
+    contaVinc.args = [...(prefs[item.id].args || [])];
   }
-  const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
-  const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
-  if (item.id === 'ollama') {
-    rascunho.contas.push({
-      id: idNovo, nome: 'Ollama Local', subtitulo: 'Ollama · OLLAMA (qwen2.5-coder:7b)', cor,
-      adapter: 'ollama', modelo: 'qwen2.5-coder:7b', chaveEnv: '', url: 'http://localhost:11434',
-      comando: '', args: [], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
-    });
-  } else {
-    const argsDef = Array.isArray(item.presetArgs) && item.presetArgs.length ? [...item.presetArgs] : [...(PRESET_FLAGS_CLI[item.comando] || ['-p'])];
-    rascunho.contas.push({
-      id: idNovo, nome: item.nome, subtitulo: `${item.nome} · CLI (${item.comando})`, cor,
-      adapter: 'cli', modelo: `${item.comando}-cli`, chaveEnv: '', url: '',
-      comando: item.comando, args: argsDef, temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
-    });
+  marcarAlteracaoConfig();
+}
+
+function renderizarAgentesPrefsUI() {
+  const ac = rascunho?.agentesConfig || configServidor?.agentesConfig || { abrirComo: 'chat' };
+  const modo = ac.abrirComo === 'terminal' ? 'terminal' : 'chat';
+  $('ag-open-mode-grid')?.querySelectorAll('[data-abrir-como]').forEach(card => {
+    const ativo = card.dataset.abrirComo === modo;
+    card.classList.toggle('ativo', ativo);
+    const tag = card.querySelector('[data-open-tag]');
+    if (tag) tag.style.display = ativo ? 'inline-flex' : 'none';
+  });
+}
+
+$('ag-open-mode-grid')?.addEventListener('click', e => {
+  const card = e.target.closest('[data-abrir-como]');
+  if (!card) return;
+  if (!rascunho) inicializarRascunhoConfig();
+  if (!rascunho) return;
+  const ac = (rascunho.agentesConfig ||= { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} });
+  ac.abrirComo = card.dataset.abrirComo === 'terminal' ? 'terminal' : 'chat';
+  renderizarAgentesPrefsUI();
+  renderizarClisDetectadas();
+  marcarAlteracaoConfig();
+});
+
+$('btn-ag-scroll-cat')?.addEventListener('click', () => {
+  $('sec-cat-agentes')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+$('seg-ag-keepawake')?.addEventListener('click', e => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn) return;
+  const val = btn.dataset.val;
+  atualizarSegmentedUI('seg-manter-ativo', val);
+  atualizarSegmentedUI('seg-ag-keepawake', val);
+  if (rascunho) { (rascunho.sistema ||= {}).manterAtivo = val; marcarAlteracaoConfig(); }
+  enviar({ t: 'definirManterAtivo', valor: val });
+});
+
+$('inp-filtro-clis')?.addEventListener('input', () => renderizarClisDetectadas());
+$('btn-nova-conta-api')?.addEventListener('click', () => criarNovaContaIA('gemini'));
+
+function alternarCliComoConta(item, ativar) {
+  if (!rascunho) inicializarRascunhoConfig();
+  if (!rascunho) return;
+  const pref = obterPrefAgenteCli(item);
+  const idx = rascunho.contas.findIndex(c =>
+    (item.id === 'ollama' && c.adapter === 'ollama') ||
+    (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando || c.comando === pref.comando))
+  );
+  if (ativar) {
+    if (idx >= 0) return;
+    const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
+    const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
+    if (item.id === 'ollama') {
+      rascunho.contas.push({
+        id: idNovo, cliId: 'ollama', nome: 'Ollama Local', subtitulo: 'Ollama · OLLAMA (qwen2.5-coder:7b)', cor,
+        adapter: 'ollama', modelo: 'qwen2.5-coder:7b', chaveEnv: '', url: 'http://localhost:11434',
+        comando: '', args: [], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
+      });
+    } else {
+      rascunho.contas.push({
+        id: idNovo, cliId: item.id, nome: item.nome, subtitulo: `${item.nome} · CLI (${pref.comando})`, cor,
+        adapter: 'cli', modelo: `${pref.comando}-cli`, chaveEnv: '', url: '',
+        comando: pref.comando, args: [...(pref.args || [])], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
+      });
+    }
+    const ac = (rascunho.agentesConfig ||= {});
+    if (!ac.agentePadrao) ac.agentePadrao = item.id;
+  } else if (idx >= 0) {
+    rascunho.contas.splice(idx, 1);
   }
-  contaExpandidaId = idNovo;
   renderizarConfigContas();
   renderizarClisDetectadas();
   renderizarConfigAgentes();
   marcarAlteracaoConfig();
+}
+
+function conectarCliComoConta(item) {
+  alternarCliComoConta(item, true);
 }
 
 function renderizarClisDetectadas() {
@@ -1458,13 +1586,200 @@ function renderizarClisDetectadas() {
   grpIa.innerHTML = '';
   grpSys.innerHTML = '';
 
-  const clisIa = clisDetectadas.filter(c => c.categoria === 'agente-cli');
+  const termo = ($('inp-filtro-clis')?.value || '').trim().toLowerCase();
+  const clisIa = clisDetectadas.filter(c => c.categoria === 'agente-cli' && (!termo || c.nome.toLowerCase().includes(termo) || c.comando.toLowerCase().includes(termo)));
   const clisSys = clisDetectadas.filter(c => c.categoria !== 'agente-cli');
   const instaladas = clisIa.filter(c => c.instalado);
   const disponiveis = clisIa.filter(c => !c.instalado);
   const contasLista = rascunho?.contas || Object.values(contas);
+  const padraoId = (rascunho?.agentesConfig?.agentePadrao || configServidor?.agentesConfig?.agentePadrao || '') || instaladas[0]?.id || '';
 
-  // Bloco 1: Instalado (padrão Orca)
+  const montarLinhaAgente = (item) => {
+    const pref = obterPrefAgenteCli(item);
+    const contaVinc = contasLista.find(c =>
+      (item.id === 'ollama' && c.adapter === 'ollama') ||
+      (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando || c.comando === pref.comando))
+    );
+    const ehPadrao = item.instalado && padraoId === item.id;
+    const aberto = cliDispExpandidaId === item.id;
+    const menuAb = cliMenuAbertoId === item.id;
+    const cmdLine = `${pref.comando}${pref.args.length ? ' ' + pref.args.join(' ') : ''}`;
+    const envStr = Object.entries(pref.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+
+    const r = document.createElement('div');
+    r.className = 'cfg-row stack';
+    r.style.gap = '6px';
+    r.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap">
+        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px;cursor:pointer;min-width:200px;flex:1" data-cli-exp>
+          <span style="width:28px;height:28px;border-radius:7px;background:#16161a;border:1px solid ${item.instalado ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)'};display:grid;place-items:center;color:${item.instalado ? '#e4e4e7' : '#71717a'};flex-shrink:0">${icone('terminal', 14)}</span>
+          <div style="min-width:0">
+            <div class="cfg-row-title">
+              <span>${esc(item.nome)}</span>
+              ${ehPadrao ? '<span class="st-tag">Padrão</span>' : ''}
+              ${contaVinc ? `<span class="st-tag ok">Ativo · ${esc(contaVinc.id)}</span>` : ''}
+            </div>
+            <div class="cfg-row-desc mono" style="font-size:11px">${esc(cmdLine)}${item.instalado && item.versao ? ' · ' + esc(item.versao) : ''}</div>
+          </div>
+        </div>
+        <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="seg-ctrl" data-cli-modo>
+            <button type="button" class="seg-btn ${pref.modo === 'chat' ? 'ativo' : ''}" data-m="chat" style="padding:3px 8px;font-size:11px">Chat</button>
+            <button type="button" class="seg-btn ${pref.modo === 'cli' ? 'ativo' : ''}" data-m="cli" style="padding:3px 8px;font-size:11px">CLI</button>
+          </div>
+          <label class="pill-switch" title="${item.instalado ? (contaVinc ? 'Desativar conta' : 'Ativar como conta') : 'Instale a CLI primeiro para ativar'}">
+            <input type="checkbox" data-cli-switch ${contaVinc ? 'checked' : ''} ${item.instalado ? '' : 'disabled'}><i></i>
+          </label>
+          <div class="ag-cli-menu-wrap">
+            <button class="cfg-btn" type="button" data-cli-menu-btn style="padding:3px 7px;font-size:12px" title="Mais opções">…</button>
+            ${menuAb ? `
+            <div class="ag-cli-menu">
+              ${item.instalado ? `<button type="button" data-menu-padrao>${icone('check', 12)} Definir como padrão</button>` : ''}
+              ${item.instalado ? `<button type="button" data-menu-testar>${icone('plug', 12)} Testar conexão</button>` : ''}
+              ${item.installCmd ? `<button type="button" data-menu-copiar>${icone('copy', 12)} Copiar comando de instalação</button>` : ''}
+            </div>` : ''}
+          </div>
+          <button class="cfg-btn" type="button" data-cli-exp-btn style="padding:4px 7px" title="Expandir configuração">${icone(aberto ? 'chevronDown' : 'chevronRight', 13)}</button>
+        </div>
+      </div>
+      ${aberto ? `
+      <div class="ag-cli-expand">
+        <div class="ag-grid-2">
+          <div class="cfg-field">
+            <label>Comando</label>
+            <input class="cfg-input mono-in" data-exp-cmd value="${esc(pref.comando)}">
+          </div>
+          <div class="cfg-field">
+            <label>Permissões</label>
+            <select class="cfg-select" data-exp-perm>
+              <option value="herdar" ${pref.permissoes === 'herdar' ? 'selected' : ''}>Herdar padrão global</option>
+              <option value="full" ${pref.permissoes === 'full' ? 'selected' : ''}>Acesso total</option>
+              <option value="ask" ${pref.permissoes === 'ask' ? 'selected' : ''}>Pedir aprovação</option>
+              <option value="readonly" ${pref.permissoes === 'readonly' ? 'selected' : ''}>Somente leitura</option>
+            </select>
+          </div>
+        </div>
+        <div class="cfg-field">
+          <label>Argumentos (flags)</label>
+          <div class="ag-flags-wrap" data-flags-box>
+            ${pref.args.map((fl, fi) => `<span class="ag-flag-chip mono">${esc(fl)}<button type="button" data-rem-flag="${fi}" title="Remover flag">${icone('close', 10)}</button></span>`).join('')}
+            <input class="ag-flag-add mono" data-add-flag placeholder="+ Adicionar argumento (Enter)">
+          </div>
+        </div>
+        <div class="cfg-field">
+          <label>Ambiente (KEY=VALUE, uma por linha)</label>
+          <textarea class="cfg-textarea mono-in" rows="2" data-exp-env placeholder="EXEMPLO_VAR=valor">${esc(envStr)}</textarea>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <span class="mono" style="font-size:11px;color:var(--cfg-muted)" data-teste-res="cli_${esc(item.id)}">${item.instalado ? esc(item.caminho) : (item.installCmd ? 'Instalar: ' + esc(item.installCmd) : 'Não instalado no PATH')}</span>
+          <div style="display:flex;gap:6px">
+            ${item.installCmd && !item.instalado ? `<button class="cfg-btn" type="button" data-exp-copiar style="padding:4px 10px;font-size:11.5px">${icone('copy', 12)} Copiar comando</button>` : ''}
+            ${item.instalado ? `<button class="cfg-btn" type="button" data-exp-testar style="padding:4px 10px;font-size:11.5px">${icone('plug', 12)} Testar</button>` : ''}
+          </div>
+        </div>
+      </div>` : ''}
+    `;
+
+    const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; cliMenuAbertoId = ''; renderizarClisDetectadas(); };
+    r.querySelector('[data-cli-exp]')?.addEventListener('click', toggleExp);
+    r.querySelector('[data-cli-exp-btn]')?.addEventListener('click', toggleExp);
+
+    r.querySelector('[data-cli-modo]')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-m]');
+      if (!b) return;
+      salvarPrefAgenteCli(item, { modo: b.dataset.m });
+      renderizarClisDetectadas();
+    });
+
+    r.querySelector('[data-cli-switch]')?.addEventListener('change', e => {
+      alternarCliComoConta(item, e.target.checked);
+    });
+
+    r.querySelector('[data-cli-menu-btn]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      cliMenuAbertoId = menuAb ? '' : item.id;
+      renderizarClisDetectadas();
+    });
+
+    r.querySelector('[data-menu-padrao]')?.addEventListener('click', () => {
+      if (!rascunho) inicializarRascunhoConfig();
+      if (rascunho) { (rascunho.agentesConfig ||= {}).agentePadrao = item.id; marcarAlteracaoConfig(); }
+      cliMenuAbertoId = '';
+      renderizarClisDetectadas();
+    });
+
+    const dispararTeste = () => {
+      const sp = r.querySelector(`[data-teste-res="cli_${item.id}"]`);
+      if (sp) { sp.className = 'st-tag'; sp.textContent = 'Testando conexão real…'; }
+      enviar({
+        t: 'testarConta',
+        conta: item.id === 'ollama'
+          ? { id: `cli_${item.id}`, adapter: 'ollama', url: 'http://localhost:11434', modelo: 'qwen2.5-coder:7b' }
+          : { id: `cli_${item.id}`, adapter: 'cli', comando: pref.comando }
+      });
+    };
+
+    r.querySelector('[data-menu-testar]')?.addEventListener('click', () => {
+      cliMenuAbertoId = '';
+      cliDispExpandidaId = item.id;
+      renderizarClisDetectadas();
+      setTimeout(() => {
+        const sp = document.querySelector(`[data-teste-res="cli_${item.id}"]`);
+        if (sp) { sp.className = 'st-tag'; sp.textContent = 'Testando conexão real…'; }
+        enviar({ t: 'testarConta', conta: item.id === 'ollama' ? { id: `cli_${item.id}`, adapter: 'ollama', url: 'http://localhost:11434' } : { id: `cli_${item.id}`, adapter: 'cli', comando: pref.comando } });
+      }, 30);
+    });
+
+    const copiarInstall = async (btn) => {
+      try {
+        await navigator.clipboard.writeText(item.installCmd);
+        if (btn) {
+          const orig = btn.innerHTML;
+          btn.innerHTML = `${icone('check', 12)} Copiado`;
+          setTimeout(() => { btn.innerHTML = orig; }, 1500);
+        }
+      } catch {}
+    };
+    r.querySelector('[data-menu-copiar]')?.addEventListener('click', () => { copiarInstall(null); cliMenuAbertoId = ''; renderizarClisDetectadas(); });
+    r.querySelector('[data-exp-copiar]')?.addEventListener('click', e => copiarInstall(e.currentTarget));
+    r.querySelector('[data-exp-testar]')?.addEventListener('click', dispararTeste);
+
+    r.querySelector('[data-exp-cmd]')?.addEventListener('change', e => {
+      salvarPrefAgenteCli(item, { comando: e.target.value.trim() || item.comando });
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-exp-perm]')?.addEventListener('change', e => {
+      salvarPrefAgenteCli(item, { permissoes: e.target.value });
+    });
+    r.querySelectorAll('[data-rem-flag]').forEach(btn => {
+      btn.onclick = () => {
+        const novos = [...pref.args];
+        novos.splice(Number(btn.dataset.remFlag), 1);
+        salvarPrefAgenteCli(item, { args: novos });
+        renderizarClisDetectadas();
+      };
+    });
+    r.querySelector('[data-add-flag]')?.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const val = e.target.value.trim();
+      if (!val) return;
+      salvarPrefAgenteCli(item, { args: [...pref.args, ...val.split(/\s+/)] });
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-exp-env]')?.addEventListener('change', e => {
+      const envObj = {};
+      e.target.value.split(/\r?\n/).forEach(line => {
+        const idx = line.indexOf('=');
+        if (idx > 0) envObj[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+      });
+      salvarPrefAgenteCli(item, { env: envObj });
+    });
+
+    return r;
+  };
+
+  // Bloco 1: Instalado
   const lblInst = document.createElement('div');
   lblInst.className = 'cli-sub-label';
   lblInst.innerHTML = `<span>Instalado (${instaladas.length} ${instaladas.length === 1 ? 'detectado' : 'detectados'})</span>`;
@@ -1473,42 +1788,9 @@ function renderizarClisDetectadas() {
   const boxInst = document.createElement('div');
   boxInst.className = 'cfg-group';
   if (!instaladas.length) {
-    boxInst.innerHTML = '<div class="cfg-row"><div class="cfg-row-desc">Nenhuma CLI de IA detectada no PATH atual. Conecte via API Key acima ou instale uma CLI abaixo.</div></div>';
+    boxInst.innerHTML = '<div class="cfg-row"><div class="cfg-row-desc">Nenhuma CLI de IA encontrada para o filtro atual.</div></div>';
   } else {
-    for (const item of instaladas) {
-      const contaVinc = contasLista.find(c =>
-        (item.id === 'ollama' && c.adapter === 'ollama') ||
-        (c.adapter === 'cli' && c.comando === item.comando)
-      );
-      const r = document.createElement('div');
-      r.className = 'cfg-row';
-      const sub = `${item.caminho}${item.versao ? ' · ' + item.versao : ''}`;
-      r.innerHTML = `
-        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
-          <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(52,211,153,0.28);display:grid;place-items:center;color:#34d399;flex-shrink:0">${icone('terminal', 14)}</span>
-          <div style="min-width:0">
-            <div class="cfg-row-title">
-              <span>${esc(item.nome)}</span>
-              <span class="st-tag ok">Instalado</span>
-              ${contaVinc ? `<span class="cli-padrao-tag">Conta ${esc(contaVinc.id)}</span>` : ''}
-            </div>
-            <div class="cfg-row-desc mono" style="font-size:11px">${esc(sub)}</div>
-          </div>
-        </div>
-        <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px">
-          ${contaVinc
-            ? `<button class="cfg-btn" type="button" data-cli-cfg style="padding:4px 10px;font-size:11.5px">Configurar ${icone('chevronRight', 12)}</button>`
-            : `<button class="cfg-btn-primary" type="button" data-cli-usar style="padding:4px 10px;font-size:11.5px">${icone('plus', 12)} Usar como conta</button>`}
-        </div>
-      `;
-      r.querySelector('[data-cli-usar]')?.addEventListener('click', () => conectarCliComoConta(item));
-      r.querySelector('[data-cli-cfg]')?.addEventListener('click', () => {
-        contaExpandidaId = contaVinc.id;
-        renderizarConfigContas();
-        $('cfg-lista-contas')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
-      boxInst.append(r);
-    }
+    instaladas.forEach(item => boxInst.append(montarLinhaAgente(item)));
   }
   grpIa.append(boxInst);
 
@@ -1521,47 +1803,7 @@ function renderizarClisDetectadas() {
 
     const boxDisp = document.createElement('div');
     boxDisp.className = 'cfg-group';
-    for (const item of disponiveis) {
-      const aberto = cliDispExpandidaId === item.id;
-      const r = document.createElement('div');
-      r.className = 'cfg-row stack';
-      r.style.gap = '6px';
-      r.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%">
-          <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px;cursor:pointer" data-cli-exp>
-            <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(255,255,255,0.07);display:grid;place-items:center;color:#71717a;flex-shrink:0">${icone('terminal', 14)}</span>
-            <div style="min-width:0">
-              <div class="cfg-row-title">
-                <span>${esc(item.nome)}</span>
-                <code class="mono" style="font-size:11px;color:var(--cfg-muted)">${esc(item.comando)}</code>
-              </div>
-              <div class="cfg-row-desc" style="font-size:11.5px">${esc(item.descricao || 'Não instalado no PATH')}</div>
-            </div>
-          </div>
-          <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:6px">
-            ${item.installCmd ? `<button class="cfg-btn" type="button" data-cli-copiar="${esc(item.installCmd)}" style="padding:4px 9px;font-size:11.5px">${icone('copy', 12)} Copiar comando</button>` : ''}
-            <button class="cfg-btn" type="button" data-cli-exp-btn style="padding:4px 7px" title="Ver comando de instalação">${icone(aberto ? 'chevronDown' : 'chevronRight', 13)}</button>
-          </div>
-        </div>
-        ${aberto && item.installCmd ? `
-        <div class="cli-avail-extra" style="width:100%">
-          <code class="mono" style="font-size:11.5px;color:#e4e4e7">${esc(item.installCmd)}</code>
-          <span style="font-size:11px;color:var(--cfg-muted)">Após instalar, clique em Re-escanear</span>
-        </div>` : ''}
-      `;
-      const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; renderizarClisDetectadas(); };
-      r.querySelector('[data-cli-exp]')?.addEventListener('click', toggleExp);
-      r.querySelector('[data-cli-exp-btn]')?.addEventListener('click', toggleExp);
-      const bCop = r.querySelector('[data-cli-copiar]');
-      if (bCop) bCop.onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(bCop.dataset.cliCopiar);
-          bCop.innerHTML = `${icone('check', 12)} Copiado`;
-          setTimeout(() => { bCop.innerHTML = `${icone('copy', 12)} Copiar comando`; }, 1500);
-        } catch {}
-      };
-      boxDisp.append(r);
-    }
+    disponiveis.forEach(item => boxDisp.append(montarLinhaAgente(item)));
     grpIa.append(boxDisp);
   }
 
@@ -1583,6 +1825,10 @@ function renderizarClisDetectadas() {
     grpSys.append(r);
   }
 }
+
+document.addEventListener('click', () => {
+  if (cliMenuAbertoId) { cliMenuAbertoId = ''; renderizarClisDetectadas(); }
+});
 
 function renderizarPerfisCli() {
   const grp = $('cli-perfis-group');
@@ -1687,14 +1933,16 @@ function renderizarConfigContas() {
     const argsStr = Array.isArray(c.args) ? c.args.join(' ') : '';
     const aberta = contaExpandidaId === c.id;
     const ehCli = c.adapter === 'cli';
-    const ehApi = c.adapter === 'gemini' || c.adapter === 'openai';
+    const ehApi = c.adapter === 'gemini' || c.adapter === 'openai' || c.adapter === 'anthropic';
     const ehOllama = c.adapter === 'ollama';
     const emUso = todosAgCidade.filter(a => a.conta === c.id).length;
     const urlDefault = c.adapter === 'gemini'
       ? 'https://generativelanguage.googleapis.com/v1beta'
-      : (c.adapter === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434');
+      : (c.adapter === 'anthropic'
+        ? 'https://api.anthropic.com/v1'
+        : (c.adapter === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434'));
     if (ehApi && (!c.url || c.url.includes('localhost:11434'))) c.url = urlDefault;
-    const clisSuportadas = ['agy', 'gemini', 'claude', 'codex', 'copilot', 'kimi', 'aider', 'opencode', 'grok'];
+    const clisSuportadas = Object.keys(PRESET_FLAGS_CLI);
     const phChave = c.temApiKeyLocal ? '•••••••••••• (chave salva localmente — digite para substituir)' : 'Cole sua chave de API aqui (opcional, salva localmente)';
 
     grp.innerHTML = `
@@ -1725,9 +1973,10 @@ function renderizarConfigContas() {
           <div class="cfg-field">
             <label>Adaptador</label>
             <select class="cfg-select" data-k="adapter">
-              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>CLI Local (Antigravity / Gemini / Copilot / Claude)</option>
+              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>CLI Local (Agente no Terminal)</option>
               <option value="gemini" ${c.adapter === 'gemini' ? 'selected' : ''}>API HTTP · Google Gemini</option>
               <option value="openai" ${c.adapter === 'openai' ? 'selected' : ''}>API HTTP · OpenAI / OpenRouter</option>
+              <option value="anthropic" ${c.adapter === 'anthropic' ? 'selected' : ''}>API HTTP · Anthropic Claude</option>
               <option value="ollama" ${c.adapter === 'ollama' ? 'selected' : ''}>Ollama Local</option>
             </select>
           </div>
@@ -1796,8 +2045,12 @@ function renderizarConfigContas() {
             c.chaveEnv = 'GEMINI_API_KEY';
           } else if (c.adapter === 'openai') {
             c.url = 'https://api.openai.com/v1';
-            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.includes(':')) c.modelo = 'gpt-4o-mini';
+            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('claude') || c.modelo.includes(':')) c.modelo = 'gpt-4o-mini';
             c.chaveEnv = 'OPENAI_API_KEY';
+          } else if (c.adapter === 'anthropic') {
+            c.url = 'https://api.anthropic.com/v1';
+            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('gpt') || c.modelo.includes(':')) c.modelo = 'claude-sonnet-4-20250514';
+            c.chaveEnv = 'ANTHROPIC_API_KEY';
           } else if (c.adapter === 'ollama') {
             c.url = 'http://localhost:11434';
             if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('gpt')) c.modelo = 'qwen2.5-coder:7b';
@@ -1925,8 +2178,8 @@ function renderizarContasAtivasNoCli() {
   });
 }
 
-$('btn-nova-conta').onclick = criarNovaContaIA;
-$('btn-cli-nova-conta')?.addEventListener('click', criarNovaContaIA);
+$('btn-nova-conta').onclick = () => { criarNovaContaIA('gemini'); $('cfg-lista-contas')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+$('btn-cli-nova-conta')?.addEventListener('click', () => criarNovaContaIA('gemini'));
 
 const PALETAS_PIXEL = {
   pele: ['#f6d2b8', '#f1c29b', '#e0ac82', '#c6865c', '#9c623e', '#6f4228'],
@@ -3443,6 +3696,7 @@ $('seg-manter-ativo')?.addEventListener('click', e => {
   if (!btn) return;
   const val = btn.dataset.val;
   atualizarSegmentedUI('seg-manter-ativo', val);
+  atualizarSegmentedUI('seg-ag-keepawake', val);
   if (rascunho) { (rascunho.sistema ||= {}).manterAtivo = val; marcarAlteracaoConfig(); }
   enviar({ t: 'definirManterAtivo', valor: val });
 });
@@ -3819,6 +4073,229 @@ $('btn-prj-remover')?.addEventListener('click', async () => {
 // =========================================================================
 // SERVIDORES MCP (CATÁLOGO RÁPIDO + PERSONALIZADO + PERSISTÊNCIA + TESTE)
 // =========================================================================
+const CATALOGO_PROVEDORES = [
+  {
+    id: 'github', nome: 'GitHub', ico: 'gitBranch',
+    desc: 'Pull requests, issues, status de checks e repositórios via gh CLI ou Personal Access Token.',
+    sub: 'Autentique usando o GitHub CLI (gh) já instalado na máquina ou informe um Personal Access Token (PAT).',
+    tabs: [
+      { id: 'cli', label: 'CLI Local (gh)' },
+      { id: 'token', label: 'Token de acesso (PAT)' }
+    ]
+  },
+  {
+    id: 'gitlab', nome: 'GitLab', ico: 'gitBranch',
+    desc: 'Merge requests, pipelines e issues via glab CLI ou Personal Access Token.',
+    sub: 'Use o GitLab CLI (glab) autenticado localmente ou informe um Personal Access Token com escopo api.',
+    tabs: [
+      { id: 'cli', label: 'CLI Local (glab)' },
+      { id: 'token', label: 'Token de acesso (PAT)' }
+    ]
+  },
+  {
+    id: 'bitbucket', nome: 'Bitbucket', ico: 'gitBranch',
+    desc: 'Repositórios, pull requests e revisões em workspaces Bitbucket Cloud.',
+    sub: 'Conecte com seu e-mail Atlassian + token de API ou usando um token de acesso do repositório/workspace.',
+    tabs: [
+      { id: 'email-token', label: 'E-mail e token de API' },
+      { id: 'token-acesso', label: 'Token de acesso' }
+    ]
+  },
+  {
+    id: 'azure', nome: 'Azure DevOps', ico: 'layers',
+    desc: 'Repositórios Git, work items e pull requests na sua organização Azure DevOps.',
+    sub: 'Informe o nome da sua organização (dev.azure.com/<org>) e um Personal Access Token (PAT).',
+    tabs: [{ id: 'pat', label: 'Organização e PAT' }]
+  },
+  {
+    id: 'linear', nome: 'Linear', ico: 'workflow',
+    desc: 'Issues, ciclos e prioridades sincronizados como contexto para os agentes.',
+    sub: 'Gere uma Personal API Key em Linear → Settings → Security & access → Personal API keys.',
+    tabs: [{ id: 'apikey', label: 'Chave de API' }]
+  }
+];
+
+let integModalAtual = null;
+let integModalMetodo = '';
+
+function renderizarIntegracoesProvedores() {
+  const box = $('integ-provedores-box');
+  if (!box) return;
+  box.innerHTML = '';
+
+  for (const prov of CATALOGO_PROVEDORES) {
+    const st = integracoesStatus[prov.id] || { status: 'nao-configurado', detalhe: 'Não configurado' };
+    const conectado = st.status === 'conectado';
+    const naoInst = st.status === 'nao-instalado';
+    const badgeCls = conectado ? 'ok' : (naoInst ? 'warn' : '');
+    const badgeTxt = conectado ? 'Conectado' : (naoInst ? 'Não instalado' : 'Não configurado');
+
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    r.innerHTML = `
+      <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
+        <span style="width:30px;height:30px;border-radius:8px;background:#16161a;border:1px solid rgba(255,255,255,0.09);display:grid;place-items:center;color:${conectado ? '#fafafa' : '#a1a1aa'};flex-shrink:0">${icone(prov.ico, 14)}</span>
+        <div style="min-width:0">
+          <div class="cfg-row-title">
+            <span>${esc(prov.nome)}</span>
+            <span class="st-tag ${badgeCls}">${badgeTxt}</span>
+          </div>
+          <div class="cfg-row-desc">${esc(conectado ? (st.detalhe || prov.desc) : prov.desc)}</div>
+        </div>
+      </div>
+      <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:6px">
+        <button class="cfg-btn" type="button" data-prov-recheck title="Verificar novamente" style="padding:5px 8px">${icone('refresh', 12)}</button>
+        <button class="${conectado ? 'cfg-btn' : 'cfg-btn-primary'}" type="button" data-prov-conectar style="padding:5px 12px;font-size:12px">${conectado ? 'Configurar' : 'Conectar'}</button>
+      </div>
+    `;
+    r.querySelector('[data-prov-recheck]').onclick = () => enviar({ t: 'verificarIntegracoes' });
+    r.querySelector('[data-prov-conectar]').onclick = () => abrirModalIntegracao(prov.id);
+    box.append(r);
+  }
+}
+
+function renderizarCamposModalIntegracao() {
+  const prov = integModalAtual;
+  const fields = $('integ-modal-fields');
+  const tabsEl = $('integ-auth-tabs');
+  if (!prov || !fields || !tabsEl) return;
+  const st = integracoesStatus[prov.id] || {};
+
+  if (prov.tabs.length > 1) {
+    tabsEl.style.display = 'flex';
+    tabsEl.innerHTML = prov.tabs.map(t => `<button type="button" class="modal-auth-tab ${integModalMetodo === t.id ? 'ativo' : ''}" data-auth-tab="${t.id}">${esc(t.label)}</button>`).join('');
+    tabsEl.querySelectorAll('[data-auth-tab]').forEach(b => {
+      b.onclick = () => { integModalMetodo = b.dataset.authTab; renderizarCamposModalIntegracao(); };
+    });
+  } else {
+    tabsEl.style.display = 'none';
+  }
+
+  const phTok = st.temToken ? '•••••••••••• (salvo localmente — digite para substituir)' : 'Cole o token aqui';
+
+  if ((prov.id === 'github' || prov.id === 'gitlab') && integModalMetodo === 'cli') {
+    const cliNome = prov.id === 'github' ? 'gh' : 'glab';
+    fields.innerHTML = `
+      <div class="cfg-group">
+        <div class="cfg-row">
+          <div class="cfg-row-info">
+            <div class="cfg-row-title">${cliNome} CLI ${st.cliInstalada ? '<span class="st-tag ok">Instalado</span>' : '<span class="st-tag warn">Não instalado</span>'}</div>
+            <div class="cfg-row-desc">${esc(st.detalhe || `Execute "${cliNome} auth login" no terminal embutido e clique em Testar conexão.`)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (prov.id === 'github') {
+    fields.innerHTML = `
+      <div class="cfg-field">
+        <label>Personal Access Token (PAT)</label>
+        <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+      </div>
+      <div style="font-size:11.5px;color:var(--cfg-muted)">Gere em GitHub → Settings → Developer settings → Personal access tokens (escopo repo).</div>
+    `;
+  } else if (prov.id === 'gitlab') {
+    fields.innerHTML = `
+      <div class="cfg-field">
+        <label>Host GitLab</label>
+        <input class="cfg-input mono-in" id="integ-in-host" value="${esc(st.host || 'gitlab.com')}" placeholder="gitlab.com">
+      </div>
+      <div class="cfg-field">
+        <label>Personal Access Token</label>
+        <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+      </div>
+    `;
+  } else if (prov.id === 'bitbucket' && integModalMetodo === 'email-token') {
+    fields.innerHTML = `
+      <div class="cfg-field">
+        <label>E-mail da conta Atlassian</label>
+        <input type="email" class="cfg-input" id="integ-in-email" value="${esc(st.email || '')}" placeholder="voce@empresa.com">
+      </div>
+      <div class="cfg-field">
+        <label>Token de API (App Password / API Token)</label>
+        <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+      </div>
+    `;
+  } else if (prov.id === 'bitbucket') {
+    fields.innerHTML = `
+      <div class="cfg-field">
+        <label>Token de acesso (Workspace / Repository Access Token)</label>
+        <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+      </div>
+    `;
+  } else if (prov.id === 'azure') {
+    fields.innerHTML = `
+      <div class="cfg-field">
+        <label>Organização (dev.azure.com/&lt;org&gt;)</label>
+        <input class="cfg-input mono-in" id="integ-in-org" value="${esc(st.org || '')}" placeholder="minha-organizacao">
+      </div>
+      <div class="cfg-field">
+        <label>Personal Access Token (PAT)</label>
+        <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+      </div>
+    `;
+  } else if (prov.id === 'linear') {
+    fields.innerHTML = `
+      <div class="cfg-field">
+        <label>Chave de API Linear</label>
+        <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+      </div>
+    `;
+  }
+}
+
+function abrirModalIntegracao(provedorId) {
+  const prov = CATALOGO_PROVEDORES.find(p => p.id === provedorId);
+  if (!prov) return;
+  integModalAtual = prov;
+  const st = integracoesStatus[prov.id] || {};
+  integModalMetodo = st.metodo && prov.tabs.some(t => t.id === st.metodo) ? st.metodo : prov.tabs[0].id;
+  if ($('integ-modal-title')) $('integ-modal-title').innerHTML = `${icone(prov.ico, 15)} Conectar ${esc(prov.nome)}`;
+  if ($('integ-modal-sub')) $('integ-modal-sub').textContent = prov.sub;
+  if ($('integ-modal-teste-res')) { $('integ-modal-teste-res').style.display = 'none'; $('integ-modal-teste-res').innerHTML = ''; }
+  if ($('btn-integ-desconectar')) $('btn-integ-desconectar').style.display = st.temToken ? 'inline-flex' : 'none';
+  renderizarCamposModalIntegracao();
+  if ($('modal-integracao')) $('modal-integracao').style.display = 'grid';
+}
+
+function coletarPayloadModalIntegracao() {
+  if (!integModalAtual) return null;
+  return {
+    provedor: integModalAtual.id,
+    metodo: integModalMetodo,
+    email: $('integ-in-email')?.value.trim() || '',
+    org: $('integ-in-org')?.value.trim() || '',
+    host: $('integ-in-host')?.value.trim() || '',
+    token: $('integ-in-token')?.value.trim() || ''
+  };
+}
+
+$('btn-integ-recheck')?.addEventListener('click', () => enviar({ t: 'verificarIntegracoes' }));
+$('btn-integ-testar')?.addEventListener('click', () => {
+  const pay = coletarPayloadModalIntegracao();
+  if (!pay) return;
+  const box = $('integ-modal-teste-res');
+  if (box) { box.style.display = 'block'; box.innerHTML = '<span class="st-tag">Verificando conexão real…</span>'; }
+  enviar({ t: 'testarIntegracao', ...pay });
+});
+$('btn-integ-salvar')?.addEventListener('click', () => {
+  const pay = coletarPayloadModalIntegracao();
+  if (!pay) return;
+  enviar({ t: 'salvarIntegracao', ...pay });
+});
+$('btn-integ-desconectar')?.addEventListener('click', () => {
+  if (!integModalAtual) return;
+  enviar({ t: 'desconectarIntegracao', provedor: integModalAtual.id });
+});
+
+$('integ-subtabs')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-integ-tab]');
+  if (!b) return;
+  const v = b.dataset.integTab;
+  $('integ-subtabs').querySelectorAll('[data-integ-tab]').forEach(x => x.classList.toggle('ativa', x === b));
+  if ($('sec-int-prov')) $('sec-int-prov').style.display = (v === 'todas' || v === 'provedores') ? '' : 'none';
+  if ($('sec-int-mcp')) $('sec-int-mcp').style.display = (v === 'todas' || v === 'mcps') ? '' : 'none';
+});
+
 const TEMPLATES_MCP = [
   { id: 'context7', nome: 'Context7', desc: 'Documentação atualizada de bibliotecas e frameworks direto no contexto.', transporte: 'stdio', comando: 'npx', args: ['-y', '@upstash/context7-mcp'], env: {}, exigeConfig: false },
   { id: 'github', nome: 'GitHub', desc: 'Issues, PRs, branches e leitura de repositórios no GitHub.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '' }, exigeConfig: true, dicaConfig: 'Requer token do GitHub' },
@@ -3834,11 +4311,13 @@ function renderizarMcps() {
   const box = $('mcp-lista-box'), catBox = $('mcp-catalogo-box'), navCnt = $('nav-mcp-count'), qtdAtivos = $('mcp-ativos-qtd');
   if (!box || !rascunho) return;
   const lista = (rascunho.mcps ||= []);
+  const provConectados = Object.values(integracoesStatus || {}).filter(s => s?.status === 'conectado').length;
   const ativosQtd = lista.filter(m => m.ativo).length;
+  const totalInteg = provConectados + ativosQtd;
   if (qtdAtivos) qtdAtivos.textContent = String(ativosQtd);
   if (navCnt) {
-    navCnt.textContent = ativosQtd > 0 ? String(ativosQtd) : '';
-    navCnt.style.display = ativosQtd > 0 ? '' : 'none';
+    navCnt.textContent = totalInteg > 0 ? String(totalInteg) : '';
+    navCnt.style.display = totalInteg > 0 ? '' : 'none';
   }
   box.innerHTML = '';
 
@@ -3917,8 +4396,8 @@ function renderizarMcps() {
           </div>
           <div style="display:flex;align-items:center;gap:7px">
             ${ja
-              ? `<span class="st-tag ${ja.ativo ? 'ok' : ''}">${ja.ativo ? 'Ativo' : 'Adicionado'}</span><button class="cfg-btn" type="button" data-cat-cfg style="padding:4px 9px;font-size:11.5px">Configurar</button>`
-              : `<button class="cfg-btn-primary" type="button" data-cat-ativar style="padding:4px 11px;font-size:11.5px">${icone('plus', 12)} Ativar</button>`}
+              ? `<span class="st-tag ${ja.ativo ? 'ok' : ''}">${ja.ativo ? 'Conectado' : 'Adicionado'}</span><button class="cfg-btn" type="button" data-cat-cfg style="padding:4px 9px;font-size:11.5px">Configurar</button>`
+              : `<button class="cfg-btn-primary" type="button" data-cat-ativar style="padding:4px 11px;font-size:11.5px">Conectar</button>`}
           </div>
         </div>
         <div style="font-size:12px;color:var(--cfg-sub)">${esc(tpl.desc)}</div>
@@ -4239,6 +4718,7 @@ $('pop-manter-body')?.addEventListener('click', e => {
   enviar({ t: 'definirManterAtivo', valor: val });
   if (rascunho) (rascunho.sistema ||= {}).manterAtivo = val;
   atualizarSegmentedUI('seg-manter-ativo', val);
+  atualizarSegmentedUI('seg-ag-keepawake', val);
   fecharTodosPopovers();
 });
 $('pop-clis-refresh')?.addEventListener('click', () => enviar({ t: 'escanearClis' }));
