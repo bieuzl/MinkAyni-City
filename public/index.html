@@ -27,7 +27,7 @@
         <div class="brand-title">MinkAyni</div>
         <div class="brand-sub">
           <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v1.2.0</span>
+          <span id="ver" class="mono">v1.3.0</span>
         </div>
       </div>
     </div>
@@ -259,10 +259,32 @@
             <span data-ico="sliders" data-sz="15"></span>
             <span class="nav-lbl">Geral</span>
           </button>
-          <button class="cfg-nav-item" data-pane="pane-futuro" type="button">
-            <span data-ico="sparkles" data-sz="15"></span>
-            <span class="nav-lbl">Futuro</span>
-            <span class="badge-beta">BETA</span>
+
+          <div class="cfg-nav-group-title">PRÓXIMAS VERSÕES</div>
+          <button class="cfg-nav-item" data-pane="pane-fut-rotinas" type="button">
+            <span data-ico="clock" data-sz="15"></span>
+            <span class="nav-lbl">Rotinas Agendadas</span>
+            <span class="badge-breve">EM BREVE</span>
+          </button>
+          <button class="cfg-nav-item" data-pane="pane-fut-integracoes" type="button">
+            <span data-ico="globe" data-sz="15"></span>
+            <span class="nav-lbl">Integrações</span>
+            <span class="badge-breve">EM BREVE</span>
+          </button>
+          <button class="cfg-nav-item" data-pane="pane-fut-mensageiros" type="button">
+            <span data-ico="bot" data-sz="15"></span>
+            <span class="nav-lbl">Mensageiros</span>
+            <span class="badge-breve">EM BREVE</span>
+          </button>
+          <button class="cfg-nav-item" data-pane="pane-fut-voz" type="button">
+            <span data-ico="mic" data-sz="15"></span>
+            <span class="nav-lbl">Comando Vocal</span>
+            <span class="badge-breve">EM BREVE</span>
+          </button>
+          <button class="cfg-nav-item" data-pane="pane-fut-mobile" type="button">
+            <span data-ico="smartphone" data-sz="15"></span>
+            <span class="nav-lbl">Acesso Móvel</span>
+            <span class="badge-breve">EM BREVE</span>
           </button>
         </nav>
       </aside>
@@ -1018,50 +1040,105 @@
                 </div>
 
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Visual do Mapa & Barra Inferior</h3></div>
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Mapa da Cidade & Animação</h3></div>
                   <div class="cfg-group">
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">Plaquetas de nome e balões de atividade</div>
-                        <div class="cfg-row-desc">Exibe identificação e estado dos agentes sobre o mapa da cidade.</div>
+                        <div class="cfg-row-title">Plaquetas de nome dos agentes</div>
+                        <div class="cfg-row-desc">Mostra o nome de cada integrante acima do personagem no mapa.</div>
                       </div>
-                      <div class="cfg-row-ctrl" style="display:flex;gap:12px;align-items:center">
-                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--cfg-sub)">Plaquetas <span class="pill-switch"><input type="checkbox" id="sim-plaquetas"><i></i></span></label>
-                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--cfg-sub)">Balões <span class="pill-switch"><input type="checkbox" id="sim-baloes"><i></i></span></label>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="sim-plaquetas"><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Balões de atividade</div>
+                        <div class="cfg-row-desc">Exibe balões discretos de status quando agentes estão trabalhando ou descansando.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="sim-baloes"><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Tráfego decorativo nas avenidas</div>
+                        <div class="cfg-row-desc">Mantém veículos circulando nas vias urbanas ao redor dos quarteirões.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="sim-carros"><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Câmera suave entre quarteirões</div>
+                        <div class="cfg-row-desc">Interpola suavemente zoom e deslocamento ao alternar entre edifícios.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="exp-camera-suave" checked><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Velocidade dos agentes (0.5x – 2.5x)</div>
+                        <div class="cfg-row-desc">Controla o ritmo de deslocamento dos personagens dentro dos escritórios.</div>
+                      </div>
+                      <div class="cfg-row-ctrl">
+                        <div class="ag-suffix-wrap" style="width:110px">
+                          <input type="number" class="cfg-input mono-in" step="0.1" min="0.5" max="2.5" id="sim-vel">
+                          <span class="ag-suffix-tag">x</span>
+                        </div>
                       </div>
                     </div>
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">Tráfego nas avenidas & Câmera suave</div>
-                        <div class="cfg-row-desc">Carros circulando nas vias e interpolação suave entre quarteirões.</div>
+                        <div class="cfg-row-title">Volume dos avisos (%)</div>
+                        <div class="cfg-row-desc">Intensidade dos sinais sonoros sintetizados nas conclusões e aprovações.</div>
                       </div>
-                      <div class="cfg-row-ctrl" style="display:flex;gap:12px;align-items:center">
-                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--cfg-sub)">Carros <span class="pill-switch"><input type="checkbox" id="sim-carros"><i></i></span></label>
-                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--cfg-sub)">Câmera <span class="pill-switch"><input type="checkbox" id="exp-camera-suave" checked><i></i></span></label>
-                      </div>
-                    </div>
-                    <div class="cfg-row">
-                      <div class="cfg-row-info">
-                        <div class="cfg-row-title">Velocidade dos agentes, volume e fonte de logs (px)</div>
-                        <div class="cfg-row-desc">Ajustes finos de animação, áudio e leitura do painel de atividade.</div>
-                      </div>
-                      <div class="cfg-row-ctrl" style="display:flex;gap:8px;align-items:center">
-                        <input type="number" class="cfg-input num" step="0.2" min="0.4" max="2.5" id="sim-vel" title="Velocidade">
-                        <input type="number" class="cfg-input num" min="0" max="100" id="sim-vol" title="Volume (%)">
-                        <input type="number" class="cfg-input num" min="10" max="18" id="apr-fonte-log" title="Fonte do log (px)">
+                      <div class="cfg-row-ctrl">
+                        <div class="ag-suffix-wrap" style="width:110px">
+                          <input type="number" class="cfg-input mono-in" min="0" max="100" id="sim-vol">
+                          <span class="ag-suffix-tag">%</span>
+                        </div>
                       </div>
                     </div>
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">Indicadores visíveis na barra inferior</div>
-                        <div class="cfg-row-desc">Escolha quais atalhos ficam visíveis na barra de status.</div>
+                        <div class="cfg-row-title">Tamanho da fonte dos logs (px)</div>
+                        <div class="cfg-row-desc">Ajusta a legibilidade do painel de atividade e terminal embutido.</div>
                       </div>
-                      <div class="cfg-row-ctrl" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end">
-                        <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--cfg-sub)">Uso <span class="pill-switch"><input type="checkbox" id="apr-sb-uso"><i></i></span></label>
-                        <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--cfg-sub)">Ativo <span class="pill-switch"><input type="checkbox" id="apr-sb-manter"><i></i></span></label>
-                        <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--cfg-sub)">CLIs <span class="pill-switch"><input type="checkbox" id="apr-sb-clis"><i></i></span></label>
-                        <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--cfg-sub)">Recursos <span class="pill-switch"><input type="checkbox" id="apr-sb-recursos"><i></i></span></label>
+                      <div class="cfg-row-ctrl">
+                        <div class="ag-suffix-wrap" style="width:110px">
+                          <input type="number" class="cfg-input mono-in" min="10" max="18" id="apr-fonte-log">
+                          <span class="ag-suffix-tag">px</span>
+                        </div>
                       </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="cfg-sec-wrap">
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Barra de Status Inferior</h3></div>
+                  <div class="cfg-group">
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Status e uso de provedores de IA</div>
+                        <div class="cfg-row-desc">Exibe o indicador de conexão e consumo de tokens no canto inferior esquerdo.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="apr-sb-uso"><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Indicador Manter Ativo (Keep-Awake)</div>
+                        <div class="cfg-row-desc">Atalho rápido na barra inferior para alternar a prevenção de suspensão.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="apr-sb-manter"><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Contador de CLIs detectadas</div>
+                        <div class="cfg-row-desc">Abre o popover rápido de CLIs de IA e ferramentas do ambiente.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="apr-sb-clis"><i></i></label></div>
+                    </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Monitor de recursos e portas</div>
+                        <div class="cfg-row-desc">Mostra CPU, RAM real do sistema e porta local ativa no rodapé.</div>
+                      </div>
+                      <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="apr-sb-recursos"><i></i></label></div>
                     </div>
                   </div>
                 </div>
@@ -1159,81 +1236,223 @@
                     </div>
                   </div>
                 </div>
+
+                <div class="cfg-sec-wrap">
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Sobre</h3></div>
+                  <div class="cfg-group">
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">MinkAyni City <span class="st-tag mono" id="sobre-versao-lbl">v1.3.0</span></div>
+                        <div class="cfg-row-desc" id="sobre-status-txt">Orquestrador local multi-agente com execução 100% em disco e loopback (127.0.0.1).</div>
+                      </div>
+                      <div class="cfg-row-ctrl">
+                        <button class="cfg-btn" id="btn-verificar-updates" type="button"><span data-ico="refresh" data-sz="13"></span> Verificar atualizações</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <!-- PANE 11: FUTURO (Todos os recursos BETA consolidados em uma única página) -->
-            <div class="cfg-pane" id="pane-futuro" data-titulo="Futuro">
-              <div class="cfg-pane-banner-busca">Futuro</div>
+            <!-- PRÓXIMAS VERSÕES: 5 PÁGINAS MONOCROMÁTICAS DEDICADAS -->
+            <div class="cfg-pane" id="pane-fut-rotinas" data-titulo="Rotinas Agendadas">
+              <div class="cfg-pane-banner-busca">Rotinas Agendadas</div>
               <div class="cfg-page-head">
                 <div>
-                  <h2>Futuro <span class="badge-beta">BETA</span></h2>
-                  <p>Recursos em planejamento e prévia técnica previstos para as próximas versões do MinkAyni.</p>
+                  <h2>Rotinas Agendadas <span class="badge-breve">EM BREVE</span></h2>
+                  <p>Agende tarefas recorrentes (Cron) para auditoria de testes, revisão de dependências e resumos automáticos por edifício.</p>
                 </div>
               </div>
-
-              <div class="futuro-grid">
-                <div class="futuro-card">
-                  <div class="futuro-card-head">
-                    <b><span data-ico="clock" data-sz="14"></span> Rotinas Agendadas</b>
-                    <span class="badge-beta">BETA</span>
-                  </div>
-                  <p>Execuções recorrentes (Cron) para auditoria noturna de testes, revisão de dependências e resumo diário de entregas.</p>
-                  <div class="futuro-card-foot">
-                    <span style="font-size:11px;color:var(--cfg-muted)">Em breve — previsto para próximas versões</span>
-                    <button class="cfg-btn" type="button" disabled style="padding:3px 9px;font-size:11px">Em breve</button>
-                  </div>
-                </div>
-
-                <div class="futuro-card">
-                  <div class="futuro-card-head">
-                    <b><span data-ico="globe" data-sz="14"></span> Pontes Externas (GitHub & Linear)</b>
-                    <span class="badge-beta">BETA</span>
-                  </div>
-                  <p>Sincronização bidirecional de issues, ciclos e pull requests diretamente com as filas de cada edifício.</p>
-                  <div class="futuro-card-foot">
-                    <span style="font-size:11px;color:var(--cfg-muted)">Em breve — previsto para próximas versões</span>
-                    <button class="cfg-btn" type="button" disabled style="padding:3px 9px;font-size:11px">Em breve</button>
-                  </div>
-                </div>
-
-                <div class="futuro-card">
-                  <div class="futuro-card-head">
-                    <b><span data-ico="bot" data-sz="14"></span> Mensageiros (Telegram, Discord & Slack)</b>
-                    <span class="badge-beta">BETA</span>
-                  </div>
-                  <p>Envie tarefas ao Diretor Geral e aprove prompts pendentes diretamente por bots oficiais em canais de equipe.</p>
-                  <div class="futuro-card-foot">
-                    <span style="font-size:11px;color:var(--cfg-muted)">Em breve — previsto para próximas versões</span>
-                    <button class="cfg-btn" type="button" disabled style="padding:3px 9px;font-size:11px">Em breve</button>
-                  </div>
-                </div>
-
-                <div class="futuro-card">
-                  <div class="futuro-card-head">
-                    <b><span data-ico="mic" data-sz="14"></span> Comando Vocal</b>
-                    <span class="badge-beta">BETA</span>
-                  </div>
-                  <p>Ditado local via Whisper / Push-to-Talk (⌥ Espaço) para despachar tarefas por voz ao edifício ativo.</p>
-                  <div class="futuro-card-foot">
-                    <span style="font-size:11px;color:var(--cfg-muted)">Em breve — previsto para próximas versões</span>
-                    <button class="cfg-btn" type="button" disabled style="padding:3px 9px;font-size:11px">Em breve</button>
-                  </div>
-                </div>
-              </div>
-
               <div class="cfg-sec-wrap">
-                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Acesso Móvel (Prévia de Pareamento LAN)</h3></div>
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Automação Recorrente</h3></div>
                 <div class="cfg-group">
-                  <div class="cfg-row stack">
-                    <div class="qr-box">
-                      <div class="qr-matrix" id="mob-qr-svg" aria-label="QR Code de pareamento mobile"></div>
-                      <div style="display:flex;flex-direction:column;gap:5px;min-width:0">
-                        <b style="font-size:13px;color:var(--cfg-ink)">MinkAyni Mobile Companion <span class="badge-beta">BETA</span></b>
-                        <span style="font-size:12px;color:var(--cfg-sub)" id="mob-host-desc">Host local e IP LAN detectados.</span>
-                        <span style="font-size:12px;color:var(--cfg-sub)">Endpoint previsto: <code id="mob-endpoint-txt" class="mono">http://127.0.0.1:4760</code> <span class="st-tag mono" id="mob-lan-badge">127.0.0.1:4760</span></span>
-                        <span style="font-size:11px;color:var(--cfg-muted)">Em breve — previsto para próximas versões. Nenhuma porta externa é aberta automaticamente.</span>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Habilitar agendador local (Cron)</div>
+                      <div class="cfg-row-desc">Executa rotinas programadas em segundo plano respeitando os limites de cota.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" disabled><i></i></label></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Auditoria noturna de testes</div>
+                      <div class="cfg-row-desc">Executa a suíte de validação nos projetos ativos às 02:00 e registra o relatório em Entregas.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><input class="cfg-input mono-in" value="0 2 * * *" disabled style="width:120px"></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Resumo diário de commits e entregas</div>
+                      <div class="cfg-row-desc">Consolida o progresso de todos os quarteirões ao final do expediente.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" disabled><i></i></label></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cfg-pane" id="pane-fut-integracoes" data-titulo="Integrações">
+              <div class="cfg-pane-banner-busca">Integrações</div>
+              <div class="cfg-page-head">
+                <div>
+                  <h2>Integrações <span class="badge-breve">EM BREVE</span></h2>
+                  <p>Sincronize issues, pull requests e ciclos de trabalho diretamente com os projetos da cidade.</p>
+                </div>
+              </div>
+              <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Plataformas de Engenharia</h3></div>
+                <div class="cfg-group">
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">GitHub Issues & Pull Requests</div>
+                      <div class="cfg-row-desc">Importa issues atribuídas como pedidos e abre PRs automáticos ao concluir entregas.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><button class="cfg-btn" type="button" disabled>Conectar</button></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Linear</div>
+                      <div class="cfg-row-desc">Sincronização bidirecional de ciclos, prioridades e status de tarefas.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><button class="cfg-btn" type="button" disabled>Conectar</button></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Jira</div>
+                      <div class="cfg-row-desc">Vincula épicos e sprints de equipe diretamente aos edifícios locais.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><button class="cfg-btn" type="button" disabled>Conectar</button></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cfg-pane" id="pane-fut-mensageiros" data-titulo="Mensageiros">
+              <div class="cfg-pane-banner-busca">Mensageiros</div>
+              <div class="cfg-page-head">
+                <div>
+                  <h2>Mensageiros <span class="badge-breve">EM BREVE</span></h2>
+                  <p>Despache tarefas ao Diretor Geral e aprove revisões diretamente pelos canais de mensagem da sua equipe.</p>
+                </div>
+              </div>
+              <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Canais de Comunicação</h3></div>
+                <div class="cfg-group">
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Telegram Bot</div>
+                      <div class="cfg-row-desc">Receba notificações de entregas e aprove prompts pendentes por chat privado.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" disabled><i></i></label></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Discord</div>
+                      <div class="cfg-row-desc">Integração via bot por canal para acompanhar a atividade de cada projeto.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" disabled><i></i></label></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Slack</div>
+                      <div class="cfg-row-desc">Comandos slash para disparar tarefas e receber resumos de revisão no workspace.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" disabled><i></i></label></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cfg-pane" id="pane-fut-voz" data-titulo="Comando Vocal">
+              <div class="cfg-pane-banner-busca">Comando Vocal</div>
+              <div class="cfg-page-head">
+                <div>
+                  <h2>Comando Vocal <span class="badge-breve">EM BREVE</span></h2>
+                  <p>Ditado local de baixa latência para enviar instruções ao Diretor Geral sem tirar as mãos do teclado.</p>
+                </div>
+              </div>
+              <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Ditado & Push-to-Talk</h3></div>
+                <div class="cfg-group">
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Ativar reconhecimento de voz local</div>
+                      <div class="cfg-row-desc">Processamento local via Whisper sem envio de áudio para serviços externos.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" disabled><i></i></label></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Atalho Push-to-Talk</div>
+                      <div class="cfg-row-desc">Segure a tecla configurada para ditar um pedido ao projeto ativo.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><code class="kbd">⌥ Espaço</code></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Idioma principal</div>
+                      <div class="cfg-row-desc">Idioma usado para transcrição de comandos técnicos.</div>
+                    </div>
+                    <div class="cfg-row-ctrl">
+                      <select class="cfg-select" disabled>
+                        <option>Português (Brasil)</option>
+                        <option>English (US)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cfg-pane" id="pane-fut-mobile" data-titulo="Acesso Móvel">
+              <div class="cfg-pane-banner-busca">Acesso Móvel</div>
+              <div class="cfg-page-head">
+                <div>
+                  <h2>Acesso Móvel <span class="badge-breve">EM BREVE</span></h2>
+                  <p>Acompanhe seus edifícios e aprove revisões pelo celular na mesma rede local ou via túnel seguro.</p>
+                </div>
+              </div>
+              <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Conexão & Pareamento</h3></div>
+                <div class="cfg-group">
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Nome da máquina</div>
+                      <div class="cfg-row-desc">Identificação deste computador na rede local.</div>
+                    </div>
+                    <div class="cfg-row-ctrl">
+                      <code class="mono" id="mob-host-val" style="font-size:12px;color:#e4e4e7">localhost</code>
+                    </div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Modo de conexão</div>
+                      <div class="cfg-row-desc">Escolha entre acesso direto na rede Wi-Fi local ou conexão via relay criptografado.</div>
+                    </div>
+                    <div class="cfg-row-ctrl">
+                      <div class="seg-ctrl" id="seg-mobile-modo" role="radiogroup">
+                        <button type="button" class="seg-btn" data-val="relay" disabled>Relay</button>
+                        <button type="button" class="seg-btn ativo" data-val="lan" disabled>Rede local</button>
                       </div>
+                    </div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Endereço na rede local</div>
+                      <div class="cfg-row-desc">IP local detectado para acesso na mesma rede Wi-Fi.</div>
+                    </div>
+                    <div class="cfg-row-ctrl" style="display:flex;gap:8px;align-items:center">
+                      <input class="cfg-input mono-in" id="mob-lan-input" readonly value="http://127.0.0.1:4760" style="width:210px">
+                      <button class="cfg-btn" id="btn-mob-copiar-ip" type="button"><span data-ico="copy" data-sz="12"></span> Copiar</button>
+                    </div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Pareamento rápido por QR Code</div>
+                      <div class="cfg-row-desc">Gere um código temporário para vincular o app móvel sem digitar o endereço.</div>
+                    </div>
+                    <div class="cfg-row-ctrl">
+                      <button class="cfg-btn" id="btn-mob-gerar-qr" type="button" disabled title="Disponível em breve">Gerar código QR</button>
                     </div>
                   </div>
                 </div>

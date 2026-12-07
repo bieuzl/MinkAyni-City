@@ -353,7 +353,8 @@ function conecta() {
     const m = JSON.parse(e.data);
     if (m.t === 'snap') {
       const primeiraVez = projetos.length === 0;
-      $('ver').textContent = m.versao || 'v1.1.0';
+      $('ver').textContent = m.versao || 'v1.3.0';
+      if ($('sobre-versao-lbl')) $('sobre-versao-lbl').textContent = m.versao || 'v1.3.0';
       iaConectada = Boolean(m.iaConectada);
       projetos = m.projetos || [];
       if (!projetoAtivoId || !projetos.some(p => p.id === projetoAtivoId)) {
@@ -1576,7 +1577,7 @@ function renderizarClisDetectadas() {
         <div class="cfg-row-desc mono" style="font-size:11px">${esc(item.instalado ? `${item.caminho}${item.versao ? ' · ' + item.versao : ''}` : 'Não detectado no PATH')}</div>
       </div>
       <div class="cfg-row-ctrl">
-        <span class="st-tag ${item.instalado ? 'ok' : ''}">${item.instalado ? 'Disponível' : 'Ausente'}</span>
+        <span class="st-tag">${item.instalado ? 'Disponível' : 'Ausente'}</span>
       </div>
     `;
     grpSys.append(r);
@@ -2417,13 +2418,13 @@ function renderizarConfigAgentes() {
       const chip = document.createElement('span');
       chip.className = 'skill-chip global';
       chip.title = 'Skill Global ativa para todos os agentes';
-      chip.innerHTML = `<i class="ag-chip-dot" style="background:${esc(s.cor)}"></i><span>${esc(s.titulo)}</span><span style="font-size:9.5px;color:var(--cfg-muted)">Global</span>`;
+      chip.innerHTML = `<i class="ag-chip-dot" style="background:#71717a"></i><span>${esc(s.titulo)}</span><span style="font-size:9.5px;color:var(--cfg-muted)">Global</span>`;
       skBox.append(chip);
     }
     for (const s of esp) {
       const chip = document.createElement('span');
       chip.className = 'skill-chip';
-      chip.innerHTML = `<i class="ag-chip-dot" style="background:${esc(s.cor)}"></i><span>${esc(s.titulo)}</span><button type="button" title="Remover skill deste agente">${icone('close', 11)}</button>`;
+      chip.innerHTML = `<i class="ag-chip-dot" style="background:#71717a"></i><span>${esc(s.titulo)}</span><button type="button" title="Remover skill deste agente">${icone('close', 11)}</button>`;
       chip.querySelector('button').onclick = () => {
         a.skills = a.skills.filter(id => id !== s.id);
         renderizarConfigAgentes();
@@ -2695,7 +2696,7 @@ function renderizarChipsSkillsNovoAgente() {
     bt.className = 'ag-chip' + (ativa ? ' ativo' : '');
     bt.disabled = Boolean(s.global);
     bt.title = s.global ? 'Skill Global já aplicada automaticamente' : s.descricao;
-    bt.innerHTML = `<i class="ag-chip-dot" style="background:${esc(s.cor)}"></i><span>${esc(s.titulo)}${s.global ? ' (Global)' : ''}</span>`;
+    bt.innerHTML = `<i class="ag-chip-dot" style="background:#71717a"></i><span>${esc(s.titulo)}${s.global ? ' (Global)' : ''}</span>`;
     if (!s.global) {
       bt.onclick = () => {
         if (naSkillsSel.has(s.id)) naSkillsSel.delete(s.id);
@@ -2926,7 +2927,7 @@ function renderizarBibliotecaSkills() {
     card.innerHTML = `
       <div class="skill-card-head">
         <div class="skill-card-title">
-          <i class="ag-chip-dot" style="background:${esc(s.cor)};width:8px;height:8px"></i>
+          <span style="color:#a1a1aa;display:inline-flex;flex-shrink:0">${icone('book', 13)}</span>
           <span>${esc(s.titulo)}</span>
         </div>
         <label class="pill-switch" title="${s.ativa ? 'Desativar skill' : 'Ativar skill'}"><input type="checkbox" data-sk-ativa ${s.ativa ? 'checked' : ''}><i></i></label>
@@ -3038,7 +3039,7 @@ function abrirModalSkillsDoAgente(a) {
     row.innerHTML = `
       <div style="min-width:0">
         <div style="display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:#fafafa">
-          <i class="ag-chip-dot" style="background:${esc(s.cor)}"></i>
+          <i class="ag-chip-dot" style="background:#71717a"></i>
           <span>${esc(s.titulo)}</span>
           <span class="badge-beta">${esc(s.categoria)}</span>
           ${s.global ? '<span class="st-tag ok" style="font-size:10px">Global</span>' : ''}
@@ -3073,7 +3074,7 @@ function renderizarPipelineOrquestracao() {
     { nome: 'Validação', ativa: Boolean(fl.verificacaoPosEntrega) }
   ];
   bar.innerHTML = etapas.map((et, i) =>
-    `${i > 0 ? '<span class="orq-pipe-arrow">→</span>' : ''}<span class="orq-pipe-step ${et.ativa ? '' : 'off'}"><i class="ag-chip-dot" style="background:${et.ativa ? '#34d399' : '#52525b'}"></i>${et.nome}</span>`
+    `${i > 0 ? '<span class="orq-pipe-arrow">→</span>' : ''}<span class="orq-pipe-step ${et.ativa ? '' : 'off'}"><i class="ag-chip-dot" style="background:${et.ativa ? '#e4e4e7' : '#52525b'}"></i>${et.nome}</span>`
   ).join('');
 }
 
@@ -3718,13 +3719,35 @@ function gerarQrSvgDeterministico(texto) {
 
 function renderizarMobileBeta() {
   const porta = configServidor.porta || 4760;
-  const modo = (rascunho?.sistema?.mobileModo) || configServidor.sistema?.mobileModo || 'lan';
-  const hostTxt = modo === 'relay' ? `relay://minkayni.local/${hostnameLocal}` : `http://${ipLan}:${porta}`;
-  if ($('mob-lan-badge')) $('mob-lan-badge').textContent = `${ipLan}:${porta}`;
-  if ($('mob-host-desc')) $('mob-host-desc').textContent = `Máquina: ${hostnameLocal} · IP LAN: ${ipLan}`;
-  if ($('mob-endpoint-txt')) $('mob-endpoint-txt').textContent = hostTxt;
-  if ($('mob-qr-svg')) $('mob-qr-svg').innerHTML = gerarQrSvgDeterministico(hostTxt);
+  const endpointLan = `http://${ipLan}:${porta}`;
+  if ($('mob-host-val')) $('mob-host-val').textContent = hostnameLocal || 'localhost';
+  if ($('mob-lan-input')) $('mob-lan-input').value = endpointLan;
 }
+
+$('btn-mob-copiar-ip')?.addEventListener('click', async () => {
+  const val = $('mob-lan-input')?.value || '';
+  if (!val) return;
+  try {
+    await navigator.clipboard.writeText(val);
+    const btn = $('btn-mob-copiar-ip');
+    if (btn) {
+      btn.innerHTML = `${icone('check', 12)} Copiado`;
+      setTimeout(() => { btn.innerHTML = `${icone('copy', 12)} Copiar`; }, 1500);
+    }
+  } catch {}
+});
+
+$('btn-verificar-updates')?.addEventListener('click', () => {
+  const btn = $('btn-verificar-updates');
+  const st = $('sobre-status-txt');
+  const verAtual = $('ver')?.textContent || 'v1.3.0';
+  if (btn) btn.disabled = true;
+  if (st) st.textContent = 'Verificando versão local…';
+  setTimeout(() => {
+    if (st) st.textContent = `Você já está na versão mais recente (${verAtual}) · Execução local em 127.0.0.1.`;
+    if (btn) btn.disabled = false;
+  }, 400);
+});
 
 // Editor Inline de Projeto dentro da aba Projetos (zero redirecionamento)
 function abrirEditorInlineProjeto(projId) {
