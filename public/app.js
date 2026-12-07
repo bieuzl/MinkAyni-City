@@ -6200,7 +6200,9 @@ palco.addEventListener('wheel', e => {
   cam.alvoX = cam.alvoY = cam.alvoZ = null;
   const r = palco.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
-  const fator = e.deltaY < 0 ? 1.12 : 0.89;
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : (e.deltaMode === 2 ? e.deltaY * 120 : e.deltaY);
+  const dyClamped = Math.max(-90, Math.min(90, dy));
+  const fator = Math.exp(-dyClamped * (e.ctrlKey ? 0.0045 : 0.0014));
   const novoZ = Math.min(2.2, Math.max(obterMinZoom(), cam.z * fator));
   if (novoZ >= 0.36 && modoVisaoCidade) {
     modoVisaoCidade = false;
