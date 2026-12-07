@@ -3772,13 +3772,55 @@ textarea:focus-visible,
 .ag-cli-expand {
   width: 100%;
   margin-top: 8px;
-  padding: 14px;
+  padding: 6px 14px 12px;
   border-radius: 9px;
   background: #09090b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+}
+.ag-exp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-wrap: wrap;
+}
+.ag-exp-row:last-child { border-bottom: 0; }
+.ag-exp-row.stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+.ag-exp-lbl {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #e4e4e7;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ag-exp-lbl small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--cfg-muted);
+}
+.ag-exp-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ag-perm-select.is-full {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.ag-flag-chip.managed {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 .ag-flags-wrap {
   display: flex;

@@ -22,7 +22,7 @@ const entornoUrbano = criarCanvasEntornoUrbano();
 const ag = {};
 const alphaTelhado = {}; // projId -> 0..1
 let projetos = [], projetoAtivoId = '', modoVisaoCidade = false;
-let contas = {}, clisDetectadas = [], integracoesStatus = {}, iaConectada = false;
+let contas = {}, clisDetectadas = [], agentProfiles = {}, integracoesStatus = {}, iaConectada = false;
 let configServidor = { orquestracao: {}, simulacao: {}, ambiente: {}, confirmacoes: {}, fluxos: {}, perfisCli: {}, notificacoes: {}, aparencia: {}, sistema: {}, comandosRapidos: [] };
 let estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
 let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
@@ -364,6 +364,7 @@ function conecta() {
       (m.contas || []).forEach(c => { contas[c.id] = c; });
       configServidor = m.configCompleta || configServidor;
       clisDetectadas = m.clisDetectadas || [];
+      if (m.agentProfiles) agentProfiles = m.agentProfiles;
       integracoesStatus = m.integracoesStatus || {};
       if (m.estatisticas) estatisticas = m.estatisticas;
       if (m.ipLan) ipLan = m.ipLan;
@@ -730,7 +731,7 @@ $('btn-pop-ias-cfg')?.addEventListener('click', () => {
 $('btn-pop-ias-add')?.addEventListener('click', () => {
   $('pop-topbar-ias')?.classList.remove('aberto');
   alternarSuperficie('config', 'pane-motores');
-  criarNovaContaIA();
+  abrirModalConectarIA('cli');
 });
 
 function renderizarFiltrosChips() {
@@ -1300,7 +1301,10 @@ function preencherCamposFixos() {
   atualizarSegmentedUI('seg-ag-keepawake', si.manterAtivo || 'agente');
 
   const ac = (rascunho.agentesConfig ||= { abrirComo: 'chat', permissoesPadrao: 'ask', hooksStatus: true, confiarPastaAuto: true, gerarTitulosAuto: true, cronometroCachePrompt: false, agentePadrao: '', preferencias: {} });
-  if ($('ag-perm-padrao')) $('ag-perm-padrao').value = ac.permissoesPadrao || 'ask';
+  if ($('ag-perm-padrao')) {
+    $('ag-perm-padrao').value = ac.permissoesPadrao || 'ask';
+    $('ag-perm-padrao').classList.toggle('is-full', ac.permissoesPadrao === 'full_access');
+  }
   if ($('ag-env-hooks')) $('ag-env-hooks').checked = ac.hooksStatus !== false;
   if ($('ag-env-trust')) $('ag-env-trust').checked = ac.confiarPastaAuto !== false;
   if ($('ag-env-titulos')) $('ag-env-titulos').checked = ac.gerarTitulosAuto !== false;
@@ -1440,33 +1444,24 @@ $('orq-cooldown-presets')?.addEventListener('click', e => {
 
 let cliDispExpandidaId = '';
 let cliMenuAbertoId = '';
+let cliRuntimeMenuId = '';
 
-const PRESET_FLAGS_CLI = {
-  agy: ['-p', '--mode', 'accept-edits'],
-  claude: ['-p', '--permission-mode', 'acceptEdits'],
-  codex: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'],
-  gemini: ['-p', '--approval-mode', 'auto_edit'],
-  copilot: ['-p'],
-  kimi: ['-p'],
-  'cursor-agent': ['-p'],
-  aider: ['--yes-always', '--no-pretty', '--message'],
-  ollama: ['run', 'qwen2.5-coder:7b'],
-  opencode: ['run'],
-  grok: ['-p'],
-  cline: ['-y'],
-  cn: ['-p'],
-  qodercli: ['-p'],
-  qwen: ['-p'],
-  vibe: ['-p'],
-  kilo: ['-p'],
-  amp: ['-x'],
-  trae: ['-p'],
-  codebuff: ['-p'],
-  roo: ['-p'],
-  droid: ['exec'],
-  deepseek: ['-p'],
-  hermes: ['-p']
+const LABELS_PERM_AGENTE = {
+  ask: 'Pedir aprovação',
+  approve_for_me: 'Aprovar por mim',
+  full_access: 'Acesso total',
+  agent_own: 'Configurações próprias'
 };
+
+function obterPerfilAgente(id) {
+  return agentProfiles[id] || {
+    id, nome: id, bin: id, promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  };
+}
 
 function obterPrefAgenteCli(item) {
   const ac = (rascunho?.agentesConfig || configServidor?.agentesConfig || {});
@@ -1475,10 +1470,33 @@ function obterPrefAgenteCli(item) {
   return {
     modo: cur.modo || (ac.abrirComo === 'terminal' ? 'cli' : 'chat'),
     comando: cur.comando || item.comando,
-    args: Array.isArray(cur.args) ? cur.args : (Array.isArray(item.presetArgs) ? [...item.presetArgs] : [...(PRESET_FLAGS_CLI[item.id] || ['-p'])]),
+    modelo: cur.modelo || '',
+    effort: cur.effort || '',
+    authMethod: cur.authMethod || 'cli',
+    extraArgs: Array.isArray(cur.extraArgs) ? [...cur.extraArgs] : [],
     permissoes: cur.permissoes || 'herdar',
-    env: cur.env && typeof cur.env === 'object' ? cur.env : {}
+    env: cur.env && typeof cur.env === 'object' ? { ...cur.env } : {}
   };
+}
+
+function calcularComandoPreviewAgente(item, pref) {
+  const profile = obterPerfilAgente(item.id);
+  const ac = (rascunho?.agentesConfig || configServidor?.agentesConfig || {});
+  const permGlobal = ac.permissoesPadrao || 'ask';
+  const permEfetiva = (pref.permissoes && pref.permissoes !== 'herdar') ? pref.permissoes : permGlobal;
+  const permFlags = [...(profile.permissionFlags?.[permEfetiva] || [])];
+  const modelFlags = (profile.supportsModel && profile.modelFlag && pref.modelo) ? [profile.modelFlag, pref.modelo] : [];
+  const effortFlags = (profile.supportsEffort && profile.effortFlag && pref.effort) ? [profile.effortFlag, pref.effort] : [];
+  const extraArgs = Array.isArray(pref.extraArgs) ? [...pref.extraArgs] : [];
+  const managedFlags = [...permFlags, ...modelFlags, ...effortFlags];
+  const allPreviewArgs = [...managedFlags, ...extraArgs];
+  const permEnv = profile.permissionEnv?.[permEfetiva] || {};
+  const envEfetivo = { ...permEnv, ...(pref.env || {}) };
+  const cmdDisplay = pref.comando || item.comando || profile.bin;
+  const previewLine = allPreviewArgs.length
+    ? `${cmdDisplay} ${allPreviewArgs.join(' ')}`
+    : (Object.keys(permEnv).length ? `${Object.entries(permEnv).map(([k, v]) => `${k}=${v}`).join(' ')} ${cmdDisplay}` : cmdDisplay);
+  return { profile, permGlobal, permEfetiva, permFlags, modelFlags, effortFlags, managedFlags, extraArgs, allPreviewArgs, permEnv, envEfetivo, previewLine };
 }
 
 function salvarPrefAgenteCli(item, patch) {
@@ -1488,20 +1506,21 @@ function salvarPrefAgenteCli(item, patch) {
   const prefs = (ac.preferencias ||= {});
   const base = obterPrefAgenteCli(item);
   prefs[item.id] = { ...base, ...patch };
-  // Sincroniza conta vinculada caso exista
+  const calc = calcularComandoPreviewAgente(item, prefs[item.id]);
   const contaVinc = rascunho.contas.find(c =>
     (item.id === 'ollama' && c.adapter === 'ollama') ||
     (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando || c.comando === base.comando))
   );
   if (contaVinc && contaVinc.adapter === 'cli') {
     contaVinc.comando = prefs[item.id].comando || item.comando;
-    contaVinc.args = [...(prefs[item.id].args || [])];
+    contaVinc.args = [...calc.allPreviewArgs, ...(calc.profile.promptFlag || ['-p'])];
+    contaVinc.modelo = prefs[item.id].modelo || `${contaVinc.comando}-cli`;
   }
   marcarAlteracaoConfig();
 }
 
 function renderizarAgentesPrefsUI() {
-  const ac = rascunho?.agentesConfig || configServidor?.agentesConfig || { abrirComo: 'chat' };
+  const ac = rascunho?.agentesConfig || configServidor?.agentesConfig || { abrirComo: 'chat', permissoesPadrao: 'ask' };
   const modo = ac.abrirComo === 'terminal' ? 'terminal' : 'chat';
   $('ag-open-mode-grid')?.querySelectorAll('[data-abrir-como]').forEach(card => {
     const ativo = card.dataset.abrirComo === modo;
@@ -1509,7 +1528,20 @@ function renderizarAgentesPrefsUI() {
     const tag = card.querySelector('[data-open-tag]');
     if (tag) tag.style.display = ativo ? 'inline-flex' : 'none';
   });
+  if ($('ag-perm-padrao')) {
+    $('ag-perm-padrao').classList.toggle('is-full', (ac.permissoesPadrao || 'ask') === 'full_access');
+  }
 }
+
+$('ag-perm-padrao')?.addEventListener('change', () => {
+  if (!rascunho) inicializarRascunhoConfig();
+  if (!rascunho) return;
+  const val = $('ag-perm-padrao').value;
+  (rascunho.agentesConfig ||= {}).permissoesPadrao = val;
+  $('ag-perm-padrao').classList.toggle('is-full', val === 'full_access');
+  renderizarClisDetectadas();
+  marcarAlteracaoConfig();
+});
 
 $('ag-open-mode-grid')?.addEventListener('click', e => {
   const card = e.target.closest('[data-abrir-como]');
@@ -1538,12 +1570,13 @@ $('seg-ag-keepawake')?.addEventListener('click', e => {
 });
 
 $('inp-filtro-clis')?.addEventListener('input', () => renderizarClisDetectadas());
-$('btn-nova-conta-api')?.addEventListener('click', () => criarNovaContaIA('gemini'));
+$('btn-nova-conta-api')?.addEventListener('click', () => abrirModalConectarIA('api'));
 
 function alternarCliComoConta(item, ativar) {
   if (!rascunho) inicializarRascunhoConfig();
   if (!rascunho) return;
   const pref = obterPrefAgenteCli(item);
+  const calc = calcularComandoPreviewAgente(item, pref);
   const idx = rascunho.contas.findIndex(c =>
     (item.id === 'ollama' && c.adapter === 'ollama') ||
     (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando || c.comando === pref.comando))
@@ -1555,14 +1588,14 @@ function alternarCliComoConta(item, ativar) {
     if (item.id === 'ollama') {
       rascunho.contas.push({
         id: idNovo, cliId: 'ollama', nome: 'Ollama Local', subtitulo: 'Ollama · OLLAMA (qwen2.5-coder:7b)', cor,
-        adapter: 'ollama', modelo: 'qwen2.5-coder:7b', chaveEnv: '', url: 'http://localhost:11434',
+        adapter: 'ollama', modelo: pref.modelo || 'qwen2.5-coder:7b', chaveEnv: '', url: 'http://localhost:11434',
         comando: '', args: [], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
       });
     } else {
       rascunho.contas.push({
         id: idNovo, cliId: item.id, nome: item.nome, subtitulo: `${item.nome} · CLI (${pref.comando})`, cor,
-        adapter: 'cli', modelo: `${pref.comando}-cli`, chaveEnv: '', url: '',
-        comando: pref.comando, args: [...(pref.args || [])], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
+        adapter: 'cli', modelo: pref.modelo || `${pref.comando}-cli`, chaveEnv: '', url: '',
+        comando: pref.comando, args: [...calc.allPreviewArgs, ...(calc.profile.promptFlag || ['-p'])], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
       });
     }
     const ac = (rascunho.agentesConfig ||= {});
@@ -1596,6 +1629,9 @@ function renderizarClisDetectadas() {
 
   const montarLinhaAgente = (item) => {
     const pref = obterPrefAgenteCli(item);
+    const calc = calcularComandoPreviewAgente(item, pref);
+    const { profile, permGlobal, permEfetiva, managedFlags, extraArgs, permEnv, envEfetivo, previewLine } = calc;
+
     const contaVinc = contasLista.find(c =>
       (item.id === 'ollama' && c.adapter === 'ollama') ||
       (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando || c.comando === pref.comando))
@@ -1603,8 +1639,18 @@ function renderizarClisDetectadas() {
     const ehPadrao = item.instalado && padraoId === item.id;
     const aberto = cliDispExpandidaId === item.id;
     const menuAb = cliMenuAbertoId === item.id;
-    const cmdLine = `${pref.comando}${pref.args.length ? ' ' + pref.args.join(' ') : ''}`;
-    const envStr = Object.entries(pref.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+    const rtMenuAb = cliRuntimeMenuId === item.id;
+
+    const envStr = Object.entries(envEfetivo).map(([k, v]) => `${k}=${v}`).join('\n');
+    const authMetodos = profile.authMethods || [];
+    const authAtual = authMetodos.find(m => m.id === pref.authMethod) || authMetodos[0] || null;
+    const modelosLista = profile.models || [];
+    const ehModeloCustom = Boolean(pref.modelo && !modelosLista.includes(pref.modelo));
+
+    const chipsHtml = [
+      ...managedFlags.map((fl, fi) => `<span class="ag-flag-chip managed mono" title="Gerenciado por Permissões / Modelo / Effort">${esc(fl)}<button type="button" data-rem-managed="${fi}" title="Remover flag gerenciada">${icone('close', 10)}</button></span>`),
+      ...extraArgs.map((fl, fi) => `<span class="ag-flag-chip mono">${esc(fl)}<button type="button" data-rem-extra="${fi}" title="Remover argumento">${icone('close', 10)}</button></span>`)
+    ].join('');
 
     const r = document.createElement('div');
     r.className = 'cfg-row stack';
@@ -1619,7 +1665,7 @@ function renderizarClisDetectadas() {
               ${ehPadrao ? '<span class="st-tag">Padrão</span>' : ''}
               ${contaVinc ? `<span class="st-tag ok">Ativo · ${esc(contaVinc.id)}</span>` : ''}
             </div>
-            <div class="cfg-row-desc mono" style="font-size:11px">${esc(cmdLine)}${item.instalado && item.versao ? ' · ' + esc(item.versao) : ''}</div>
+            <div class="cfg-row-desc mono" data-cli-preview="${esc(item.id)}" style="font-size:11px">${esc(previewLine)}${item.instalado && item.versao ? ' · ' + esc(item.versao) : ''}</div>
           </div>
         </div>
         <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -1644,33 +1690,116 @@ function renderizarClisDetectadas() {
       </div>
       ${aberto ? `
       <div class="ag-cli-expand">
-        <div class="ag-grid-2">
-          <div class="cfg-field">
-            <label>Comando</label>
-            <input class="cfg-input mono-in" data-exp-cmd value="${esc(pref.comando)}">
+        <!-- 1. Runtime de chat -->
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl">
+            <span>Runtime de chat</span>
+            <small>${item.instalado ? `Usa a sua própria cópia · ${esc(item.caminho)}` : 'Usa a sua própria cópia (binário ainda não detectado no PATH)'}</small>
           </div>
-          <div class="cfg-field">
-            <label>Permissões</label>
-            <select class="cfg-select" data-exp-perm>
-              <option value="herdar" ${pref.permissoes === 'herdar' ? 'selected' : ''}>Herdar padrão global</option>
-              <option value="full" ${pref.permissoes === 'full' ? 'selected' : ''}>Acesso total</option>
+          <div class="ag-exp-ctrl">
+            <div class="ag-cli-menu-wrap">
+              <button class="cfg-btn" type="button" data-rt-menu-btn style="padding:3px 8px;font-size:12px" title="Ações do runtime">…</button>
+              ${rtMenuAb ? `
+              <div class="ag-cli-menu">
+                <button type="button" data-rt-redetect>${icone('refresh', 12)} Re-detectar binário</button>
+                <button type="button" data-rt-reset>${icone('sliders', 12)} Restaurar padrões</button>
+              </div>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Conta (somente quando o perfil suportar autenticação própria) -->
+        ${authMetodos.length ? `
+        <div class="ag-exp-row stack">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div class="ag-exp-lbl">
+              <span>Conta</span>
+              <small>${authAtual?.id === 'cli' ? 'Usando a sessão já autenticada no seu terminal local.' : (authAtual?.envVar ? `Credencial salva no ambiente deste agente (${esc(authAtual.envVar)}).` : `Autenticação via ${esc(authAtual?.label || 'CLI')}.`)}</small>
+            </div>
+            <div class="ag-exp-ctrl">
+              <select class="cfg-select" data-exp-auth style="min-width:210px">
+                ${authMetodos.map(m => `<option value="${esc(m.id)}" ${authAtual?.id === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+              </select>
+              ${authAtual?.loginCmd ? `<button class="cfg-btn" type="button" data-exp-login="${esc(authAtual.loginCmd)}" style="padding:5px 10px;font-size:11.5px">${icone('terminal', 12)} Entrar no terminal</button>` : ''}
+            </div>
+          </div>
+          ${authAtual?.id === 'apikey' && authAtual?.envVar ? `
+          <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+            <input type="password" autocomplete="off" class="cfg-input mono-in" data-exp-apikey placeholder="${pref.env?.[authAtual.envVar] ? '•••••••••••• (salva no ambiente — digite para atualizar)' : `Cole ${authAtual.envVar} aqui`}" style="flex:1">
+            <button class="cfg-btn" type="button" data-exp-savekey="${esc(authAtual.envVar)}" style="padding:5px 11px;font-size:11.5px">Salvar chave</button>
+          </div>` : ''}
+        </div>` : ''}
+
+        <!-- 3. Comando -->
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl"><span>Comando</span></div>
+          <div class="ag-exp-ctrl">
+            <input class="cfg-input mono-in" data-exp-cmd value="${esc(pref.comando)}" style="width:220px">
+          </div>
+        </div>
+
+        <!-- 4. Modelo (somente se supportsModel) -->
+        ${profile.supportsModel ? `
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl"><span>Modelo</span></div>
+          <div class="ag-exp-ctrl">
+            <select class="cfg-select mono-in" data-exp-modelo style="min-width:210px">
+              <option value="" ${!pref.modelo ? 'selected' : ''}>Padrão do agente</option>
+              ${modelosLista.map(m => `<option value="${esc(m)}" ${pref.modelo === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+              <option value="__custom__" ${ehModeloCustom ? 'selected' : ''}>Personalizado…</option>
+            </select>
+            ${ehModeloCustom ? `<input class="cfg-input mono-in" data-exp-modelo-custom value="${esc(pref.modelo)}" placeholder="nome-do-modelo" style="width:170px">` : ''}
+          </div>
+        </div>` : ''}
+
+        <!-- 5. Reasoning effort (somente se supportsEffort) -->
+        ${profile.supportsEffort ? `
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl"><span>Reasoning effort</span></div>
+          <div class="ag-exp-ctrl">
+            <select class="cfg-select" data-exp-effort style="min-width:170px">
+              <option value="" ${!pref.effort ? 'selected' : ''}>Padrão</option>
+              <option value="low" ${pref.effort === 'low' ? 'selected' : ''}>Baixo</option>
+              <option value="medium" ${pref.effort === 'medium' ? 'selected' : ''}>Médio</option>
+              <option value="high" ${pref.effort === 'high' ? 'selected' : ''}>Alto</option>
+              <option value="max" ${pref.effort === 'max' ? 'selected' : ''}>Máximo</option>
+            </select>
+          </div>
+        </div>` : ''}
+
+        <!-- 6. Permissões -->
+        <div class="ag-exp-row">
+          <div class="ag-exp-lbl"><span>Permissões</span></div>
+          <div class="ag-exp-ctrl">
+            <select class="cfg-select ag-perm-select ${permEfetiva === 'full_access' ? 'is-full' : ''}" data-exp-perm style="min-width:250px">
+              <option value="herdar" ${pref.permissoes === 'herdar' ? 'selected' : ''}>Igual a todos os agentes · ${esc(LABELS_PERM_AGENTE[permGlobal] || 'Pedir aprovação')}</option>
               <option value="ask" ${pref.permissoes === 'ask' ? 'selected' : ''}>Pedir aprovação</option>
-              <option value="readonly" ${pref.permissoes === 'readonly' ? 'selected' : ''}>Somente leitura</option>
+              <option value="approve_for_me" ${pref.permissoes === 'approve_for_me' ? 'selected' : ''}>Aprovar por mim</option>
+              <option value="full_access" ${pref.permissoes === 'full_access' ? 'selected' : ''}>Acesso total</option>
+              <option value="agent_own" ${pref.permissoes === 'agent_own' ? 'selected' : ''}>Configurações próprias</option>
             </select>
           </div>
         </div>
-        <div class="cfg-field">
-          <label>Argumentos (flags)</label>
+
+        <!-- 7. Argumentos (chips removíveis + sincronização em tempo real) -->
+        <div class="ag-exp-row stack">
+          <div class="ag-exp-lbl"><span>Argumentos</span></div>
           <div class="ag-flags-wrap" data-flags-box>
-            ${pref.args.map((fl, fi) => `<span class="ag-flag-chip mono">${esc(fl)}<button type="button" data-rem-flag="${fi}" title="Remover flag">${icone('close', 10)}</button></span>`).join('')}
+            ${chipsHtml}
             <input class="ag-flag-add mono" data-add-flag placeholder="+ Adicionar argumento (Enter)">
           </div>
         </div>
-        <div class="cfg-field">
-          <label>Ambiente (KEY=VALUE, uma por linha)</label>
-          <textarea class="cfg-textarea mono-in" rows="2" data-exp-env placeholder="EXEMPLO_VAR=valor">${esc(envStr)}</textarea>
+
+        <!-- 8. Ambiente -->
+        <div class="ag-exp-row stack">
+          <div class="ag-exp-lbl">
+            <span>Ambiente</span>
+            ${Object.keys(permEnv).length ? `<small>Injetado automaticamente em ${esc(LABELS_PERM_AGENTE[permEfetiva])}: ${esc(Object.entries(permEnv).map(([k, v]) => `${k}=${v}`).join(', '))}</small>` : ''}
+          </div>
+          <textarea class="cfg-textarea mono-in" rows="2" data-exp-env placeholder="Nenhum ambiente padrão">${esc(envStr)}</textarea>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;flex-wrap:wrap">
           <span class="mono" style="font-size:11px;color:var(--cfg-muted)" data-teste-res="cli_${esc(item.id)}">${item.instalado ? esc(item.caminho) : (item.installCmd ? 'Instalar: ' + esc(item.installCmd) : 'Não instalado no PATH')}</span>
           <div style="display:flex;gap:6px">
             ${item.installCmd && !item.instalado ? `<button class="cfg-btn" type="button" data-exp-copiar style="padding:4px 10px;font-size:11.5px">${icone('copy', 12)} Copiar comando</button>` : ''}
@@ -1680,7 +1809,7 @@ function renderizarClisDetectadas() {
       </div>` : ''}
     `;
 
-    const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; cliMenuAbertoId = ''; renderizarClisDetectadas(); };
+    const toggleExp = () => { cliDispExpandidaId = aberto ? '' : item.id; cliMenuAbertoId = ''; cliRuntimeMenuId = ''; renderizarClisDetectadas(); };
     r.querySelector('[data-cli-exp]')?.addEventListener('click', toggleExp);
     r.querySelector('[data-cli-exp-btn]')?.addEventListener('click', toggleExp);
 
@@ -1691,13 +1820,27 @@ function renderizarClisDetectadas() {
       renderizarClisDetectadas();
     });
 
-    r.querySelector('[data-cli-switch]')?.addEventListener('change', e => {
-      alternarCliComoConta(item, e.target.checked);
-    });
+    r.querySelector('[data-cli-switch]')?.addEventListener('change', e => alternarCliComoConta(item, e.target.checked));
 
     r.querySelector('[data-cli-menu-btn]')?.addEventListener('click', e => {
       e.stopPropagation();
       cliMenuAbertoId = menuAb ? '' : item.id;
+      cliRuntimeMenuId = '';
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-rt-menu-btn]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      cliRuntimeMenuId = rtMenuAb ? '' : item.id;
+      cliMenuAbertoId = '';
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-rt-redetect]')?.addEventListener('click', () => {
+      cliRuntimeMenuId = '';
+      enviar({ t: 'escanearClis' });
+    });
+    r.querySelector('[data-rt-reset]')?.addEventListener('click', () => {
+      cliRuntimeMenuId = '';
+      salvarPrefAgenteCli(item, { comando: profile.bin, modelo: '', effort: '', authMethod: 'cli', extraArgs: [], permissoes: 'herdar', env: {} });
       renderizarClisDetectadas();
     });
 
@@ -1709,26 +1852,22 @@ function renderizarClisDetectadas() {
     });
 
     const dispararTeste = () => {
-      const sp = r.querySelector(`[data-teste-res="cli_${item.id}"]`);
+      const sp = document.querySelector(`[data-teste-res="cli_${item.id}"]`);
       if (sp) { sp.className = 'st-tag'; sp.textContent = 'Testando conexão real…'; }
       enviar({
         t: 'testarConta',
         conta: item.id === 'ollama'
-          ? { id: `cli_${item.id}`, adapter: 'ollama', url: 'http://localhost:11434', modelo: 'qwen2.5-coder:7b' }
+          ? { id: `cli_${item.id}`, adapter: 'ollama', url: 'http://localhost:11434', modelo: pref.modelo || 'qwen2.5-coder:7b' }
           : { id: `cli_${item.id}`, adapter: 'cli', comando: pref.comando }
       });
     };
-
     r.querySelector('[data-menu-testar]')?.addEventListener('click', () => {
       cliMenuAbertoId = '';
       cliDispExpandidaId = item.id;
       renderizarClisDetectadas();
-      setTimeout(() => {
-        const sp = document.querySelector(`[data-teste-res="cli_${item.id}"]`);
-        if (sp) { sp.className = 'st-tag'; sp.textContent = 'Testando conexão real…'; }
-        enviar({ t: 'testarConta', conta: item.id === 'ollama' ? { id: `cli_${item.id}`, adapter: 'ollama', url: 'http://localhost:11434' } : { id: `cli_${item.id}`, adapter: 'cli', comando: pref.comando } });
-      }, 30);
+      setTimeout(dispararTeste, 30);
     });
+    r.querySelector('[data-exp-testar]')?.addEventListener('click', dispararTeste);
 
     const copiarInstall = async (btn) => {
       try {
@@ -1742,20 +1881,74 @@ function renderizarClisDetectadas() {
     };
     r.querySelector('[data-menu-copiar]')?.addEventListener('click', () => { copiarInstall(null); cliMenuAbertoId = ''; renderizarClisDetectadas(); });
     r.querySelector('[data-exp-copiar]')?.addEventListener('click', e => copiarInstall(e.currentTarget));
-    r.querySelector('[data-exp-testar]')?.addEventListener('click', dispararTeste);
 
+    // Conta / Auth
+    r.querySelector('[data-exp-auth]')?.addEventListener('change', e => {
+      salvarPrefAgenteCli(item, { authMethod: e.target.value });
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-exp-login]')?.addEventListener('click', e => {
+      const cmdLogin = e.currentTarget.dataset.expLogin;
+      if (!cmdLogin) return;
+      alternarGavetaTerminal(true);
+      const inp = $('term-drawer-input');
+      if (inp) { inp.value = cmdLogin; inp.focus(); }
+      enviar({ t: 'executarTerminal', projetoId: projetoAtivoId, sessaoId: termAbaAtiva, comando: cmdLogin });
+    });
+    r.querySelector('[data-exp-savekey]')?.addEventListener('click', e => {
+      const envName = e.currentTarget.dataset.expSavekey;
+      const val = r.querySelector('[data-exp-apikey]')?.value.trim() || '';
+      if (!envName || !val) return;
+      salvarPrefAgenteCli(item, { env: { ...(pref.env || {}), [envName]: val } });
+      renderizarClisDetectadas();
+    });
+
+    // Comando, Modelo, Effort, Permissões
     r.querySelector('[data-exp-cmd]')?.addEventListener('change', e => {
-      salvarPrefAgenteCli(item, { comando: e.target.value.trim() || item.comando });
+      salvarPrefAgenteCli(item, { comando: e.target.value.trim() || profile.bin });
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-exp-modelo]')?.addEventListener('change', e => {
+      const v = e.target.value;
+      if (v === '__custom__') {
+        salvarPrefAgenteCli(item, { modelo: 'modelo-customizado' });
+      } else {
+        salvarPrefAgenteCli(item, { modelo: v });
+      }
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-exp-modelo-custom]')?.addEventListener('change', e => {
+      salvarPrefAgenteCli(item, { modelo: e.target.value.trim() });
+      renderizarClisDetectadas();
+    });
+    r.querySelector('[data-exp-effort]')?.addEventListener('change', e => {
+      salvarPrefAgenteCli(item, { effort: e.target.value });
       renderizarClisDetectadas();
     });
     r.querySelector('[data-exp-perm]')?.addEventListener('change', e => {
       salvarPrefAgenteCli(item, { permissoes: e.target.value });
+      renderizarClisDetectadas();
     });
-    r.querySelectorAll('[data-rem-flag]').forEach(btn => {
+
+    // Argumentos (chips removíveis)
+    r.querySelectorAll('[data-rem-managed]').forEach(btn => {
       btn.onclick = () => {
-        const novos = [...pref.args];
-        novos.splice(Number(btn.dataset.remFlag), 1);
-        salvarPrefAgenteCli(item, { args: novos });
+        const idx = Number(btn.dataset.remManaged);
+        if (idx < calc.permFlags.length) {
+          salvarPrefAgenteCli(item, { permissoes: 'agent_own' });
+        } else if (idx < calc.permFlags.length + calc.modelFlags.length) {
+          salvarPrefAgenteCli(item, { modelo: '' });
+        } else {
+          salvarPrefAgenteCli(item, { effort: '' });
+        }
+        renderizarClisDetectadas();
+      };
+    });
+    r.querySelectorAll('[data-rem-extra]').forEach(btn => {
+      btn.onclick = () => {
+        const novos = [...extraArgs];
+        novos.splice(Number(btn.dataset.remExtra), 1);
+        salvarPrefAgenteCli(item, { extraArgs: novos });
         renderizarClisDetectadas();
       };
     });
@@ -1764,14 +1957,20 @@ function renderizarClisDetectadas() {
       e.preventDefault();
       const val = e.target.value.trim();
       if (!val) return;
-      salvarPrefAgenteCli(item, { args: [...pref.args, ...val.split(/\s+/)] });
+      salvarPrefAgenteCli(item, { extraArgs: [...extraArgs, ...val.split(/\s+/)] });
       renderizarClisDetectadas();
     });
+
+    // Ambiente
     r.querySelector('[data-exp-env]')?.addEventListener('change', e => {
       const envObj = {};
       e.target.value.split(/\r?\n/).forEach(line => {
         const idx = line.indexOf('=');
-        if (idx > 0) envObj[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+        if (idx > 0) {
+          const kk = line.slice(0, idx).trim();
+          const vv = line.slice(idx + 1).trim();
+          if (kk && permEnv[kk] !== vv) envObj[kk] = vv;
+        }
       });
       salvarPrefAgenteCli(item, { env: envObj });
     });
@@ -1827,7 +2026,11 @@ function renderizarClisDetectadas() {
 }
 
 document.addEventListener('click', () => {
-  if (cliMenuAbertoId) { cliMenuAbertoId = ''; renderizarClisDetectadas(); }
+  if (cliMenuAbertoId || cliRuntimeMenuId) {
+    cliMenuAbertoId = '';
+    cliRuntimeMenuId = '';
+    renderizarClisDetectadas();
+  }
 });
 
 function renderizarPerfisCli() {
@@ -1898,31 +2101,20 @@ function renderizarConfigContas() {
   const todosAgCidade = projetos.flatMap(p => p.agentes || []);
 
   if (!rascunho.contas.length) {
-    const clisInst = clisDetectadas.filter(c => c.categoria === 'agente-cli' && c.instalado);
-    const agyInst = clisInst.find(c => c.comando === 'agy');
-    const gemInst = clisInst.find(c => c.comando === 'gemini');
-    const dicaCli = clisInst.length
-      ? `Detectamos ${clisInst.map(c => c.nome).join(', ')} instalado(s) nesta máquina.`
-      : 'Conecte via Antigravity (agy), Gemini CLI, chave de API direta ou Ollama.';
     cont.innerHTML = `
       <div class="cfg-group">
         <div class="cfg-row" style="justify-content:center;flex-direction:column;text-align:center;padding:28px 20px;gap:10px">
           <div style="font-size:14px;font-weight:600;color:#fafafa">Nenhuma IA conectada ainda</div>
-          <div style="font-size:12.5px;color:var(--cfg-sub);max-width:500px">${esc(dicaCli)}</div>
+          <div style="font-size:12.5px;color:var(--cfg-sub);max-width:480px">Ative uma das CLIs instaladas abaixo ou adicione qualquer provedor por chave de API.</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
-            ${agyInst
-              ? `<button class="cfg-btn-primary" type="button" id="btn-conectar-agy">${icone('plus', 13)} Conectar Antigravity (agy)</button>`
-              : `<button class="cfg-btn-primary" type="button" id="btn-conectar-primeira-ia">${icone('plus', 13)} Conectar primeira IA</button>`}
-            ${gemInst ? `<button class="cfg-btn" type="button" id="btn-conectar-gem-cli">${icone('terminal', 12)} Usar Gemini CLI</button>` : ''}
-            <button class="cfg-btn" type="button" id="btn-conectar-gem-api">${icone('key', 12)} Conectar Gemini API (Chave)</button>
+            <button class="cfg-btn-primary" type="button" id="btn-conectar-ia-neutro">${icone('plus', 13)} Conectar IA</button>
+            <button class="cfg-btn" type="button" id="btn-conectar-api-neutro">${icone('key', 12)} Conectar via API Key</button>
           </div>
         </div>
       </div>
     `;
-    cont.querySelector('#btn-conectar-agy')?.addEventListener('click', () => conectarCliComoConta(agyInst));
-    cont.querySelector('#btn-conectar-gem-cli')?.addEventListener('click', () => conectarCliComoConta(gemInst));
-    cont.querySelector('#btn-conectar-primeira-ia')?.addEventListener('click', () => criarNovaContaIA());
-    cont.querySelector('#btn-conectar-gem-api')?.addEventListener('click', () => criarNovaContaIA('gemini'));
+    cont.querySelector('#btn-conectar-ia-neutro')?.addEventListener('click', () => abrirModalConectarIA('cli'));
+    cont.querySelector('#btn-conectar-api-neutro')?.addEventListener('click', () => abrirModalConectarIA('api'));
     return;
   }
 
@@ -1942,7 +2134,7 @@ function renderizarConfigContas() {
         ? 'https://api.anthropic.com/v1'
         : (c.adapter === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434'));
     if (ehApi && (!c.url || c.url.includes('localhost:11434'))) c.url = urlDefault;
-    const clisSuportadas = Object.keys(PRESET_FLAGS_CLI);
+    const clisSuportadas = Object.keys(agentProfiles).length ? Object.keys(agentProfiles) : ['agy', 'claude', 'codex', 'gemini', 'copilot', 'kimi', 'aider'];
     const phChave = c.temApiKeyLocal ? '•••••••••••• (chave salva localmente — digite para substituir)' : 'Cole sua chave de API aqui (opcional, salva localmente)';
 
     grp.innerHTML = `
@@ -2056,14 +2248,16 @@ function renderizarConfigContas() {
             if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('gpt')) c.modelo = 'qwen2.5-coder:7b';
           } else if (c.adapter === 'cli') {
             const cliInst = clisDetectadas.find(x => x.categoria === 'agente-cli' && x.instalado && x.comando !== 'ollama');
-            c.comando = cliInst?.comando || c.comando || 'agy';
-            c.args = [...(PRESET_FLAGS_CLI[c.comando] || ['-p'])];
+            c.comando = cliInst?.comando || c.comando || 'claude';
+            const pf = obterPerfilAgente(cliInst?.id || c.comando);
+            c.args = [...(pf.promptFlag || ['-p'])];
             c.modelo = `${c.comando}-cli`;
             c.url = '';
           }
         } else if (k === 'comando') {
           c.comando = inp.value;
-          c.args = [...(PRESET_FLAGS_CLI[c.comando] || ['-p'])];
+          const pf = obterPerfilAgente(c.comando);
+          c.args = [...(pf.promptFlag || ['-p'])];
           c.modelo = `${c.comando}-cli`;
         } else {
           c[k] = inp.value;
@@ -2092,39 +2286,7 @@ function renderizarConfigContas() {
 const CORES_CONTAS_IA = ['#06b6d4', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#ec4899', '#eab308', '#ef4444'];
 
 function criarNovaContaIA(forcarAdapter = '') {
-  if (!rascunho) inicializarRascunhoConfig();
-  if (!rascunho) return;
-  const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
-  const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
-  const cliDisp = clisDetectadas.find(c => c.categoria === 'agente-cli' && c.instalado && c.comando !== 'ollama');
-  const ollamaInst = clisDetectadas.find(c => c.comando === 'ollama' && c.instalado);
-  const adapterPadrao = forcarAdapter || (cliDisp ? 'cli' : (ollamaInst ? 'ollama' : 'gemini'));
-  const ehCli = adapterPadrao === 'cli';
-  const ehGem = adapterPadrao === 'gemini';
-  const ehOll = adapterPadrao === 'ollama';
-  rascunho.contas.push({
-    id: idNovo,
-    nome: ehCli && cliDisp ? cliDisp.nome : (ehGem ? 'Google Gemini API' : `Conta ${idNovo}`),
-    subtitulo: ehCli && cliDisp ? `${cliDisp.nome} · CLI (${cliDisp.comando})` : `Conta ${idNovo} · ${adapterPadrao.toUpperCase()}`,
-    cor,
-    adapter: adapterPadrao,
-    modelo: ehCli ? `${cliDisp?.comando || 'agy'}-cli` : (ehOll ? 'qwen2.5-coder:7b' : (ehGem ? 'gemini-2.5-flash' : 'gpt-4o-mini')),
-    chaveEnv: ehGem ? 'GEMINI_API_KEY' : (adapterPadrao === 'openai' ? 'OPENAI_API_KEY' : ''),
-    apiKey: '',
-    url: ehGem ? 'https://generativelanguage.googleapis.com/v1beta' : (ehOll ? 'http://localhost:11434' : (adapterPadrao === 'openai' ? 'https://api.openai.com/v1' : '')),
-    comando: cliDisp?.comando || 'agy',
-    args: Array.isArray(cliDisp?.presetArgs) ? [...cliDisp.presetArgs] : [...(PRESET_FLAGS_CLI[cliDisp?.comando || 'agy'] || ['-p'])],
-    temperatura: 0.3,
-    maxTokens: 8192,
-    orcamentoTokens: 0
-  });
-  contaExpandidaId = idNovo;
-  renderizarConfigContas();
-  renderizarClisDetectadas();
-  renderizarContasAtivasNoCli();
-  renderizarConfigAgentes();
-  renderizarPerfisCli();
-  marcarAlteracaoConfig();
+  abrirModalConectarIA(forcarAdapter ? 'api' : 'cli');
 }
 
 function renderizarContasAtivasNoCli() {
@@ -2178,8 +2340,128 @@ function renderizarContasAtivasNoCli() {
   });
 }
 
-$('btn-nova-conta').onclick = () => { criarNovaContaIA('gemini'); $('cfg-lista-contas')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
-$('btn-cli-nova-conta')?.addEventListener('click', () => criarNovaContaIA('gemini'));
+const PRESETS_API_MODAL = {
+  openai: { adapter: 'openai', nome: 'OpenAI', modelo: 'gpt-4o-mini', env: 'OPENAI_API_KEY', url: 'https://api.openai.com/v1', exigeChave: true },
+  anthropic: { adapter: 'anthropic', nome: 'Anthropic Claude', modelo: 'claude-sonnet-4-20250514', env: 'ANTHROPIC_API_KEY', url: 'https://api.anthropic.com/v1', exigeChave: true },
+  gemini: { adapter: 'gemini', nome: 'Google Gemini', modelo: 'gemini-2.5-flash', env: 'GEMINI_API_KEY', url: 'https://generativelanguage.googleapis.com/v1beta', exigeChave: true },
+  openrouter: { adapter: 'openai', nome: 'OpenRouter / API Compatível', modelo: 'openai/gpt-4o-mini', env: 'OPENROUTER_API_KEY', url: 'https://openrouter.ai/api/v1', exigeChave: true },
+  ollama: { adapter: 'ollama', nome: 'Ollama Local', modelo: 'qwen2.5-coder:7b', env: '', url: 'http://localhost:11434', exigeChave: false }
+};
+
+function alternarAbaModalConectarIA(aba) {
+  $('con-ia-tabs')?.querySelectorAll('[data-con-tab]').forEach(b => b.classList.toggle('ativo', b.dataset.conTab === aba));
+  if ($('con-ia-pane-cli')) $('con-ia-pane-cli').style.display = aba === 'cli' ? 'flex' : 'none';
+  if ($('con-ia-pane-api')) $('con-ia-pane-api').style.display = aba === 'api' ? 'flex' : 'none';
+  if ($('btn-con-api-confirmar')) $('btn-con-api-confirmar').style.display = aba === 'api' ? 'inline-flex' : 'none';
+}
+
+function abrirModalConectarIA(abaInicial = 'cli') {
+  if (!rascunho) inicializarRascunhoConfig();
+  const paneCli = $('con-ia-pane-cli');
+  if (paneCli) {
+    const instaladas = clisDetectadas.filter(c => c.categoria === 'agente-cli' && c.instalado);
+    const contasLista = rascunho?.contas || Object.values(contas);
+    if (!instaladas.length) {
+      paneCli.innerHTML = '<div class="cfg-group"><div class="cfg-row"><div class="cfg-row-desc">Nenhuma CLI de código foi detectada no PATH. Use a aba <b>Chave de API</b> ou instale uma CLI do catálogo.</div></div></div>';
+    } else {
+      paneCli.innerHTML = '';
+      const grp = document.createElement('div');
+      grp.className = 'cfg-group';
+      for (const item of instaladas) {
+        const ativa = contasLista.some(c => (item.id === 'ollama' && c.adapter === 'ollama') || (c.adapter === 'cli' && (c.cliId === item.id || c.comando === item.comando)));
+        const r = document.createElement('div');
+        r.className = 'cfg-row';
+        r.innerHTML = `
+          <div class="cfg-row-info">
+            <div class="cfg-row-title"><span>${esc(item.nome)}</span> <code class="mono" style="font-size:11px;color:var(--cfg-muted)">${esc(item.comando)}</code></div>
+            <div class="cfg-row-desc mono" style="font-size:11px">${esc(item.caminho)}${item.versao ? ' · ' + esc(item.versao) : ''}</div>
+          </div>
+          <div class="cfg-row-ctrl">
+            ${ativa
+              ? '<span class="st-tag ok">Conectado</span>'
+              : '<button class="cfg-btn-primary" type="button" data-con-cli-btn style="padding:4px 11px;font-size:11.5px">Conectar</button>'}
+          </div>
+        `;
+        r.querySelector('[data-con-cli-btn]')?.addEventListener('click', () => {
+          alternarCliComoConta(item, true);
+          $('modal-conectar-ia').style.display = 'none';
+        });
+        grp.append(r);
+      }
+      paneCli.append(grp);
+    }
+  }
+  if ($('con-api-provedor')) $('con-api-provedor').value = '';
+  if ($('con-api-nome')) $('con-api-nome').value = '';
+  if ($('con-api-modelo')) $('con-api-modelo').value = '';
+  if ($('con-api-key')) $('con-api-key').value = '';
+  if ($('con-api-env')) $('con-api-env').value = '';
+  if ($('con-api-url')) $('con-api-url').value = '';
+  if ($('con-api-erro')) $('con-api-erro').textContent = '';
+  alternarAbaModalConectarIA(abaInicial);
+  if ($('modal-conectar-ia')) $('modal-conectar-ia').style.display = 'grid';
+}
+
+$('con-ia-tabs')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-con-tab]');
+  if (b) alternarAbaModalConectarIA(b.dataset.conTab);
+});
+
+$('con-api-provedor')?.addEventListener('change', e => {
+  const pr = PRESETS_API_MODAL[e.target.value];
+  if ($('con-api-erro')) $('con-api-erro').textContent = '';
+  if (!pr) return;
+  if ($('con-api-nome')) $('con-api-nome').value = pr.nome;
+  if ($('con-api-modelo')) $('con-api-modelo').value = pr.modelo;
+  if ($('con-api-env')) $('con-api-env').value = pr.env;
+  if ($('con-api-url')) $('con-api-url').value = pr.url;
+  if ($('con-api-key-wrap')) $('con-api-key-wrap').style.display = pr.exigeChave ? '' : 'none';
+  if ($('con-api-env-wrap')) $('con-api-env-wrap').style.display = pr.exigeChave ? '' : 'none';
+});
+
+$('btn-con-api-confirmar')?.addEventListener('click', () => {
+  const provKey = $('con-api-provedor')?.value || '';
+  const pr = PRESETS_API_MODAL[provKey];
+  if (!pr) {
+    if ($('con-api-erro')) $('con-api-erro').textContent = 'Selecione um provedor antes de continuar.';
+    return;
+  }
+  if (!rascunho) inicializarRascunhoConfig();
+  if (!rascunho) return;
+  const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
+  const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
+  const nome = $('con-api-nome')?.value.trim() || pr.nome;
+  const modelo = $('con-api-modelo')?.value.trim() || pr.modelo;
+  const apiKey = $('con-api-key')?.value.trim() || '';
+  const chaveEnv = $('con-api-env')?.value.trim() || pr.env;
+  const url = $('con-api-url')?.value.trim() || pr.url;
+  rascunho.contas.push({
+    id: idNovo,
+    nome,
+    subtitulo: `${nome} · ${pr.adapter.toUpperCase()} (${modelo})`,
+    cor,
+    adapter: pr.adapter,
+    modelo,
+    chaveEnv,
+    apiKey,
+    temApiKeyLocal: Boolean(apiKey),
+    url,
+    comando: '',
+    args: [],
+    temperatura: 0.3,
+    maxTokens: 8192,
+    orcamentoTokens: 0
+  });
+  contaExpandidaId = idNovo;
+  $('modal-conectar-ia').style.display = 'none';
+  renderizarConfigContas();
+  renderizarClisDetectadas();
+  renderizarConfigAgentes();
+  marcarAlteracaoConfig();
+});
+
+$('btn-nova-conta').onclick = () => abrirModalConectarIA('cli');
+$('btn-cli-nova-conta')?.addEventListener('click', () => abrirModalConectarIA('cli'));
 
 const PALETAS_PIXEL = {
   pele: ['#f6d2b8', '#f1c29b', '#e0ac82', '#c6865c', '#9c623e', '#6f4228'],

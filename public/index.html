@@ -27,7 +27,7 @@
         <div class="brand-title">MinkAyni</div>
         <div class="brand-sub">
           <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v1.4.0</span>
+          <span id="ver" class="mono">v1.5.0</span>
         </div>
       </div>
     </div>
@@ -365,7 +365,7 @@
                   <h2>Agentes</h2>
                   <p>Escolha como abrir agentes, gerencie CLIs instaladas, chaves de API e preferências do ambiente local.</p>
                 </div>
-                <button class="cfg-btn-primary" id="btn-nova-conta" type="button"><span data-ico="plus" data-sz="13"></span> Adicionar conta via API Key</button>
+                <button class="cfg-btn-primary" id="btn-nova-conta" type="button"><span data-ico="plus" data-sz="13"></span> Conectar IA</button>
               </div>
 
               <div class="cfg-subtabs" data-subtabs="motores">
@@ -396,7 +396,7 @@
                     </button>
                     <button type="button" class="ag-open-card" data-abrir-como="terminal">
                       <div class="ag-open-preview" aria-hidden="true">
-                        <div class="ag-prev-term-line"><b>$</b> agy -p --mode accept-edits</div>
+                        <div class="ag-prev-term-line"><b>$</b> agent --mode auto</div>
                         <div class="ag-prev-term-line">› analisando workspace local…</div>
                         <div class="ag-prev-term-line">✓ 2 arquivos atualizados</div>
                       </div>
@@ -420,9 +420,10 @@
                       </div>
                       <div class="cfg-row-ctrl">
                         <select class="cfg-select" id="ag-perm-padrao">
-                          <option value="full">Acesso total</option>
                           <option value="ask" selected>Pedir aprovação</option>
-                          <option value="readonly">Somente leitura</option>
+                          <option value="approve_for_me">Aprovar por mim</option>
+                          <option value="full_access">Acesso total</option>
+                          <option value="agent_own">Configurações próprias</option>
                         </select>
                       </div>
                     </div>
@@ -1361,7 +1362,7 @@
                   <div class="cfg-group">
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">MinkAyni City <span class="st-tag mono" id="sobre-versao-lbl">v1.4.0</span></div>
+                        <div class="cfg-row-title">MinkAyni City <span class="st-tag mono" id="sobre-versao-lbl">v1.5.0</span></div>
                         <div class="cfg-row-desc" id="sobre-status-txt">Orquestrador local multi-agente com execução 100% em disco e loopback (127.0.0.1).</div>
                       </div>
                       <div class="cfg-row-ctrl">
@@ -1930,6 +1931,64 @@
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
         <button class="cfg-btn" id="btn-prompt-full-copiar" type="button"><span data-ico="copy" data-sz="13"></span> Copiar</button>
         <button class="cfg-btn-primary" id="btn-prompt-full-aplicar" type="button"><span data-ico="check" data-sz="13"></span> Aplicar e fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Neutro: Conectar IA (CLI Instalada ou Chave de API) -->
+  <div class="modal-bg" id="modal-conectar-ia" role="dialog" aria-modal="true" aria-labelledby="con-ia-title">
+    <div class="modal-card" style="max-width:490px">
+      <div class="modal-head">
+        <h3 id="con-ia-title"><span data-ico="plug" data-sz="15"></span> Conectar IA</h3>
+        <button class="cfg-close-btn" data-close="modal-conectar-ia" type="button" aria-label="Fechar"><span data-ico="close" data-sz="14"></span></button>
+      </div>
+      <p style="color:var(--cfg-sub);margin:0 0 12px;font-size:12.5px">Escolha uma CLI instalada nesta máquina ou conecte qualquer provedor por chave de API.</p>
+      <div class="modal-auth-tabs" id="con-ia-tabs">
+        <button type="button" class="modal-auth-tab ativo" data-con-tab="cli">CLI instalada</button>
+        <button type="button" class="modal-auth-tab" data-con-tab="api">Chave de API</button>
+      </div>
+      <div id="con-ia-pane-cli" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px"></div>
+      <div id="con-ia-pane-api" style="display:none;flex-direction:column;gap:11px;margin-bottom:14px">
+        <div class="cfg-field">
+          <label>Provedor</label>
+          <select class="cfg-select" id="con-api-provedor">
+            <option value="">Selecione um provedor…</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter / API compatível (OpenAI)</option>
+            <option value="ollama">Ollama Local</option>
+          </select>
+        </div>
+        <div class="ag-grid-2">
+          <div class="cfg-field">
+            <label>Nome da conta</label>
+            <input class="cfg-input" id="con-api-nome" placeholder="Ex.: Minha API Principal">
+          </div>
+          <div class="cfg-field">
+            <label>Modelo</label>
+            <input class="cfg-input mono-in" id="con-api-modelo" placeholder="Ex.: gpt-4o-mini">
+          </div>
+        </div>
+        <div class="cfg-field" id="con-api-key-wrap">
+          <label>Chave de API (salva localmente no config.json)</label>
+          <input type="password" autocomplete="off" class="cfg-input mono-in" id="con-api-key" placeholder="Cole sua chave de API aqui">
+        </div>
+        <div class="ag-grid-2">
+          <div class="cfg-field" id="con-api-env-wrap">
+            <label>Variável de ambiente (alternativa)</label>
+            <input class="cfg-input mono-in" id="con-api-env" placeholder="OPENAI_API_KEY">
+          </div>
+          <div class="cfg-field">
+            <label>Base URL</label>
+            <input class="cfg-input mono-in" id="con-api-url" placeholder="https://api.openai.com/v1">
+          </div>
+        </div>
+        <div id="con-api-erro" style="color:#f87171;font-size:12px"></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="cfg-btn" data-close="modal-conectar-ia" type="button">Cancelar</button>
+        <button class="cfg-btn-primary" id="btn-con-api-confirmar" type="button" style="display:none">Conectar</button>
       </div>
     </div>
   </div>

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.4.0';
+const VERSAO = 'v1.5.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -39,32 +39,367 @@ const DEFAULTS_FLUXOS = {
   salvarArtefatosHistorico: true
 };
 
-const DEFAULTS_PERFIS_CLI = {
-  agy: { comando: 'agy', args: ['-p', '--mode', 'accept-edits'], modoPermissao: 'accept-edits', descricao: 'Antigravity / Gemini CLI com sessão local autenticada' },
-  claude: { comando: 'claude', args: ['-p', '--permission-mode', 'acceptEdits'], modoPermissao: 'acceptEdits', descricao: 'Anthropic Claude Code headless' },
-  codex: { comando: 'codex', args: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], modoPermissao: 'workspace-write', descricao: 'OpenAI Codex CLI não-interativo' },
-  gemini: { comando: 'gemini', args: ['-p', '--approval-mode', 'auto_edit'], modoPermissao: 'auto_edit', descricao: 'Google Gemini CLI headless' },
-  copilot: { comando: 'copilot', args: ['-p'], modoPermissao: 'padrao', descricao: 'GitHub Copilot CLI não-interativo' },
-  kimi: { comando: 'kimi', args: ['-p'], modoPermissao: 'padrao', descricao: 'Kimi CLI não-interativo' },
-  'cursor-agent': { comando: 'cursor-agent', args: ['-p'], modoPermissao: 'padrao', descricao: 'Cursor CLI headless' },
-  aider: { comando: 'aider', args: ['--yes-always', '--no-pretty', '--message'], modoPermissao: 'yes-always', descricao: 'Aider pair programming CLI' },
-  ollama: { comando: 'ollama', args: ['run', 'qwen2.5-coder:7b'], modoPermissao: 'padrao', descricao: 'Runtime local de modelos abertos' },
-  opencode: { comando: 'opencode', args: ['run'], modoPermissao: 'padrao', descricao: 'OpenCode CLI' },
-  grok: { comando: 'grok', args: ['-p'], modoPermissao: 'padrao', descricao: 'Grok CLI' },
-  cline: { comando: 'cline', args: ['-y'], modoPermissao: 'padrao', descricao: 'Cline autonomous coding CLI' },
-  cn: { comando: 'cn', args: ['-p'], modoPermissao: 'padrao', descricao: 'Continue CLI' },
-  qodercli: { comando: 'qodercli', args: ['-p'], modoPermissao: 'padrao', descricao: 'Qoder CLI' },
-  qwen: { comando: 'qwen', args: ['-p'], modoPermissao: 'padrao', descricao: 'Qwen Code CLI' },
-  vibe: { comando: 'vibe', args: ['-p'], modoPermissao: 'padrao', descricao: 'Mistral Vibe CLI' },
-  kilo: { comando: 'kilo', args: ['-p'], modoPermissao: 'padrao', descricao: 'Kilo Code CLI' },
-  amp: { comando: 'amp', args: ['-x'], modoPermissao: 'padrao', descricao: 'Sourcegraph Amp CLI' },
-  trae: { comando: 'trae', args: ['-p'], modoPermissao: 'padrao', descricao: 'Trae Agent CLI' },
-  codebuff: { comando: 'codebuff', args: ['-p'], modoPermissao: 'padrao', descricao: 'CodeBuff CLI' },
-  roo: { comando: 'roo', args: ['-p'], modoPermissao: 'padrao', descricao: 'Roo Code CLI' },
-  droid: { comando: 'droid', args: ['exec'], modoPermissao: 'padrao', descricao: 'Factory Droid CLI' },
-  deepseek: { comando: 'deepseek', args: ['-p'], modoPermissao: 'padrao', descricao: 'DeepSeek CLI' },
-  hermes: { comando: 'hermes', args: ['-p'], modoPermissao: 'padrao', descricao: 'Hermes CLI' }
+// ============================================================================
+// PERFIS OFICIAIS DE AGENTES CLI (AGENT_PROFILES — FONTE ÚNICA DE VERDADE)
+// ============================================================================
+const AGENT_PROFILES = {
+  agy: {
+    id: 'agy', nome: 'Antigravity', bin: 'agy', aliases: ['agy'],
+    installCmd: 'Instale o Antigravity e habilite agy no PATH',
+    descricao: 'Antigravity CLI com sessão local autenticada',
+    promptFlag: ['-p'],
+    permissionFlags: {
+      ask: [],
+      approve_for_me: ['--mode', 'auto'],
+      full_access: ['--dangerously-skip-permissions'],
+      agent_own: []
+    },
+    supportsModel: true, modelFlag: '--model',
+    models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'claude-sonnet-4'],
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'google', label: 'Conta Google (login CLI)', loginCmd: 'agy login' },
+      { id: 'apikey', label: 'Chave de API', envVar: 'GEMINI_API_KEY' }
+    ]
+  },
+  claude: {
+    id: 'claude', nome: 'Claude Code', bin: 'claude', aliases: ['claude'],
+    installCmd: 'npm i -g @anthropic-ai/claude-code',
+    descricao: 'Anthropic Claude Code CLI',
+    promptFlag: ['-p'],
+    permissionFlags: {
+      ask: ['--permission-mode', 'default'],
+      approve_for_me: ['--permission-mode', 'acceptEdits'],
+      full_access: ['--dangerously-skip-permissions'],
+      agent_own: []
+    },
+    supportsModel: true, modelFlag: '--model',
+    models: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514', 'claude-3-5-haiku-latest'],
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'anthropic', label: 'Conta Anthropic (claude login)', loginCmd: 'claude login' },
+      { id: 'apikey', label: 'Chave de API', envVar: 'ANTHROPIC_API_KEY' }
+    ]
+  },
+  codex: {
+    id: 'codex', nome: 'OpenAI Codex', bin: 'codex', aliases: ['codex'],
+    installCmd: 'npm i -g @openai/codex',
+    descricao: 'OpenAI Codex CLI',
+    promptFlag: ['exec'],
+    permissionFlags: {
+      ask: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'],
+      approve_for_me: ['--approve-for-me'],
+      full_access: ['--dangerously-bypass-approvals-and-sandbox'],
+      agent_own: []
+    },
+    supportsModel: true, modelFlag: '--model',
+    models: ['o3', 'o4-mini', 'gpt-4.1', 'gpt-5-codex'],
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'openai', label: 'Conta OpenAI (codex login)', loginCmd: 'codex login' },
+      { id: 'apikey', label: 'Chave de API', envVar: 'OPENAI_API_KEY' }
+    ]
+  },
+  gemini: {
+    id: 'gemini', nome: 'Gemini CLI', bin: 'gemini', aliases: ['gemini'],
+    installCmd: 'npm i -g @google/gemini-cli',
+    descricao: 'Google Gemini CLI',
+    promptFlag: ['-p'],
+    permissionFlags: {
+      ask: ['--approval-mode=default'],
+      approve_for_me: ['--approval-mode=auto_edit'],
+      full_access: ['--approval-mode=yolo'],
+      agent_own: []
+    },
+    supportsModel: true, modelFlag: '-m',
+    models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'google', label: 'Conta Google (gemini)', loginCmd: 'gemini' },
+      { id: 'apikey', label: 'Chave de API', envVar: 'GEMINI_API_KEY' }
+    ]
+  },
+  copilot: {
+    id: 'copilot', nome: 'GitHub Copilot', bin: 'copilot', aliases: ['copilot'],
+    installCmd: 'brew install copilot-cli',
+    descricao: 'GitHub Copilot CLI oficial no terminal',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: ['--yolo'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'github', label: 'Conta GitHub (copilot login)', loginCmd: 'copilot login' }
+    ]
+  },
+  kimi: {
+    id: 'kimi', nome: 'Kimi', bin: 'kimi', aliases: ['kimi'],
+    installCmd: 'brew install kimi-cli',
+    descricao: 'Kimi CLI para agentes de código',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: ['--yolo'], full_access: ['--auto'], agent_own: [] },
+    supportsModel: true, modelFlag: '--model',
+    models: ['kimi-k2', 'kimi-k2-thinking'],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'apikey', label: 'Chave de API', envVar: 'MOONSHOT_API_KEY' }
+    ]
+  },
+  'cursor-agent': {
+    id: 'cursor-agent', nome: 'Cursor CLI', bin: 'cursor-agent', aliases: ['agent', 'cursor-agent'],
+    installCmd: 'curl https://cursor.com/install -fsS | bash',
+    descricao: 'Cursor Agent CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: ['--force', '--sandbox', 'enabled'], full_access: ['--force'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  grok: {
+    id: 'grok', nome: 'Grok', bin: 'grok', aliases: ['grok'],
+    installCmd: 'npm i -g @vibe-kit/grok-cli',
+    descricao: 'Grok CLI para desenvolvimento',
+    promptFlag: ['-p'],
+    permissionFlags: {
+      ask: ['--permission-mode', 'default'],
+      approve_for_me: ['--yolo'],
+      full_access: ['--permission-mode', 'bypassPermissions'],
+      agent_own: []
+    },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max'],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'apikey', label: 'Chave de API', envVar: 'XAI_API_KEY' }
+    ]
+  },
+  qwen: {
+    id: 'qwen', nome: 'Qwen Code', bin: 'qwen', aliases: ['qwen'],
+    installCmd: 'npm i -g @qwen-code/qwen-code',
+    descricao: 'Qwen Code agent CLI',
+    promptFlag: ['-p'],
+    permissionFlags: {
+      ask: ['--approval-mode', 'default'],
+      approve_for_me: ['--approval-mode', 'auto'],
+      full_access: ['--approval-mode', 'yolo'],
+      agent_own: []
+    },
+    supportsModel: true, modelFlag: '--model',
+    models: ['qwen3-coder-plus', 'qwen2.5-coder-32b'],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: [
+      { id: 'cli', label: 'CLI já autenticada no terminal' },
+      { id: 'apikey', label: 'Chave de API', envVar: 'DASHSCOPE_API_KEY' }
+    ]
+  },
+  vibe: {
+    id: 'vibe', nome: 'Mistral Vibe', bin: 'vibe', aliases: ['vibe'],
+    installCmd: 'pip install mistral-vibe',
+    descricao: 'Mistral Vibe coding CLI',
+    promptFlag: ['-p'],
+    permissionFlags: {
+      ask: ['--approval-policy', 'ask'],
+      approve_for_me: ['--approval-policy', 'smart-approve'],
+      full_access: ['--auto-approve'],
+      agent_own: []
+    },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  aider: {
+    id: 'aider', nome: 'Aider', bin: 'aider', aliases: ['aider'],
+    installCmd: 'pip install aider-chat',
+    descricao: 'Aider pair programming CLI',
+    promptFlag: ['--message'],
+    permissionFlags: {
+      ask: [],
+      approve_for_me: ['--yes-always', '--no-suggest-shell-commands'],
+      full_access: ['--yes-always'],
+      agent_own: []
+    },
+    supportsModel: true, modelFlag: '--model',
+    models: ['sonnet', 'o3-mini', 'gemini/gemini-2.5-pro', 'deepseek'],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  cline: {
+    id: 'cline', nome: 'Cline', bin: 'cline', aliases: ['cline'],
+    installCmd: 'npm i -g cline',
+    descricao: 'Cline autonomous coding agent CLI',
+    promptFlag: ['-p'],
+    permissionFlags: {
+      ask: ['--auto-approve', 'false'],
+      approve_for_me: [],
+      full_access: ['--auto-approve', 'true'],
+      agent_own: []
+    },
+    supportsModel: true, modelFlag: '--model',
+    models: ['claude-sonnet-4', 'gpt-4.1', 'gemini-2.5-pro'],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  opencode: {
+    id: 'opencode', nome: 'OpenCode', bin: 'opencode', aliases: ['opencode'],
+    installCmd: 'curl -fsSL https://opencode.ai/install | bash',
+    descricao: 'OpenCode CLI open-source',
+    promptFlag: ['run'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: ['--yolo'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  amp: {
+    id: 'amp', nome: 'Amp', bin: 'amp', aliases: ['amp'],
+    installCmd: 'npm i -g @sourcegraph/amp',
+    descricao: 'Sourcegraph Amp coding agent',
+    promptFlag: ['-x'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: ['--dangerously-allow-all'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  droid: {
+    id: 'droid', nome: 'Factory Droid', bin: 'droid', aliases: ['droid'],
+    installCmd: 'curl -fsSL https://app.factory.ai/cli | sh',
+    descricao: 'Factory Droid coding CLI',
+    promptFlag: ['exec'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: ['--skip-permissions-unsafe'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  'kiro-cli': {
+    id: 'kiro-cli', nome: 'Kiro', bin: 'kiro-cli', aliases: ['kiro-cli', 'kiro'],
+    installCmd: 'brew install kiro-cli',
+    descricao: 'Kiro CLI coding agent',
+    promptFlag: ['chat'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: ['chat', '--trust-all-tools'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  hermes: {
+    id: 'hermes', nome: 'Hermes', bin: 'hermes', aliases: ['hermes'],
+    installCmd: 'pip install hermes-agent',
+    descricao: 'Hermes agent CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: ['--yolo'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  mimo: {
+    id: 'mimo', nome: 'MiMo Code', bin: 'mimo', aliases: ['mimo'],
+    installCmd: 'npm i -g mimo-code',
+    descricao: 'MiMo Code CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: ['--dangerously-skip-permissions'], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  goose: {
+    id: 'goose', nome: 'Goose', bin: 'goose', aliases: ['goose'],
+    installCmd: 'brew install block-goose-cli',
+    descricao: 'Block Goose autonomous agent CLI',
+    promptFlag: ['run', '-t'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    permissionEnv: { full_access: { GOOSE_MODE: 'auto' } },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  ollama: {
+    id: 'ollama', nome: 'Ollama', bin: 'ollama', aliases: ['ollama'],
+    installCmd: 'brew install ollama',
+    descricao: 'Runtime local de modelos abertos',
+    promptFlag: ['run', 'qwen2.5-coder:7b'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: true, modelFlag: '', models: ['qwen2.5-coder:7b', 'deepseek-coder-v2', 'llama3.3'],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  cn: {
+    id: 'cn', nome: 'Continue', bin: 'cn', aliases: ['cn'],
+    installCmd: 'npm i -g @continuedev/cli',
+    descricao: 'Continue open-source coding CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  qodercli: {
+    id: 'qodercli', nome: 'Qoder CLI', bin: 'qodercli', aliases: ['qodercli'],
+    installCmd: 'npm i -g @qoder-ai/cli',
+    descricao: 'Qoder engineering CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  kilo: {
+    id: 'kilo', nome: 'Kilo', bin: 'kilo', aliases: ['kilo'],
+    installCmd: 'npm i -g @kilocode/cli',
+    descricao: 'Kilo Code CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  trae: {
+    id: 'trae', nome: 'Trae', bin: 'trae', aliases: ['trae'],
+    installCmd: 'pip install trae-agent',
+    descricao: 'Trae Agent CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  codebuff: {
+    id: 'codebuff', nome: 'CodeBuff', bin: 'codebuff', aliases: ['codebuff'],
+    installCmd: 'npm i -g codebuff',
+    descricao: 'CodeBuff multi-file agent CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  roo: {
+    id: 'roo', nome: 'Roo Code', bin: 'roo', aliases: ['roo'],
+    installCmd: 'npm i -g @roocode/cli',
+    descricao: 'Roo Code CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  },
+  deepseek: {
+    id: 'deepseek', nome: 'DeepSeek', bin: 'deepseek', aliases: ['deepseek'],
+    installCmd: 'npm i -g deepseek-cli',
+    descricao: 'DeepSeek coding CLI',
+    promptFlag: ['-p'],
+    permissionFlags: { ask: [], approve_for_me: [], full_access: [], agent_own: [] },
+    supportsModel: false, modelFlag: '', models: [],
+    supportsEffort: false, effortFlag: '', efforts: [],
+    authMethods: []
+  }
 };
+
+const DEFAULTS_PERFIS_CLI = Object.fromEntries(
+  Object.values(AGENT_PROFILES).map(p => [p.id, { comando: p.bin, args: [...p.promptFlag], modoPermissao: 'ask', descricao: p.descricao }])
+);
 
 const EDITORES_VALIDOS = new Set(['vscode', 'cursor', 'zed', 'finder', 'terminal']);
 const ISOLAMENTOS_VALIDOS = new Set(['compartilhado', 'por-sala']);
@@ -80,39 +415,25 @@ const DIRETRIZES_SETOR = {
   prompt: 'Diretrizes Técnicas do Setor (Prompt & Escopo): Converta objetivos em especificações acionáveis listando arquivos impactados e critérios de aceite.'
 };
 
-const MOTORES_SISTEMA_BLOQUEADOS = new Set(['git', 'gh', 'node', 'code', 'cursor', 'zed']);
+const MOTORES_SISTEMA_BLOQUEADOS = new Set(['git', 'gh', 'glab', 'node', 'code', 'cursor', 'zed']);
 
 const CATALOGO_CLIS = [
-  { id: 'agy', nome: 'Antigravity', comando: 'agy', categoria: 'agente-cli', installCmd: 'Instale o app Antigravity e habilite agy no PATH', presetArgs: ['-p', '--mode', 'accept-edits'], descricao: 'Antigravity / Gemini CLI com sessão local autenticada' },
-  { id: 'claude', nome: 'Claude Code', comando: 'claude', categoria: 'agente-cli', installCmd: 'npm i -g @anthropic-ai/claude-code', presetArgs: ['-p', '--permission-mode', 'acceptEdits'], descricao: 'Anthropic Claude Code headless' },
-  { id: 'codex', nome: 'OpenAI Codex', comando: 'codex', categoria: 'agente-cli', installCmd: 'npm i -g @openai/codex', presetArgs: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], descricao: 'OpenAI Codex CLI não-interativo' },
-  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', installCmd: 'npm i -g @google/gemini-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
-  { id: 'copilot', nome: 'GitHub Copilot', comando: 'copilot', categoria: 'agente-cli', installCmd: 'brew install copilot-cli', presetArgs: ['-p'], descricao: 'GitHub Copilot CLI oficial no terminal' },
-  { id: 'kimi', nome: 'Kimi', comando: 'kimi', categoria: 'agente-cli', installCmd: 'brew install kimi-cli', presetArgs: ['-p'], descricao: 'Kimi CLI para agentes de código' },
-  { id: 'cursor-agent', nome: 'Cursor CLI', comando: 'cursor-agent', categoria: 'agente-cli', installCmd: 'curl https://cursor.com/install -fsS | bash', presetArgs: ['-p'], descricao: 'Cursor CLI para automação de código' },
-  { id: 'aider', nome: 'Aider', comando: 'aider', categoria: 'agente-cli', installCmd: 'pip install aider-chat', presetArgs: ['--yes-always', '--no-pretty', '--message'], descricao: 'Aider pair programming CLI' },
-  { id: 'ollama', nome: 'Ollama', comando: 'ollama', categoria: 'agente-cli', installCmd: 'brew install ollama', presetArgs: ['run', 'qwen2.5-coder:7b'], descricao: 'Runtime local de modelos abertos' },
-  { id: 'opencode', nome: 'OpenCode', comando: 'opencode', categoria: 'agente-cli', installCmd: 'curl -fsSL https://opencode.ai/install | bash', presetArgs: ['run'], descricao: 'OpenCode CLI open-source' },
-  { id: 'grok', nome: 'Grok', comando: 'grok', categoria: 'agente-cli', installCmd: 'npm i -g @vibe-kit/grok-cli', presetArgs: ['-p'], descricao: 'Grok CLI para desenvolvimento' },
-  { id: 'cline', nome: 'Cline', comando: 'cline', categoria: 'agente-cli', installCmd: 'npm i -g cline', presetArgs: ['-y'], descricao: 'Cline autonomous coding agent CLI' },
-  { id: 'cn', nome: 'Continue', comando: 'cn', categoria: 'agente-cli', installCmd: 'npm i -g @continuedev/cli', presetArgs: ['-p'], descricao: 'Continue open-source coding CLI' },
-  { id: 'qodercli', nome: 'Qoder CLI', comando: 'qodercli', categoria: 'agente-cli', installCmd: 'npm i -g @qoder-ai/cli', presetArgs: ['-p'], descricao: 'Qoder engineering CLI' },
-  { id: 'qwen', nome: 'Qwen Code', comando: 'qwen', categoria: 'agente-cli', installCmd: 'npm i -g @qwen-code/qwen-code', presetArgs: ['-p'], descricao: 'Qwen Code agent CLI' },
-  { id: 'vibe', nome: 'Mistral Vibe', comando: 'vibe', categoria: 'agente-cli', installCmd: 'pip install mistral-vibe', presetArgs: ['-p'], descricao: 'Mistral Vibe coding CLI' },
-  { id: 'kilo', nome: 'Kilo', comando: 'kilo', categoria: 'agente-cli', installCmd: 'npm i -g @kilocode/cli', presetArgs: ['-p'], descricao: 'Kilo Code CLI' },
-  { id: 'amp', nome: 'Amp', comando: 'amp', categoria: 'agente-cli', installCmd: 'npm i -g @sourcegraph/amp', presetArgs: ['-x'], descricao: 'Sourcegraph Amp coding agent' },
-  { id: 'trae', nome: 'Trae', comando: 'trae', categoria: 'agente-cli', installCmd: 'pip install trae-agent', presetArgs: ['-p'], descricao: 'Trae Agent CLI' },
-  { id: 'codebuff', nome: 'CodeBuff', comando: 'codebuff', categoria: 'agente-cli', installCmd: 'npm i -g codebuff', presetArgs: ['-p'], descricao: 'CodeBuff multi-file agent CLI' },
-  { id: 'roo', nome: 'Roo Code', comando: 'roo', categoria: 'agente-cli', installCmd: 'npm i -g @roocode/cli', presetArgs: ['-p'], descricao: 'Roo Code CLI' },
-  { id: 'droid', nome: 'Droid', comando: 'droid', categoria: 'agente-cli', installCmd: 'curl -fsSL https://app.factory.ai/cli | sh', presetArgs: ['exec'], descricao: 'Factory Droid coding CLI' },
-  { id: 'deepseek', nome: 'DeepSeek', comando: 'deepseek', categoria: 'agente-cli', installCmd: 'npm i -g deepseek-cli', presetArgs: ['-p'], descricao: 'DeepSeek coding CLI' },
-  { id: 'hermes', nome: 'Hermes', comando: 'hermes', categoria: 'agente-cli', installCmd: 'pip install hermes-agent', presetArgs: ['-p'], descricao: 'Hermes agent CLI' },
-  { id: 'git', nome: 'Git', comando: 'git', categoria: 'sistema', presetArgs: [], descricao: 'Controle de versão e isolamento por worktrees' },
-  { id: 'gh', nome: 'GitHub CLI', comando: 'gh', categoria: 'sistema', presetArgs: [], descricao: 'Automação de PRs e repositórios GitHub' },
-  { id: 'glab', nome: 'GitLab CLI', comando: 'glab', categoria: 'sistema', presetArgs: [], descricao: 'Automação de MRs e repositórios GitLab' },
-  { id: 'node', nome: 'Node.js', comando: 'node', categoria: 'sistema', presetArgs: [], descricao: 'Runtime JavaScript local' },
-  { id: 'code', nome: 'VS Code', comando: 'code', categoria: 'sistema', presetArgs: [], descricao: 'Visual Studio Code CLI' },
-  { id: 'cursor', nome: 'Cursor', comando: 'cursor', categoria: 'sistema', presetArgs: [], descricao: 'Cursor AI Editor CLI' }
+  ...Object.values(AGENT_PROFILES).map(p => ({
+    id: p.id,
+    nome: p.nome,
+    comando: p.bin,
+    aliases: p.aliases || [p.bin],
+    categoria: 'agente-cli',
+    installCmd: p.installCmd,
+    presetArgs: [...p.promptFlag],
+    descricao: p.descricao
+  })),
+  { id: 'git', nome: 'Git', comando: 'git', aliases: ['git'], categoria: 'sistema', presetArgs: [], descricao: 'Controle de versão e isolamento por worktrees' },
+  { id: 'gh', nome: 'GitHub CLI', comando: 'gh', aliases: ['gh'], categoria: 'sistema', presetArgs: [], descricao: 'Automação de PRs e repositórios GitHub' },
+  { id: 'glab', nome: 'GitLab CLI', comando: 'glab', aliases: ['glab'], categoria: 'sistema', presetArgs: [], descricao: 'Automação de MRs e repositórios GitLab' },
+  { id: 'node', nome: 'Node.js', comando: 'node', aliases: ['node'], categoria: 'sistema', presetArgs: [], descricao: 'Runtime JavaScript local' },
+  { id: 'code', nome: 'VS Code', comando: 'code', aliases: ['code'], categoria: 'sistema', presetArgs: [], descricao: 'Visual Studio Code CLI' },
+  { id: 'cursor', nome: 'Cursor', comando: 'cursor', aliases: ['cursor'], categoria: 'sistema', presetArgs: [], descricao: 'Cursor AI Editor CLI' }
 ];
 
 // ============================================================================
@@ -517,6 +838,14 @@ const DEFAULTS_AGENTES_CFG = {
   agentePadrao: '',
   preferencias: {}
 };
+const PERMS_AGENTES_VALIDAS = new Set(['ask', 'approve_for_me', 'full_access', 'agent_own']);
+function normalizarPermAgente(v, aceitarHerdar = false) {
+  if (aceitarHerdar && v === 'herdar') return 'herdar';
+  if (v === 'full') return 'full_access';
+  if (v === 'readonly') return 'ask';
+  return PERMS_AGENTES_VALIDAS.has(v) ? v : (aceitarHerdar ? 'herdar' : 'ask');
+}
+
 function normalizarAgentesCfg(raw = {}) {
   const m = { ...DEFAULTS_AGENTES_CFG, ...(raw && typeof raw === 'object' ? raw : {}) };
   const prefs = {};
@@ -533,15 +862,18 @@ function normalizarAgentesCfg(raw = {}) {
       prefs[String(k).slice(0, 40)] = {
         modo: v.modo === 'chat' ? 'chat' : 'cli',
         comando: String(v.comando || '').trim().slice(0, 120),
-        args: Array.isArray(v.args) ? v.args.map(x => String(x).slice(0, 120)).slice(0, 24) : null,
-        permissoes: ['herdar', 'full', 'ask', 'readonly'].includes(v.permissoes) ? v.permissoes : 'herdar',
+        modelo: String(v.modelo || '').trim().slice(0, 120),
+        effort: ['', 'low', 'medium', 'high', 'max'].includes(String(v.effort || '')) ? String(v.effort || '') : '',
+        authMethod: String(v.authMethod || 'cli').slice(0, 32),
+        extraArgs: Array.isArray(v.extraArgs) ? v.extraArgs.map(x => String(x).slice(0, 120)).filter(Boolean).slice(0, 24) : [],
+        permissoes: normalizarPermAgente(v.permissoes, true),
         env: envLimpo
       };
     }
   }
   return {
     abrirComo: m.abrirComo === 'terminal' ? 'terminal' : 'chat',
-    permissoesPadrao: ['full', 'ask', 'readonly'].includes(m.permissoesPadrao) ? m.permissoesPadrao : 'ask',
+    permissoesPadrao: normalizarPermAgente(m.permissoesPadrao, false),
     hooksStatus: m.hooksStatus !== false,
     confiarPastaAuto: m.confiarPastaAuto !== false,
     gerarTitulosAuto: m.gerarTitulosAuto !== false,
@@ -994,17 +1326,28 @@ function extrairVersaoBinario(caminhoBin) {
     });
   });
 }
+function procurarBinarioComAliases(cmdPref, aliases = []) {
+  const cands = [...new Set([cmdPref, ...(aliases || [])].filter(Boolean))];
+  for (const c of cands) {
+    const p = procurarBinarioNoSistema(c);
+    if (p) return { comando: c, caminho: p };
+  }
+  return { comando: cmdPref || aliases[0] || '', caminho: '' };
+}
+
 async function escanearClisSistema() {
   const mapa = perfis();
+  const acPrefs = agCfg().preferencias || {};
   clisDetectadas = await Promise.all(CATALOGO_CLIS.map(async item => {
     const pf = mapa[item.id];
-    const cmdAlvo = pf?.comando || item.comando;
-    const caminho = procurarBinarioNoSistema(cmdAlvo);
-    const instalado = Boolean(caminho);
+    const pref = acPrefs[item.id];
+    const cmdAlvo = pref?.comando || pf?.comando || item.comando;
+    const found = procurarBinarioComAliases(cmdAlvo, item.aliases);
+    const instalado = Boolean(found.caminho);
     return {
-      id: item.id, nome: item.nome, comando: cmdAlvo, categoria: item.categoria,
+      id: item.id, nome: item.nome, comando: found.comando || cmdAlvo, categoria: item.categoria,
       installCmd: item.installCmd || '',
-      instalado, caminho, versao: instalado ? await extrairVersaoBinario(caminho) : '',
+      instalado, caminho: found.caminho, versao: instalado ? await extrairVersaoBinario(found.caminho) : '',
       presetArgs: Array.isArray(pf?.args) ? [...pf.args] : [...item.presetArgs],
       descricao: pf?.descricao || item.descricao
     };
@@ -1224,6 +1567,7 @@ const snap = () => {
     ipLan: obterIpLan(),
     hostname: os.hostname(),
     clisDetectadas,
+    agentProfiles: AGENT_PROFILES,
     integracoesStatus,
     contas: contasSnap,
     projetos: projs,
@@ -1349,6 +1693,7 @@ const cfgEfetiva = a => {
       : (adEf === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434'));
   return {
     contaId: c.id || a.conta || '',
+    cliId: c.cliId || '',
     adapter: adEf,
     modelo: a.modelo || c.modelo || '',
     chaveEnv: a.chaveEnv || c.chaveEnv || (adEf === 'anthropic' ? 'ANTHROPIC_API_KEY' : (adEf === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY')),
@@ -1362,6 +1707,40 @@ const cfgEfetiva = a => {
     mcpsAtivos
   };
 };
+
+function montarComandoFinalCli(ef, promptFull) {
+  const ac = agCfg();
+  const cmdBase = String(ef.comando || '').trim();
+  const profile = AGENT_PROFILES[ef.cliId]
+    || Object.values(AGENT_PROFILES).find(p => p.bin === cmdBase || (p.aliases || []).includes(cmdBase))
+    || null;
+  const pref = profile ? (ac.preferencias?.[profile.id] || {}) : {};
+  const cmdExec = String(pref.comando || cmdBase || profile?.bin || '').trim();
+  const found = procurarBinarioComAliases(cmdExec, profile?.aliases || []);
+  const bin = found.caminho || cmdExec;
+
+  const permEfetiva = (pref.permissoes && pref.permissoes !== 'herdar') ? pref.permissoes : (ac.permissoesPadrao || 'ask');
+  const permFlags = (profile?.permissionFlags?.[permEfetiva] || []);
+  const modelVal = String(pref.modelo || (ef.modelo && !ef.modelo.endsWith('-cli') ? ef.modelo : '') || '').trim();
+  const modelFlags = (profile?.supportsModel && profile.modelFlag && modelVal) ? [profile.modelFlag, modelVal] : [];
+  const effortVal = String(pref.effort || '').trim();
+  const effortFlags = (profile?.supportsEffort && profile.effortFlag && effortVal) ? [profile.effortFlag, effortVal] : [];
+  const extraArgs = Array.isArray(pref.extraArgs) && pref.extraArgs.length ? pref.extraArgs : [];
+  const promptFlags = Array.isArray(profile?.promptFlag) && profile.promptFlag.length
+    ? profile.promptFlag
+    : (Array.isArray(ef.args) && ef.args.length ? ef.args : ['-p']);
+
+  // Evita duplicar subcomando (ex.: kiro-cli "chat" em full_access + promptFlag "chat")
+  const managed = [...permFlags, ...modelFlags, ...effortFlags, ...extraArgs];
+  const pfLimpo = promptFlags.filter(f => !(f === 'chat' && managed.includes('chat')));
+  const finalArgs = [...managed, ...pfLimpo, promptFull];
+
+  const permEnv = profile?.permissionEnv?.[permEfetiva] || {};
+  const finalEnv = { ...montarEnvCli(), ...permEnv, ...(pref.env || {}) };
+  if (ef.mcpsAtivos?.length) finalEnv.MINKAYNI_MCPS_JSON = JSON.stringify(ef.mcpsAtivos);
+
+  return { bin, cmdExec, finalArgs, finalEnv };
+}
 
 const ad = {
   async gemini(a, p, sig, ef) {
@@ -1438,16 +1817,14 @@ const ad = {
   cli(a, p, sig, ef, cwdAlvo) {
     return new Promise((ok, no) => {
       if (sig?.aborted) return no(sig.reason ?? new Cancelado());
-      if (MOTORES_SISTEMA_BLOQUEADOS.has(String(ef.comando || '').trim())) {
-        return no(new Error(`"${ef.comando}" é ferramenta de sistema e não pode ser usada como motor de IA`));
-      }
-      const bloq = verificarComandoDestrutivo(`${ef.comando} ${(ef.args || []).join(' ')}`);
-      if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (padrão: "${bloq}")`));
-      const bin = procurarBinarioNoSistema(ef.comando) || ef.comando;
       const promptFull = ef.promptSistema ? `${ef.promptSistema}\n\n${p}` : p;
-      const envCli = montarEnvCli();
-      if (ef.mcpsAtivos?.length) envCli.MINKAYNI_MCPS_JSON = JSON.stringify(ef.mcpsAtivos);
-      const c = spawn(bin, [...(ef.args || []), promptFull], { cwd: cwdAlvo, shell: false, env: envCli });
+      const { bin, cmdExec, finalArgs, finalEnv } = montarComandoFinalCli(ef, promptFull);
+      if (MOTORES_SISTEMA_BLOQUEADOS.has(cmdExec)) {
+        return no(new Error(`"${cmdExec}" é ferramenta de sistema e não pode ser usada como motor de IA`));
+      }
+      const bloq = verificarComandoDestrutivo(`${cmdExec} ${finalArgs.slice(0, -1).join(' ')}`);
+      if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (padrão: "${bloq}")`));
+      const c = spawn(bin, finalArgs, { cwd: cwdAlvo, shell: false, env: finalEnv });
       filhos.add(c);
       let o = '', e = '';
       const matar = () => c.kill();
