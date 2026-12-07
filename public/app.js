@@ -33,8 +33,9 @@ let filtroAtivo = '', termoBusca = '', somAtivo = false, audioCtx = null;
 let loteHoverIdx = -1, loteConstrucaoIdx = 0, porteEscolhido = 'agencia';
 
 // Estado da Aba de Configurações
-let rascunho = null, agEditIdx = 0, autoSaveTimer = null, resolverConfirm = null;
-let agFiltroTexto = '', agFiltroConta = '', ultimoStatusSave = { txt: 'Sincronizado', cls: '' };
+let rascunho = null, agEditIdx = 0, autoSaveTimer = null, saveFadeTimer = null, resolverConfirm = null;
+let agFiltroTexto = '', agFiltroConta = '', ultimoStatusSave = { txt: '', cls: '', visivel: false };
+let inicioOculto = false;
 
 // Câmera Pan & Zoom na Cidade (6740 x 2120)
 const cam = { x: 120, y: 30, z: 0.62, alvoX: null, alvoY: null, alvoZ: null };
@@ -183,8 +184,19 @@ function ativarPaneConfig(paneId) {
     if (ativo) $('cfg-bc-atual').textContent = p.dataset.titulo || 'Preferências Base';
   });
   document.querySelector('.cfg-body-scroll')?.classList.toggle('modo-split', paneId === 'pane-agentes');
-  if (paneId === 'pane-json') sincronizarJsonBruto();
 }
+
+// Sub-abas internas (Motores IA, Skills, Geral)
+document.querySelectorAll('.cfg-subtabs').forEach(bar => {
+  bar.addEventListener('click', e => {
+    const btn = e.target.closest('.cfg-subtab');
+    if (!btn) return;
+    const pane = bar.closest('.cfg-pane');
+    if (!pane) return;
+    bar.querySelectorAll('.cfg-subtab').forEach(b => b.classList.toggle('ativa', b === btn));
+    pane.querySelectorAll('.cfg-subpane').forEach(sp => sp.classList.toggle('ativa', sp.id === btn.dataset.sub));
+  });
+});
 document.querySelectorAll('.cfg-nav-item').forEach(btn => {
   btn.onclick = () => {
     if (rascunho) coletarCamposFixosNoRascunho();
@@ -277,12 +289,27 @@ function dispararNotificacao(titulo, corpo, forcar = false) {
 
 const enviar = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
-function atualizarIndicadorSave(txt, cls = '') {
-  ultimoStatusSave = { txt, cls };
+function atualizarIndicadorSave(txt, cls = '', persistir = false) {
+  clearTimeout(saveFadeTimer);
   const el = $('cfg-save-indicator');
-  if (el) { el.textContent = txt; el.className = cls; }
   const pill = $('ag-save-pill');
-  if (pill) { pill.textContent = txt; pill.className = `ag-save-pill ${cls}`.trim(); }
+  if (!txt || txt === 'Sincronizado') {
+    ultimoStatusSave = { txt: '', cls: '', visivel: false };
+    if (el) { el.className = ''; el.textContent = ''; }
+    if (pill) { pill.className = 'ag-save-pill'; pill.textContent = ''; }
+    return;
+  }
+  const rotulo = cls === 'salvo' && txt === 'Salvo' ? 'Salvo ✓' : txt;
+  ultimoStatusSave = { txt: rotulo, cls, visivel: true };
+  if (el) { el.textContent = rotulo; el.className = `visivel ${cls}`.trim(); }
+  if (pill) { pill.textContent = rotulo; pill.className = `ag-save-pill visivel ${cls}`.trim(); }
+  if (!persistir && cls !== 'pendente') {
+    saveFadeTimer = setTimeout(() => {
+      ultimoStatusSave.visivel = false;
+      el?.classList.remove('visivel');
+      pill?.classList.remove('visivel');
+    }, 2000);
+  }
 }
 
 function marcarAlteracaoConfig() {
@@ -356,14 +383,13 @@ function conecta() {
       atualizarStatusBarConfig();
 
       if ($('aba-config').classList.contains('aberta') && rascunho) {
-        renderizarSidebarProjetos();
         renderizarLotesCidadeSettings();
         renderizarChecklist();
         renderizarClisDetectadas();
         renderizarSkillsDetectadas();
+        renderizarMcps();
         renderizarArtefatosPills();
         renderizarGitStatusEWorktrees();
-        renderizarEstatisticas();
         renderizarMobileBeta();
       }
       if (selecionadoId && ag[selecionadoId]) atualizarDadosInspetor(ag[selecionadoId]);
@@ -431,6 +457,12 @@ function conecta() {
       if (el) {
         el.className = 'st-tag ' + (m.ok ? 'ok' : 'warn');
         el.textContent = m.ok ? `Conectado (${m.ms}ms): ${m.detalhe}` : `Falha (${m.ms}ms): ${m.detalhe}`;
+      }
+    } else if (m.t === 'resultadoTesteMcp') {
+      const el = document.querySelector(`[data-mcp-res="${m.id}"]`);
+      if (el) {
+        el.className = 'st-tag ' + (m.ok ? 'ok' : 'warn');
+        el.textContent = m.ok ? `OK (${m.ms}ms): ${m.detalhe}` : `Falha (${m.ms}ms): ${m.detalhe}`;
       }
     } else if (m.t === 'clisEscaneadas') {
       atualizarIndicadorSave(`${m.total} ferramentas verificadas`, 'salvo');
@@ -595,17 +627,17 @@ function renderizarPopoverTopbarIas() {
     </div>
   `).join('');
   body.querySelectorAll('[data-ias-cfg]').forEach(b => {
-    b.onclick = () => { $('pop-topbar-ias').classList.remove('aberto'); alternarSuperficie('config', 'pane-contas'); };
+    b.onclick = () => { $('pop-topbar-ias').classList.remove('aberto'); alternarSuperficie('config', 'pane-motores'); };
   });
 }
 
 $('btn-pop-ias-cfg')?.addEventListener('click', () => {
   $('pop-topbar-ias')?.classList.remove('aberto');
-  alternarSuperficie('config', 'pane-contas');
+  alternarSuperficie('config', 'pane-motores');
 });
 $('btn-pop-ias-add')?.addEventListener('click', () => {
   $('pop-topbar-ias')?.classList.remove('aberto');
-  alternarSuperficie('config', 'pane-clis');
+  alternarSuperficie('config', 'pane-motores');
   criarNovaContaIA();
 });
 
@@ -878,6 +910,7 @@ function inicializarRascunhoConfig() {
     sistema: structuredClone(configServidor.sistema || { manterAtivo: 'agente', mobileModo: 'lan', mobileAoSair: 'notificar', experimentalDiagnostico: false }),
     comandosRapidos: structuredClone(configServidor.comandosRapidos || []),
     skills: structuredClone(configServidor.skills || []),
+    mcps: structuredClone(configServidor.mcps || []),
     contas: Object.values(contas).map(({ tokensUsados, chaveDefinida, ...c }) => structuredClone(c)),
     agentes: (p?.agentes || []).map(a => ({
       id: a.id,
@@ -916,17 +949,20 @@ function renderizarLotesCidadeSettings() {
       r.innerHTML = `
         <div class="cfg-row-info">
           <div class="cfg-row-title">
+            <span class="ag-proj-dot" style="background:${esc(p.cor || '#3b82f6')}"></span>
             <span class="st-tag ${p.id === projetoAtivoId ? 'ok' : ''}">Lote ${lt.idx + 1}</span>
             <span>${esc(p.nome)}</span>
             <span style="font-size:11.5px;color:var(--cfg-muted)">${esc(nomesPorte[p.porte] || p.porte)}</span>
           </div>
           <div class="cfg-row-desc mono">${esc(p.pasta)}</div>
         </div>
-        <div class="cfg-row-ctrl">
-          <button class="cfg-btn" type="button" data-ir="${esc(p.id)}">Visitar edifício</button>
-          ${projetos.length > 1 ? `<button class="cfg-btn cfg-btn-danger" type="button" data-demolir="${esc(p.id)}">${icone('trash', 13)}</button>` : ''}
+        <div class="cfg-row-ctrl" style="display:flex;gap:6px">
+          <button class="cfg-btn" type="button" data-editar-prj="${esc(p.id)}">Editar</button>
+          <button class="cfg-btn" type="button" data-ir="${esc(p.id)}">Visitar</button>
+          ${projetos.length > 1 ? `<button class="cfg-btn ghost-danger" type="button" data-demolir="${esc(p.id)}" title="Demolir edifício">${icone('trash', 13)}</button>` : ''}
         </div>
       `;
+      r.querySelector('[data-editar-prj]').onclick = () => abrirEditorInlineProjeto(p.id);
       r.querySelector('[data-ir]').onclick = () => { alternarSuperficie('campus'); focarPredio(p.id, true); };
       const bDem = r.querySelector('[data-demolir]');
       if (bDem) bDem.onclick = async () => {
@@ -993,6 +1029,8 @@ function renderizarChecklist() {
   const concluidos = itens.filter(i => i.ok).length;
   if ($('chk-ring-slot')) $('chk-ring-slot').innerHTML = anelProgressoSVG(concluidos, itens.length, 15);
   if ($('chk-count-lbl')) $('chk-count-lbl').textContent = `${concluidos}/${itens.length}`;
+  if ($('btn-ocultar-inicio')) $('btn-ocultar-inicio').style.display = concluidos === itens.length ? 'inline-flex' : 'none';
+  if ($('chk-nav-wrap')) $('chk-nav-wrap').style.display = inicioOculto ? 'none' : '';
 
   const colEsq = $('chk-steps-col'), colDir = $('chk-detail-card');
   if (!colEsq || !colDir) return;
@@ -1029,22 +1067,25 @@ function renderizarChecklist() {
     <h4 style="margin:2px 0 0;font-size:15px;color:var(--cfg-ink)">${esc(sel.tit)}</h4>
     <p style="margin:0;font-size:12.5px;color:var(--cfg-sub);line-height:1.55">${esc(sel.desc)}</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
-      <button class="cfg-btn-primary" id="chk-btn-acao" type="button">${esc(sel.acao)} ${icone('chevronRight', 13)}</button>
-      ${sel.extraNotif ? `<button class="cfg-btn" id="chk-btn-test-notif" type="button">${icone('bell', 13)} Enviar notificação de teste</button>` : ''}
+      ${sel.extraNotif ? `<button class="cfg-btn-primary" id="chk-btn-test-notif" type="button">${icone('bell', 13)} Enviar notificação de teste</button>` : ''}
+      ${!sel.pane ? `<button class="cfg-btn-primary" id="chk-btn-cidade" type="button">Ir à Cidade ${icone('chevronRight', 13)}</button>` : ''}
     </div>
   `;
-  colDir.querySelector('#chk-btn-acao').onclick = () => {
-    if (sel.pane) ativarPaneConfig(sel.pane);
-    else { alternarSuperficie('campus'); $('t').focus(); }
-  };
+  const bCid = colDir.querySelector('#chk-btn-cidade');
+  if (bCid) bCid.onclick = () => { alternarSuperficie('campus'); $('t').focus(); };
   const bTest = colDir.querySelector('#chk-btn-test-notif');
-  if (bTest) bTest.onclick = () => dispararNotificacao('MinkAyni · Notificação de Teste', 'Alertas do Diretor Geral e sinais sonoros estão funcionando.', true);
+  if (bTest) bTest.onclick = () => dispararNotificacao('MinkAyni · Notificação de Teste', 'Alertas nativos do sistema e sinais sonoros estão funcionando.', true);
 }
+
+$('btn-ocultar-inicio')?.addEventListener('click', () => {
+  inicioOculto = true;
+  if ($('chk-nav-wrap')) $('chk-nav-wrap').style.display = 'none';
+  ativarPaneConfig('pane-geral');
+});
 
 function renderizarTudoConfig() {
   if (!rascunho) return;
   preencherCamposFixos();
-  renderizarSidebarProjetos();
   renderizarLotesCidadeSettings();
   renderizarChecklist();
   renderizarClisDetectadas();
@@ -1055,15 +1096,13 @@ function renderizarTudoConfig() {
   renderizarRegrasRoteamento();
   renderizarBibliotecaSkills();
   renderizarSkillsDetectadas();
+  renderizarMcps();
   renderizarArtefatosPills();
   renderizarGitStatusEWorktrees();
-  renderizarSessoesTerminal();
   renderizarComandosRapidosConfig();
   renderizarAtalhos($('inp-filtro-atalhos')?.value || '');
-  renderizarEstatisticas();
   renderizarMobileBeta();
   atualizarPermissaoNotifUI();
-  sincronizarJsonBruto();
 }
 
 function preencherCamposFixos() {
@@ -1082,7 +1121,6 @@ function preencherCamposFixos() {
   $('conf-descartar').checked = cf.descartarPromptEditado !== false;
   $('conf-limpar').checked = cf.limparEstadoProjeto !== false;
   $('conf-excluir').checked = cf.excluirAgenteOuConta !== false;
-  $('conf-reset').checked = Boolean(cf.resetarEnergiaGlobal);
 
   $('sim-plaquetas').checked = s.mostrarPlaquetas !== false;
   $('sim-baloes').checked = s.mostrarBaloes !== false;
@@ -1134,12 +1172,8 @@ function preencherCamposFixos() {
   $('apr-sb-manter').checked = ap.mostrarPortasBarra !== false;
   $('apr-sb-clis').checked = ap.mostrarClisBarra !== false;
   $('apr-sb-recursos').checked = ap.mostrarRecursosBarra !== false;
-  if ($('apr-preview-code')) $('apr-preview-code').style.fontSize = `${ap.tamanhoFonteLog ?? 12}px`;
 
-  $('mob-ao-sair').value = si.mobileManterTerminal === false ? 'silencioso' : 'notificar';
-  $('exp-diagnostico').checked = Boolean(si.experimentalDiagnostico);
   atualizarSegmentedUI('seg-manter-ativo', si.manterAtivo || 'agente');
-  atualizarSegmentedUI('seg-mobile-modo', si.mobileModo || 'lan');
 }
 
 function coletarCamposFixosNoRascunho() {
@@ -1160,7 +1194,6 @@ function coletarCamposFixosNoRascunho() {
   cf.descartarPromptEditado = $('conf-descartar').checked;
   cf.limparEstadoProjeto = $('conf-limpar').checked;
   cf.excluirAgenteOuConta = $('conf-excluir').checked;
-  cf.resetarEnergiaGlobal = $('conf-reset').checked;
 
   s.mostrarPlaquetas = $('sim-plaquetas').checked;
   s.mostrarBaloes = $('sim-baloes').checked;
@@ -1209,9 +1242,6 @@ function coletarCamposFixosNoRascunho() {
   ap.mostrarPortasBarra = $('apr-sb-manter').checked;
   ap.mostrarClisBarra = $('apr-sb-clis').checked;
   ap.mostrarRecursosBarra = $('apr-sb-recursos').checked;
-
-  si.mobileManterTerminal = $('mob-ao-sair').value !== 'silencioso';
-  si.experimentalDiagnostico = $('exp-diagnostico').checked;
 }
 
 [
@@ -1388,7 +1418,7 @@ function renderizarPerfisCli() {
 
 $('btn-rescan-clis').onclick = () => enviar({ t: 'escanearClis' });
 $('sb-btn-refresh').onclick = () => enviar({ t: 'escanearClis' });
-$('btn-abrir-editor').onclick = () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: $('amb-editor').value });
+$('btn-abrir-editor')?.addEventListener('click', () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: $('amb-editor').value }));
 $('sb-btn-term').onclick = () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: 'terminal' });
 
 function renderizarConfigContas() {
@@ -1536,7 +1566,11 @@ function renderizarContasAtivasNoCli() {
         ${rascunho.contas.length > 1 ? `<button class="cfg-btn ghost-danger" type="button" data-cli-rem-conta ${emUso > 0 ? 'disabled title="Há agentes usando esta conta. Reatribua-os antes de remover."' : 'title="Remover conta extra"'} style="padding:4px 8px">${icone('trash', 12)}</button>` : ''}
       </div>
     `;
-    r.querySelector('[data-cli-edit-conta]').onclick = () => ativarPaneConfig('pane-contas');
+    r.querySelector('[data-cli-edit-conta]').onclick = () => {
+      const pane = $('pane-motores');
+      pane?.querySelectorAll('.cfg-subtab').forEach(b => b.classList.toggle('ativa', b.dataset.sub === 'sub-mot-contas'));
+      pane?.querySelectorAll('.cfg-subpane').forEach(sp => sp.classList.toggle('ativa', sp.id === 'sub-mot-contas'));
+    };
     const bRem = r.querySelector('[data-cli-rem-conta]');
     if (bRem && emUso === 0) {
       bRem.onclick = async () => {
@@ -1557,7 +1591,6 @@ function renderizarContasAtivasNoCli() {
 
 $('btn-nova-conta').onclick = criarNovaContaIA;
 $('btn-cli-nova-conta')?.addEventListener('click', criarNovaContaIA);
-$('btn-cli-ir-contas')?.addEventListener('click', () => ativarPaneConfig('pane-contas'));
 
 const PALETAS_PIXEL = {
   pele: ['#f6d2b8', '#f1c29b', '#e0ac82', '#c6865c', '#9c623e', '#6f4228'],
@@ -1780,7 +1813,7 @@ function renderizarConfigAgentes() {
         </div>
       </div>
       <div class="ag-ws-actions">
-        <span class="ag-save-pill ${esc(ultimoStatusSave.cls)}" id="ag-save-pill">${esc(ultimoStatusSave.txt)}</span>
+        <span class="ag-save-pill ${esc(ultimoStatusSave.cls)} ${ultimoStatusSave.visivel ? 'visivel' : ''}" id="ag-save-pill">${esc(ultimoStatusSave.txt)}</span>
         <button class="cfg-btn" id="btn-dup-ag" type="button" title="Criar cópia deste agente neste edifício">${icone('copy', 13)} Duplicar</button>
         <button class="cfg-btn ghost-danger" id="btn-rem-ag" type="button" ${podeExcluir ? '' : 'disabled'} title="${podeExcluir ? 'Remover integrante do edifício' : 'Integrante exclusivo do edifício não pode ser removido'}">${icone('trash', 13)} Excluir</button>
       </div>
@@ -1876,10 +1909,7 @@ function renderizarConfigAgentes() {
                 </div>
                 <div class="ag-herdar-bar">
                   <span>${esc(resumoHerdar)}</span>
-                  <div style="display:flex;gap:8px;align-items:center">
-                    <button class="cfg-btn" id="btn-ag-ir-ritmo" type="button" style="padding:3px 9px;font-size:11px">Ritmo & Descanso</button>
-                    <button class="cfg-btn" id="btn-ag-personalizar-lim" type="button" style="padding:3px 9px;font-size:11px">Personalizar neste agente</button>
-                  </div>
+                  <button class="cfg-btn" id="btn-ag-personalizar-lim" type="button" style="padding:3px 9px;font-size:11px">Personalizar neste agente</button>
                 </div>
               </div>
             `;
@@ -2109,7 +2139,6 @@ function renderizarConfigAgentes() {
     renderizarConfigAgentes();
     marcarAlteracaoConfig();
   });
-  $('btn-ag-ir-ritmo')?.addEventListener('click', () => ativarPaneConfig('pane-energia'));
   $('ag-auto-429')?.addEventListener('change', e => {
     a.descansoAutoRateLimit = e.target.checked;
     marcarAlteracaoConfig();
@@ -2691,11 +2720,6 @@ function abrirModalSkillsDoAgente(a) {
   $('modal-ag-skills').style.display = 'grid';
 }
 
-$('btn-ag-sk-ir-lib')?.addEventListener('click', () => {
-  $('modal-ag-skills').style.display = 'none';
-  ativarPaneConfig('pane-skills');
-});
-
 function renderizarRegrasRoteamento() {
   const grp = $('orq-regras-lista');
   grp.innerHTML = '';
@@ -2741,7 +2765,10 @@ function renderizarSkillsDetectadas() {
       </div>
     `;
     const btn = r.querySelector('button');
-    if (btn) btn.onclick = () => { ativarPaneConfig('pane-artefatos'); enviar({ t: 'lerArquivo', projetoId: projetoAtivoId, caminho: it.arquivo }); };
+    if (btn) btn.onclick = () => {
+      enviar({ t: 'lerArquivo', projetoId: projetoAtivoId, caminho: it.arquivo });
+      $('modal-arqs').style.display = 'grid';
+    };
     grp.append(r);
   }
 }
@@ -2801,25 +2828,15 @@ $('btn-limpar-estado').onclick = async () => {
   atualizarIndicadorSave('estado.md reiniciado', 'salvo');
 };
 
-function sincronizarJsonBruto() {
-  if (!rascunho) return;
-  $('json-bruto').value = JSON.stringify(rascunho, null, 2);
-}
-$('btn-aplicar-json').onclick = () => {
-  try {
-    rascunho = JSON.parse($('json-bruto').value);
-    renderizarTudoConfig();
-    enviar({ t: 'salvarConfigCompleta', cfg: rascunho });
-  } catch (e) { atualizarIndicadorSave('JSON inválido: ' + e.message, 'erro'); }
-};
-$('btn-export-json').onclick = () => {
+function sincronizarJsonBruto() {}
+$('btn-export-json')?.addEventListener('click', () => {
   coletarCamposFixosNoRascunho();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(rascunho, null, 2)], { type: 'application/json' }));
-  a.download = 'minkayni-city-config.json';
+  a.download = 'minkayni-city-backup.json';
   a.click();
-};
-$('inp-import-json').onchange = async e => {
+});
+$('inp-import-json')?.addEventListener('change', async e => {
   const f = e.target.files?.[0];
   if (!f) return;
   try {
@@ -2827,7 +2844,7 @@ $('inp-import-json').onchange = async e => {
     renderizarTudoConfig();
     enviar({ t: 'salvarConfigCompleta', cfg: rascunho });
   } catch (err) { atualizarIndicadorSave('Erro JSON: ' + err.message, 'erro'); }
-};
+});
 
 // =========================================================================
 // MÓDULOS v0.6.0: PROJETOS, COMANDOS RÁPIDOS, APARÊNCIA, NOTIFICAÇÕES,
@@ -2885,11 +2902,11 @@ $('apr-fonte-log')?.addEventListener('input', e => {
 function atualizarPermissaoNotifUI() {
   const el = $('notif-perm-desc');
   if (!el) return;
-  if (typeof Notification === 'undefined') { el.textContent = 'Este navegador não suporta a API de Notificações.'; return; }
+  if (typeof Notification === 'undefined') { el.textContent = 'Este ambiente não suporta notificações nativas do sistema.'; return; }
   const map = {
-    granted: 'Permissão concedida pelo navegador. Alertas aparecerão na área de trabalho.',
-    denied: 'Permissão bloqueada no navegador. Libere nas configurações do site para receber alertas visuais.',
-    default: 'Clique em "Enviar notificação de teste" para autorizar alertas do navegador.'
+    granted: 'Permissão ativa. Alertas nativos do sistema operacional serão exibidos quando a janela estiver em segundo plano.',
+    denied: 'Permissão bloqueada pelo sistema. Libere nas permissões do site para receber alertas nativos.',
+    default: 'Clique em "Enviar notificação de teste" para autorizar notificações nativas do sistema.'
   };
   el.textContent = map[Notification.permission] || map.default;
 }
@@ -3127,31 +3144,13 @@ function renderizarMobileBeta() {
   if ($('mob-qr-svg')) $('mob-qr-svg').innerHTML = gerarQrSvgDeterministico(hostTxt);
 }
 
-// PROJETOS dinâmicos na barra lateral de Configurações
-function renderizarSidebarProjetos() {
-  const cont = $('cfg-nav-projetos');
-  if (!cont) return;
-  cont.innerHTML = '';
-  for (const p of projetos) {
-    const bt = document.createElement('button');
-    bt.type = 'button';
-    bt.className = 'cfg-nav-item' + ($('pane-projeto-detalhe')?.classList.contains('ativa') && projetoDetalheId === p.id ? ' ativa' : '');
-    bt.innerHTML = `
-      <span style="width:9px;height:9px;border-radius:50%;background:${esc(p.cor || '#3b82f6')};flex-shrink:0;display:inline-block"></span>
-      <span class="nav-lbl">${esc(p.nome)}</span>
-      <span class="cfg-nav-count">L${p.lote + 1}</span>
-    `;
-    bt.onclick = () => abrirDetalheProjeto(p.id);
-    cont.append(bt);
-  }
-}
-
-function abrirDetalheProjeto(projId) {
+// Editor Inline de Projeto dentro da aba Projetos (zero redirecionamento)
+function abrirEditorInlineProjeto(projId) {
   const p = projetos.find(x => x.id === projId);
-  if (!p) return;
+  const box = $('prj-inline-editor');
+  if (!p || !box) return;
   projetoDetalheId = p.id;
-  ativarPaneConfig('pane-projeto-detalhe');
-  $('cfg-bc-atual').textContent = p.nome;
+  box.style.display = 'flex';
   $('prj-det-titulo').textContent = `${p.nome} · Lote ${p.lote + 1}`;
   $('prj-det-nome').value = p.nome || '';
   $('prj-det-pasta').value = p.pasta || '';
@@ -3174,19 +3173,17 @@ function abrirDetalheProjeto(projId) {
     sw.append(b);
   }
   $('btn-prj-remover').style.display = projetos.length > 1 ? 'inline-flex' : 'none';
-  renderizarSidebarProjetos();
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-$('btn-prj-ir-equipe')?.addEventListener('click', () => {
-  if (!projetoDetalheId) return;
-  trocarProjetoEmEdicao(projetoDetalheId);
-  ativarPaneConfig('pane-agentes');
+$('btn-prj-fechar-ed')?.addEventListener('click', () => {
+  if ($('prj-inline-editor')) $('prj-inline-editor').style.display = 'none';
 });
-
-$('btn-prj-ir-cidade')?.addEventListener('click', () => {
-  if (!projetoDetalheId) return;
-  alternarSuperficie('campus');
-  focarPredio(projetoDetalheId, true);
+$('btn-prj-vscode')?.addEventListener('click', () => {
+  if (projetoDetalheId) enviar({ t: 'abrirExterno', projetoId: projetoDetalheId, app: 'vscode' });
+});
+$('btn-prj-cursor')?.addEventListener('click', () => {
+  if (projetoDetalheId) enviar({ t: 'abrirExterno', projetoId: projetoDetalheId, app: 'cursor' });
 });
 
 $('btn-prj-salvar')?.addEventListener('click', () => {
@@ -3210,8 +3207,193 @@ $('btn-prj-remover')?.addEventListener('click', async () => {
   const ok = await pedirConfirmacao('Demolir edifício', `Deseja desvincular "${p.nome}" da cidade? Os arquivos em ${p.pasta} permanecerão no disco.`);
   if (ok) {
     enviar({ t: 'removerProjeto', projetoId: p.id });
-    ativarPaneConfig('pane-workspaces');
+    if ($('prj-inline-editor')) $('prj-inline-editor').style.display = 'none';
   }
+});
+
+// =========================================================================
+// SERVIDORES MCP (CATÁLOGO RÁPIDO + PERSONALIZADO + PERSISTÊNCIA + TESTE)
+// =========================================================================
+const TEMPLATES_MCP = [
+  { id: 'context7', nome: 'Context7', desc: 'Documentação atualizada de bibliotecas e frameworks direto no contexto.', transporte: 'stdio', comando: 'npx', args: ['-y', '@upstash/context7-mcp'], env: {} },
+  { id: 'github', nome: 'GitHub MCP', desc: 'Issues, PRs, branches e leitura de repositórios no GitHub.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '' } },
+  { id: 'playwright', nome: 'Playwright', desc: 'Automação de navegador, inspeção visual e testes E2E.', transporte: 'stdio', comando: 'npx', args: ['-y', '@playwright/mcp@latest'], env: {} },
+  { id: 'filesystem', nome: 'Filesystem', desc: 'Leitura e manipulação estruturada de diretórios locais autorizados.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', './projeto'], env: {} },
+  { id: 'supabase', nome: 'Supabase', desc: 'Consultas SQL, migrações, edge functions e gestão do projeto Supabase.', transporte: 'stdio', comando: 'npx', args: ['-y', '@supabase/mcp-server-supabase@latest'], env: { SUPABASE_ACCESS_TOKEN: '' } },
+  { id: 'postgres', nome: 'Postgres', desc: 'Inspeção de schema e consultas seguras em bancos PostgreSQL.', transporte: 'stdio', comando: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost:5432/db'], env: {} }
+];
+
+let mcpEditId = null, mcpPresetSel = '';
+
+function renderizarMcps() {
+  const box = $('mcp-lista-box'), navCnt = $('nav-mcp-count');
+  if (!box || !rascunho) return;
+  const lista = (rascunho.mcps ||= []);
+  if (navCnt) navCnt.textContent = String(lista.filter(m => m.ativo).length);
+  box.innerHTML = '';
+
+  if (!lista.length) {
+    box.innerHTML = `
+      <div class="ag-card" style="text-align:center;padding:28px 20px">
+        <div style="font-size:13.5px;font-weight:600;color:#fafafa">Nenhum servidor MCP configurado</div>
+        <div style="font-size:12px;color:var(--cfg-sub);margin-top:4px">Clique em "+ Adicionar MCP" para conectar Context7, GitHub, Playwright, Supabase, Postgres ou um servidor personalizado.</div>
+      </div>
+    `;
+    return;
+  }
+
+  for (const m of lista) {
+    const pNome = m.escopo === 'global' ? 'Global' : (projetos.find(p => p.id === m.escopo)?.nome || m.escopo);
+    const resumoCmd = m.transporte === 'http' ? (m.url || 'URL não definida') : `${m.comando || ''} ${(m.args || []).join(' ')}`.trim();
+    const card = document.createElement('div');
+    card.className = 'mcp-card' + (m.ativo ? '' : ' inativo');
+    card.innerHTML = `
+      <div class="mcp-card-top">
+        <div style="display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap">
+          <span class="st-tag ${m.ativo ? 'ok' : ''}"><i class="st-dot"></i> ${m.ativo ? 'Ativo' : 'Inativo'}</span>
+          <b style="font-size:13.5px;color:#fafafa">${esc(m.nome)}</b>
+          <span class="badge-beta">${esc(m.transporte.toUpperCase())}</span>
+          <span class="badge-beta">${esc(pNome)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px">
+          <label class="pill-switch"><input type="checkbox" data-mcp-toggle ${m.ativo ? 'checked' : ''}><i></i></label>
+          <button class="cfg-btn" type="button" data-mcp-test style="padding:4px 9px;font-size:11.5px">Testar</button>
+          <button class="cfg-btn" type="button" data-mcp-edit style="padding:4px 9px;font-size:11.5px">Editar</button>
+          <button class="cfg-btn ghost-danger" type="button" data-mcp-del style="padding:4px 8px">${icone('trash', 12)}</button>
+        </div>
+      </div>
+      ${m.descricao ? `<div style="font-size:12px;color:var(--cfg-sub)">${esc(m.descricao)}</div>` : ''}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <code class="mono" style="font-size:11px;color:var(--cfg-muted)">${esc(resumoCmd)}</code>
+        <span class="st-tag" data-mcp-res="${esc(m.id)}" style="display:none"></span>
+      </div>
+    `;
+    card.querySelector('[data-mcp-toggle]').onchange = e => {
+      m.ativo = e.target.checked;
+      renderizarMcps();
+      marcarAlteracaoConfig();
+    };
+    card.querySelector('[data-mcp-test]').onclick = () => {
+      const sp = card.querySelector(`[data-mcp-res="${m.id}"]`);
+      if (sp) { sp.style.display = 'inline-flex'; sp.className = 'st-tag'; sp.textContent = 'Testando…'; }
+      enviar({ t: 'testarMcp', mcp: m });
+    };
+    card.querySelector('[data-mcp-edit]').onclick = () => abrirModalMcp(m);
+    card.querySelector('[data-mcp-del]').onclick = async () => {
+      if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
+        if (!(await pedirConfirmacao('Excluir MCP', `Deseja remover o servidor "${m.nome}"?`))) return;
+      }
+      const idx = lista.findIndex(x => x.id === m.id);
+      if (idx >= 0) lista.splice(idx, 1);
+      renderizarMcps();
+      marcarAlteracaoConfig();
+    };
+    box.append(card);
+  }
+}
+
+function alternarTransporteMcpUI(t) {
+  if ($('mcp-campos-stdio')) $('mcp-campos-stdio').style.display = t === 'http' ? 'none' : 'grid';
+  if ($('mcp-campos-http')) $('mcp-campos-http').style.display = t === 'http' ? 'flex' : 'none';
+}
+
+function preencherFormMcp(m) {
+  $('mcp-ed-nome').value = m.nome || '';
+  $('mcp-ed-desc').value = m.desc || m.descricao || '';
+  $('mcp-ed-transporte').value = m.transporte || 'stdio';
+  $('mcp-ed-cmd').value = m.comando || 'npx';
+  $('mcp-ed-args').value = Array.isArray(m.args) ? m.args.join(' ') : '';
+  $('mcp-ed-url').value = m.url || '';
+  $('mcp-ed-escopo').value = m.escopo || 'global';
+  const envObj = m.env || {};
+  $('mcp-ed-env').value = Object.entries(envObj).map(([k, v]) => `${k}=${v}`).join('\n');
+  alternarTransporteMcpUI(m.transporte || 'stdio');
+}
+
+function renderizarPresetsMcp() {
+  const grid = $('mcp-preset-grid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  for (const t of TEMPLATES_MCP) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'preset-card' + (mcpPresetSel === t.id ? ' ativo' : '');
+    b.innerHTML = `<b>${esc(t.nome)}</b><small>${esc(t.desc)}</small>`;
+    b.onclick = () => {
+      mcpPresetSel = t.id;
+      preencherFormMcp(t);
+      renderizarPresetsMcp();
+    };
+    grid.append(b);
+  }
+}
+
+function abrirModalMcp(mcp = null) {
+  mcpEditId = mcp ? mcp.id : null;
+  mcpPresetSel = mcp?.template || '';
+  $('mcp-modal-title').innerHTML = `${icone('plug', 16)} ${mcp ? 'Editar Servidor MCP' : 'Adicionar Servidor MCP'}`;
+  const selEsc = $('mcp-ed-escopo');
+  if (selEsc) {
+    selEsc.innerHTML = `<option value="global">Global (todos os projetos)</option>` +
+      projetos.map(p => `<option value="${esc(p.id)}">Projeto: ${esc(p.nome)}</option>`).join('');
+  }
+  const modoInicial = mcp ? 'custom' : 'catalogo';
+  $('mcp-modo-tabs')?.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('ativo', b.dataset.mmodo === modoInicial));
+  if ($('mcp-sec-catalogo')) $('mcp-sec-catalogo').style.display = modoInicial === 'catalogo' ? 'block' : 'none';
+
+  if (mcp) {
+    preencherFormMcp(mcp);
+  } else {
+    mcpPresetSel = TEMPLATES_MCP[0].id;
+    preencherFormMcp(TEMPLATES_MCP[0]);
+    renderizarPresetsMcp();
+  }
+  $('modal-mcp-editor').style.display = 'grid';
+}
+
+$('btn-novo-mcp')?.addEventListener('click', () => abrirModalMcp(null));
+$('mcp-modo-tabs')?.addEventListener('click', e => {
+  const b = e.target.closest('.seg-btn');
+  if (!b) return;
+  const modo = b.dataset.mmodo;
+  $('mcp-modo-tabs').querySelectorAll('.seg-btn').forEach(x => x.classList.toggle('ativo', x === b));
+  if ($('mcp-sec-catalogo')) $('mcp-sec-catalogo').style.display = modo === 'catalogo' ? 'block' : 'none';
+  if (modo === 'custom' && !mcpEditId) {
+    mcpPresetSel = '';
+    preencherFormMcp({ nome: '', descricao: '', transporte: 'stdio', comando: 'npx', args: [], url: '', env: {}, escopo: 'global' });
+  }
+});
+$('mcp-ed-transporte')?.addEventListener('change', e => alternarTransporteMcpUI(e.target.value));
+$('btn-mcp-salvar')?.addEventListener('click', () => {
+  if (!rascunho) return;
+  const nome = $('mcp-ed-nome').value.trim();
+  if (!nome) { $('mcp-ed-nome').focus(); return; }
+  const env = {};
+  ($('mcp-ed-env').value || '').split(/\r?\n/).forEach(l => {
+    const idx = l.indexOf('=');
+    if (idx > 0) env[l.slice(0, idx).trim()] = l.slice(idx + 1).trim();
+  });
+  const dados = {
+    nome,
+    descricao: $('mcp-ed-desc').value.trim(),
+    transporte: $('mcp-ed-transporte').value === 'http' ? 'http' : 'stdio',
+    comando: $('mcp-ed-cmd').value.trim(),
+    args: $('mcp-ed-args').value.trim() ? $('mcp-ed-args').value.trim().split(/\s+/) : [],
+    url: $('mcp-ed-url').value.trim(),
+    env,
+    escopo: $('mcp-ed-escopo').value || 'global',
+    template: mcpPresetSel
+  };
+  const lista = (rascunho.mcps ||= []);
+  if (mcpEditId) {
+    const alvo = lista.find(x => x.id === mcpEditId);
+    if (alvo) Object.assign(alvo, dados);
+  } else {
+    lista.push({ id: 'mcp_' + Math.random().toString(36).slice(2, 7), ...dados, ativo: true });
+  }
+  $('modal-mcp-editor').style.display = 'none';
+  renderizarMcps();
+  marcarAlteracaoConfig();
 });
 
 // 4 Popovers Flutuantes da Barra de Status
@@ -3329,7 +3511,6 @@ $('pop-uso-modo')?.addEventListener('click', e => {
   atualizarSegmentedUI('pop-uso-modo', popUsoModo);
   renderizarPopoverUso();
 });
-$('pop-uso-gerenciar')?.addEventListener('click', () => { fecharTodosPopovers(); ativarPaneConfig('pane-contas'); });
 $('pop-manter-body')?.addEventListener('click', e => {
   const b = e.target.closest('[data-manter]');
   if (!b) return;
@@ -4082,7 +4263,7 @@ window.addEventListener('keydown', e => {
     if (document.querySelector('.sb-popover.aberto, .topbar-ias-pop.aberto')) { fecharTodosPopovers(); return; }
     if ($('modal-confirm').style.display === 'grid') { $('confirm-cancel').click(); return; }
     if ($('modal-rev').style.display === 'grid') { tentarDescartarRevisao(); return; }
-    for (const mid of ['modal-ag-skills', 'modal-skill-editor', 'modal-novo-agente', 'modal-prompt-full', 'modal-lote', 'modal-arqs', 'modal-ajuda']) {
+    for (const mid of ['modal-mcp-editor', 'modal-ag-skills', 'modal-skill-editor', 'modal-novo-agente', 'modal-prompt-full', 'modal-lote', 'modal-arqs', 'modal-ajuda']) {
       if ($(mid).style.display === 'grid') { $(mid).style.display = 'none'; return; }
     }
     if ($('aba-config').classList.contains('aberta')) alternarSuperficie('campus');

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v0.7.0';
+const VERSAO = 'v0.8.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -351,8 +351,43 @@ function normalizarSkills(raw) {
   return out.length ? out : structuredClone(DEFAULTS_SKILLS_VIBE);
 }
 
+function normalizarMcps(raw) {
+  if (!Array.isArray(raw)) return [];
+  const vistos = new Set();
+  const out = [];
+  for (const m of raw) {
+    if (!m || typeof m !== 'object') continue;
+    const id = String(m.id || `mcp_${Math.random().toString(36).slice(2, 7)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    if (!id || vistos.has(id)) continue;
+    vistos.add(id);
+    const transporte = m.transporte === 'http' ? 'http' : 'stdio';
+    const envLimpo = {};
+    if (m.env && typeof m.env === 'object') {
+      for (const [k, v] of Object.entries(m.env)) {
+        const kk = String(k).trim().slice(0, 64);
+        if (kk) envLimpo[kk] = String(v ?? '').slice(0, 500);
+      }
+    }
+    out.push({
+      id,
+      nome: String(m.nome || 'Servidor MCP').trim().slice(0, 64),
+      descricao: String(m.descricao || '').trim().slice(0, 200),
+      transporte,
+      comando: String(m.comando || '').trim().slice(0, 120),
+      args: Array.isArray(m.args) ? m.args.map(x => String(x).slice(0, 200)).slice(0, 24) : [],
+      url: String(m.url || '').trim().slice(0, 300),
+      env: envLimpo,
+      escopo: String(m.escopo || 'global').slice(0, 64),
+      ativo: m.ativo !== false,
+      template: String(m.template || '').slice(0, 32)
+    });
+  }
+  return out;
+}
+
 const cmdsRapidos = () => Array.isArray(cfg.comandosRapidos) ? cfg.comandosRapidos : [];
 const skillsLista = () => (cfg.skills = normalizarSkills(cfg.skills));
+const mcpsLista = () => (cfg.mcps = normalizarMcps(cfg.mcps));
 
 const estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
 
@@ -611,8 +646,22 @@ function persistirConfigDisco() {
     }));
   }
   cfg.skills = skillsLista();
+  cfg.mcps = mcpsLista();
   cfg.contas = Object.values(CONTAS).map(({ tokensUsados, ...c }) => c);
   fs.writeFileSync(CFG_PATH, JSON.stringify(cfg, null, 2));
+  // Exportar .minkayni/mcps.json em cada edifício para motores CLI compatíveis
+  for (const rt of PROJETOS.values()) {
+    try {
+      const ativos = cfg.mcps.filter(m => m.ativo && (m.escopo === 'global' || m.escopo === rt.id));
+      const mcpServers = {};
+      for (const m of ativos) {
+        mcpServers[m.id] = m.transporte === 'http'
+          ? { url: m.url, env: m.env }
+          : { command: m.comando, args: m.args, env: m.env };
+      }
+      fs.writeFileSync(path.join(rt.HB, 'mcps.json'), JSON.stringify({ mcpServers }, null, 2));
+    } catch {}
+  }
 }
 
 sincronizarCidade();
@@ -825,7 +874,8 @@ const snap = () => {
       aparencia: apar(),
       sistema: sis(),
       comandosRapidos: cmdsRapidos(),
-      skills: skillsLista()
+      skills: skillsLista(),
+      mcps: mcpsLista()
     },
     estatisticas,
     ipLan: obterIpLan(),
@@ -946,6 +996,10 @@ const cfgEfetiva = a => {
   if (especificas.length) {
     partes.push('### Skills Específicas do Agente\n' + especificas.map(s => `- **${s.titulo}**:\n${s.conteudo}`).join('\n\n'));
   }
+  const mcpsAtivos = mcpsLista().filter(m => m.ativo && (m.escopo === 'global' || m.escopo === a.projetoId));
+  if (mcpsAtivos.length) {
+    partes.push('### Servidores MCP Disponíveis\n' + mcpsAtivos.map(m => `- **${m.nome}** (${m.transporte}${m.descricao ? ' — ' + m.descricao : ''})`).join('\n'));
+  }
   if (flux().injetarSkillsSetor !== false && DIRETRIZES_SETOR[a.sala]) {
     partes.push(DIRETRIZES_SETOR[a.sala]);
   }
@@ -960,7 +1014,8 @@ const cfgEfetiva = a => {
     args: a.args || c.args || ['-p'],
     temperatura: a.temperatura ?? c.temperatura ?? 0.3,
     maxTokens: a.maxTokens ?? c.maxTokens ?? 8192,
-    promptSistema: promptSis
+    promptSistema: promptSis,
+    mcpsAtivos
   };
 };
 
@@ -1028,7 +1083,9 @@ const ad = {
       if (sig?.aborted) return no(sig.reason ?? new Cancelado());
       const bin = procurarBinarioNoSistema(ef.comando) || ef.comando;
       const promptFull = ef.promptSistema ? `${ef.promptSistema}\n\n${p}` : p;
-      const c = spawn(bin, [...(ef.args || []), promptFull], { cwd: cwdAlvo, shell: false, env: montarEnvCli() });
+      const envCli = montarEnvCli();
+      if (ef.mcpsAtivos?.length) envCli.MINKAYNI_MCPS_JSON = JSON.stringify(ef.mcpsAtivos);
+      const c = spawn(bin, [...(ef.args || []), promptFull], { cwd: cwdAlvo, shell: false, env: envCli });
       filhos.add(c);
       let o = '', e = '';
       const matar = () => c.kill();
@@ -1485,6 +1542,7 @@ wss.on('connection', ws => {
         if (nc.sistema && typeof nc.sistema === 'object') cfg.sistema = { ...sis(), ...nc.sistema };
         if (Array.isArray(nc.comandosRapidos)) cfg.comandosRapidos = nc.comandosRapidos.slice(0, 40);
         if (Array.isArray(nc.skills)) cfg.skills = normalizarSkills(nc.skills);
+        if (Array.isArray(nc.mcps)) cfg.mcps = normalizarMcps(nc.mcps);
         cfg.contas = nc.contas;
 
         if (nc.projetoEditadoId && Array.isArray(nc.agentes)) {
@@ -1514,6 +1572,24 @@ wss.on('connection', ws => {
       } catch (err) {
         clearTimeout(tmr);
         ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: false, ms: Date.now() - ini, detalhe: err.message }));
+      }
+    } else if (d.t === 'testarMcp' && d.mcp) {
+      const m = d.mcp, ini = Date.now();
+      try {
+        if (m.transporte === 'http') {
+          if (!/^https?:\/\//i.test(String(m.url || ''))) throw new Error('URL HTTP/HTTPS inválida');
+          const ctrl = new AbortController();
+          const tmr = setTimeout(() => ctrl.abort(), 3500);
+          const r = await fetch(m.url, { method: 'GET', signal: ctrl.signal });
+          clearTimeout(tmr);
+          ws.send(JSON.stringify({ t: 'resultadoTesteMcp', id: m.id, ok: r.status < 500, ms: Date.now() - ini, detalhe: `Endpoint respondeu HTTP ${r.status}` }));
+        } else {
+          const bin = procurarBinarioNoSistema(m.comando);
+          if (!bin) throw new Error(`Binário "${m.comando}" não encontrado no PATH`);
+          ws.send(JSON.stringify({ t: 'resultadoTesteMcp', id: m.id, ok: true, ms: Date.now() - ini, detalhe: `Executável pronto em ${bin}` }));
+        }
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'resultadoTesteMcp', id: m.id, ok: false, ms: Date.now() - ini, detalhe: err.message }));
       }
     } else if (d.t === 'escanearClis') {
       const l = await escanearClisSistema();
