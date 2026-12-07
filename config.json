@@ -1,0 +1,1569 @@
+{
+  "porta": 4760,
+  "pasta": "./projeto",
+  "checkpointGit": false,
+  "prefixoCommit": "minkayni: ",
+  "permitirEscritaApi": true,
+  "orquestracao": {
+    "tetoTokensPadrao": 0,
+    "cooldownMinPadrao": 5,
+    "descansoAutoRateLimit": true,
+    "usarPrompter": true,
+    "revisaoPadrao": true,
+    "usarQA": true,
+    "fallbackEntreSalas": true,
+    "incluirEstadoBriefing": true,
+    "incluirGitBriefing": true,
+    "commitsBriefing": 5,
+    "incluirArquivosContexto": true,
+    "limiteContextoKb": 24,
+    "timeoutExecucaoSeg": 180,
+    "limiarCansado": 50,
+    "limiarExausto": 20,
+    "regrasRoteamento": [
+      {
+        "sala": "frontend",
+        "palavras": "tela|ui|ux|css|layout|botao|botão|visual|pagina|página|front|design|card|modal"
+      },
+      {
+        "sala": "dados",
+        "palavras": "api|banco|sql|dados|schema|json|endpoint|rota|auth|tabela"
+      },
+      {
+        "sala": "devops",
+        "palavras": "docker|ci|cd|infra|seguranca|segurança|servidor|nginx|cloud|monitor|log"
+      },
+      {
+        "sala": "entrega",
+        "palavras": "deploy|release|git|pr|doc|readme|entrega|build|pacote"
+      }
+    ]
+  },
+  "simulacao": {
+    "velocidadeBonecos": 1,
+    "demoMinMs": 1500,
+    "demoMaxMs": 2700,
+    "demoTokensBase": 180,
+    "mostrarPlaquetas": true,
+    "mostrarBaloes": true,
+    "mostrarCarros": true,
+    "volumeSom": 50
+  },
+  "ambiente": {
+    "editorPadrao": "vscode",
+    "isolamentoWorktree": "compartilhado",
+    "ocultarWorktreesExternas": false,
+    "limpezaAutoMin": 0,
+    "autoSalvarConfig": true,
+    "abaInicial": "campus",
+    "extraPathCli": "/opt/homebrew/bin:/usr/local/bin"
+  },
+  "confirmacoes": {
+    "pararExecucaoAtiva": true,
+    "limparEstadoProjeto": true,
+    "excluirAgenteOuConta": true,
+    "descartarPromptEditado": true,
+    "resetarEnergiaGlobal": false
+  },
+  "fluxos": {
+    "injetarAgentesMd": true,
+    "injetarSkillsSetor": true,
+    "verificacaoPosEntrega": false,
+    "comandoPosEntrega": "npm test",
+    "salvarArtefatosHistorico": true
+  },
+  "notificacoes": {
+    "ativadas": true,
+    "tarefaConcluida": true,
+    "precisaAprovacao": true,
+    "passagemBastao": true,
+    "som": "triunfo",
+    "suprimirEmFoco": false
+  },
+  "aparencia": {
+    "tamanhoFonteLog": 12,
+    "mostrarUsoBarra": true,
+    "mostrarClisBarra": true,
+    "mostrarRecursosBarra": true,
+    "mostrarPortasBarra": true
+  },
+  "sistema": {
+    "manterAtivo": "agente",
+    "mobileModo": "lan",
+    "mobileManterTerminal": true,
+    "vozAtivada": false,
+    "vozIdioma": "pt-BR",
+    "botsAtivados": false,
+    "automacoesBeta": false,
+    "experimentalDiagnostico": false
+  },
+  "comandosRapidos": [
+    {
+      "id": "cmd-audit",
+      "titulo": "Auditar segurança e bordas",
+      "texto": "Faça uma auditoria completa de segurança, tratamento de erros e casos de borda nos arquivos atuais do projeto."
+    },
+    {
+      "id": "cmd-ui",
+      "titulo": "Criar tela responsiva",
+      "texto": "Crie uma interface limpa, responsiva e acessível para a próxima funcionalidade principal do projeto."
+    },
+    {
+      "id": "cmd-docs",
+      "titulo": "Atualizar documentação",
+      "texto": "Revise o estado atual do projeto e atualize o README com instruções claras de uso e arquitetura."
+    }
+  ],
+  "perfisCli": {
+    "claude": {
+      "comando": "claude",
+      "args": [
+        "-p",
+        "--permission-mode",
+        "acceptEdits"
+      ],
+      "modoPermissao": "acceptEdits",
+      "descricao": "Anthropic Claude Code headless"
+    },
+    "codex": {
+      "comando": "codex",
+      "args": [
+        "exec",
+        "--sandbox",
+        "workspace-write",
+        "--ask-for-approval",
+        "never"
+      ],
+      "modoPermissao": "workspace-write",
+      "descricao": "OpenAI Codex CLI não-interativo"
+    },
+    "gemini": {
+      "comando": "gemini",
+      "args": [
+        "-p",
+        "--approval-mode",
+        "auto_edit"
+      ],
+      "modoPermissao": "auto_edit",
+      "descricao": "Google Gemini CLI headless"
+    },
+    "aider": {
+      "comando": "aider",
+      "args": [
+        "--yes-always",
+        "--no-pretty",
+        "--message"
+      ],
+      "modoPermissao": "yes-always",
+      "descricao": "Aider pair programming CLI"
+    }
+  },
+  "contas": [
+    {
+      "temperatura": 0.3,
+      "maxTokens": 8192,
+      "orcamentoTokens": 0,
+      "id": "A",
+      "nome": "Conta A",
+      "subtitulo": "Conta A · CLI (codex)",
+      "cor": "#37e1c5",
+      "adapter": "cli",
+      "modelo": "codex-cli",
+      "chaveEnv": "GEMINI_API_KEY",
+      "url": "https://api.openai.com/v1",
+      "comando": "git",
+      "args": [
+        "worktree",
+        "list"
+      ]
+    },
+    {
+      "temperatura": 0.2,
+      "maxTokens": 8192,
+      "orcamentoTokens": 0,
+      "id": "B",
+      "nome": "Conta B",
+      "subtitulo": "Fallback · DEMO (qwen2.5-coder:7b)",
+      "cor": "#3b82f6",
+      "adapter": "demo",
+      "modelo": "qwen2.5-coder:7b",
+      "chaveEnv": "OPENAI_API_KEY",
+      "url": "http://localhost:11434",
+      "comando": "claude",
+      "args": [
+        "-p",
+        "--permission-mode",
+        "acceptEdits"
+      ]
+    }
+  ],
+  "projetos": [
+    {
+      "id": "sede-principal",
+      "lote": 0,
+      "nome": "Sede MinkAyni",
+      "pasta": "./projeto",
+      "porte": "sede",
+      "checkpointGit": false,
+      "salas": [
+        {
+          "id": "copa",
+          "nome": "Copa",
+          "caminho": "/Comum/Copa",
+          "tipo": "copa",
+          "linha": 0,
+          "col": 0
+        },
+        {
+          "id": "presidencia",
+          "nome": "Sala do Diretor Geral",
+          "caminho": "/Executivo/Presidência",
+          "tipo": "exclusiva-lider",
+          "linha": 0,
+          "col": 1
+        },
+        {
+          "id": "prompt",
+          "nome": "Prompt & Escopo",
+          "caminho": "/Escritório/Prompt-Escopo",
+          "tipo": "trabalho",
+          "linha": 0,
+          "col": 2
+        },
+        {
+          "id": "core",
+          "nome": "Engenharia - Core",
+          "caminho": "/Escritório/Engenharia-Core",
+          "tipo": "trabalho",
+          "linha": 0,
+          "col": 3
+        },
+        {
+          "id": "frontend",
+          "nome": "Produto - Interface & UI",
+          "caminho": "/Escritório/Produto-UI",
+          "tipo": "trabalho",
+          "linha": 0,
+          "col": 4
+        },
+        {
+          "id": "lounge",
+          "nome": "Lounge & Dormitório",
+          "caminho": "/Comum/Dormitório",
+          "tipo": "dormitorio",
+          "linha": 1,
+          "col": 0
+        },
+        {
+          "id": "qa",
+          "nome": "Qualidade & Verificação",
+          "caminho": "/Escritório/Qualidade-QA",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 1
+        },
+        {
+          "id": "dados",
+          "nome": "Arquitetura & Dados",
+          "caminho": "/Escritório/Dados-API",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 2
+        },
+        {
+          "id": "entrega",
+          "nome": "Integração & Releases",
+          "caminho": "/Escritório/Releases",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 3
+        },
+        {
+          "id": "devops",
+          "nome": "Infra & Segurança",
+          "caminho": "/Escritório/Infra-Sec",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 4
+        }
+      ],
+      "agentes": [
+        {
+          "id": "sede-principal_lider",
+          "nome": "Diretor Geral",
+          "papel": "lider",
+          "especializacao": "",
+          "sala": "presidencia",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 0,
+          "resetMin": 60,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Coordene os esquadrões mantendo foco estrito no objetivo principal do projeto.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#2c221e",
+            "camisa": "#d97724",
+            "estilo": 0,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sede-principal_pe",
+          "nome": "Arquiteto de Prompt",
+          "papel": "engenheiro-de-prompt",
+          "especializacao": "",
+          "sala": "prompt",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2400,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Reescreva o pedido como especificação técnica clara e acionável. Responda apenas com o prompt final.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#4a2e1b",
+            "camisa": "#7c4dff",
+            "estilo": 1,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sede-principal_pauta",
+          "nome": "Curador de Escopo",
+          "papel": "engenheiro-de-prompt",
+          "especializacao": "",
+          "sala": "prompt",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2400,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Transforme o pedido em requisitos claros e critérios de aceite concisos. Responda apenas com o prompt.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#8c4a27",
+            "camisa": "#3b82f6",
+            "estilo": 2,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sede-principal_dev1",
+          "nome": "Dev Alfa",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 600,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Escreva código limpo, modular, seguro e sem dependências desnecessárias.",
+          "skills": [],
+          "visual": {
+            "pele": "#c6865c",
+            "cabelo": "#1a1718",
+            "camisa": "#2563eb",
+            "estilo": 0,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sede-principal_dev2",
+          "nome": "Dev Beta",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 0,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Continue o trabalho com atenção ao contexto recebido no bastão.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#5c3824",
+            "camisa": "#059669",
+            "estilo": 3,
+            "acessorio": "bigode"
+          }
+        },
+        {
+          "id": "sede-principal_dev3",
+          "nome": "Integrador Core",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Garanta integração coesa entre módulos e tratamento de erros.",
+          "skills": [],
+          "visual": {
+            "pele": "#8d5534",
+            "cabelo": "#181516",
+            "camisa": "#e11d48",
+            "estilo": 1,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sede-principal_ui1",
+          "nome": "Designer de UI",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "frontend",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1500,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Priorize hierarquia visual clara, responsividade e acessibilidade WCAG.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#b4532a",
+            "camisa": "#db2777",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sede-principal_ui2",
+          "nome": "Dev Frontend",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "frontend",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Construa componentes HTML/CSS/JS semânticos e rápidos.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#221d24",
+            "camisa": "#0284c7",
+            "estilo": 0,
+            "acessorio": "nenhum"
+          }
+        },
+        {
+          "id": "sede-principal_qa1",
+          "nome": "Verificador QA",
+          "papel": "revisor",
+          "especializacao": "",
+          "sala": "qa",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Verifique bugs de borda, segurança e aderência ao pedido.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#d49b38",
+            "camisa": "#16a34a",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sede-principal_qa2",
+          "nome": "Caçador de Bugs",
+          "papel": "revisor",
+          "especializacao": "",
+          "sala": "qa",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Inspecione falhas lógicas, vazamentos de estado e segurança.",
+          "skills": [],
+          "visual": {
+            "pele": "#9c623e",
+            "cabelo": "#1a1718",
+            "camisa": "#ea580c",
+            "estilo": 3,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sede-principal_db1",
+          "nome": "Arquiteto de Dados",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "dados",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Modele esquemas de dados, contratos de API e validações.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#3b2820",
+            "camisa": "#4f46e5",
+            "estilo": 1,
+            "acessorio": "bigode"
+          }
+        },
+        {
+          "id": "sede-principal_db2",
+          "nome": "Engenheiro de API",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "dados",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Implemente rotas HTTP/WebSocket seguras e idempotentes.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#2c221e",
+            "camisa": "#0d9488",
+            "estilo": 0,
+            "acessorio": "nenhum"
+          }
+        },
+        {
+          "id": "sede-principal_rel1",
+          "nome": "Maestro de PRs",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "entrega",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Documente mudanças claramente e estruture scripts de release.",
+          "skills": [],
+          "visual": {
+            "pele": "#c6865c",
+            "cabelo": "#1f1b18",
+            "camisa": "#9333ea",
+            "estilo": 3,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sede-principal_sec1",
+          "nome": "Guardião de Infra",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "devops",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Endureça configurações, automações e observabilidade local.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#6e3b23",
+            "camisa": "#0f766e",
+            "estilo": 2,
+            "acessorio": "headset"
+          }
+        }
+      ]
+    },
+    {
+      "id": "agencia-produto",
+      "lote": 1,
+      "nome": "Agência Web & Produto",
+      "pasta": "./projetos/agencia-produto",
+      "porte": "agencia",
+      "checkpointGit": false,
+      "salas": [
+        {
+          "id": "copa",
+          "nome": "Copa Gourmet",
+          "caminho": "/Comum/Copa",
+          "tipo": "copa",
+          "linha": 0,
+          "col": 0
+        },
+        {
+          "id": "presidencia",
+          "nome": "Sala do Diretor Geral",
+          "caminho": "/Executivo/Presidência",
+          "tipo": "exclusiva-lider",
+          "linha": 0,
+          "col": 1
+        },
+        {
+          "id": "frontend",
+          "nome": "Produto, Prompt & UI",
+          "caminho": "/Agência/Produto-UI",
+          "tipo": "trabalho",
+          "linha": 0,
+          "col": 2
+        },
+        {
+          "id": "lounge",
+          "nome": "Lounge & Dormitório",
+          "caminho": "/Comum/Dormitório",
+          "tipo": "dormitorio",
+          "linha": 1,
+          "col": 0
+        },
+        {
+          "id": "core",
+          "nome": "Engenharia & API",
+          "caminho": "/Agência/Engenharia",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 1
+        },
+        {
+          "id": "qa",
+          "nome": "Qualidade & Releases",
+          "caminho": "/Agência/Qualidade-QA",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 2
+        }
+      ],
+      "agentes": [
+        {
+          "id": "agencia-produto_lider",
+          "nome": "Diretor Executivo",
+          "papel": "lider",
+          "especializacao": "",
+          "sala": "presidencia",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 0,
+          "resetMin": 60,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Coordene produto, engenharia e qualidade da agência.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#1f1b18",
+            "camisa": "#1d4ed8",
+            "estilo": 0,
+            "acessorio": "gravata"
+          }
+        },
+        {
+          "id": "agencia-produto_pe",
+          "nome": "Estrategista de Prompt",
+          "papel": "engenheiro-de-prompt",
+          "especializacao": "",
+          "sala": "frontend",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2400,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Estruture especificações técnicas claras de produto e engenharia. Responda apenas com o prompt.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#6e3b23",
+            "camisa": "#9333ea",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "agencia-produto_ui1",
+          "nome": "Tech Designer UI",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "frontend",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1400,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Desenvolva interfaces refinadas, responsivas e acessíveis.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#b4532a",
+            "camisa": "#db2777",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "agencia-produto_ui2",
+          "nome": "Eng. Frontend",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "frontend",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Implemente componentes modulares e interações fluidas.",
+          "skills": [],
+          "visual": {
+            "pele": "#c6865c",
+            "cabelo": "#1a1718",
+            "camisa": "#0284c7",
+            "estilo": 1,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "agencia-produto_dev1",
+          "nome": "Eng. Backend Alfa",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 900,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Implemente APIs, regras de negócio e persistência seguras.",
+          "skills": [],
+          "visual": {
+            "pele": "#8d5534",
+            "cabelo": "#181516",
+            "camisa": "#2563eb",
+            "estilo": 0,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "agencia-produto_dev2",
+          "nome": "Eng. Backend Beta",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Continue implementações backend preservando contratos e segurança.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#5c3824",
+            "camisa": "#059669",
+            "estilo": 3,
+            "acessorio": "bigode"
+          }
+        },
+        {
+          "id": "agencia-produto_dev3",
+          "nome": "Integrador de Sistemas",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Una frontend, APIs e automações sem regressões.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#2c221e",
+            "camisa": "#e11d48",
+            "estilo": 1,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "agencia-produto_qa1",
+          "nome": "Analista QA",
+          "papel": "revisor",
+          "especializacao": "",
+          "sala": "qa",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Verifique qualidade funcional, acessibilidade e segurança.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#d49b38",
+            "camisa": "#16a34a",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "agencia-produto_qa2",
+          "nome": "Guardião de Release",
+          "papel": "revisor",
+          "especializacao": "",
+          "sala": "qa",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Audite prontidão de entrega e casos extremos.",
+          "skills": [],
+          "visual": {
+            "pele": "#9c623e",
+            "cabelo": "#1a1718",
+            "camisa": "#ea580c",
+            "estilo": 3,
+            "acessorio": "headset"
+          }
+        }
+      ]
+    },
+    {
+      "id": "estudio-labs",
+      "lote": 3,
+      "nome": "Estúdio Automações",
+      "pasta": "./projetos/estudio-labs",
+      "porte": "estudio",
+      "checkpointGit": false,
+      "salas": [
+        {
+          "id": "copa",
+          "nome": "Café & Copa",
+          "caminho": "/Comum/Copa",
+          "tipo": "copa",
+          "linha": 0,
+          "col": 0
+        },
+        {
+          "id": "presidencia",
+          "nome": "Sala do Diretor Geral",
+          "caminho": "/Executivo/Presidência",
+          "tipo": "exclusiva-lider",
+          "linha": 0,
+          "col": 1
+        },
+        {
+          "id": "lounge",
+          "nome": "Descanso & Lounge",
+          "caminho": "/Comum/Dormitório",
+          "tipo": "dormitorio",
+          "linha": 1,
+          "col": 0
+        },
+        {
+          "id": "core",
+          "nome": "Estúdio Full-Stack & QA",
+          "caminho": "/Estúdio/Engenharia",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 1
+        }
+      ],
+      "agentes": [
+        {
+          "id": "estudio-labs_lider",
+          "nome": "Diretor do Estúdio",
+          "papel": "lider",
+          "especializacao": "",
+          "sala": "presidencia",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 0,
+          "resetMin": 60,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Coordene entregas enxutas e diretas neste estúdio.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#2c221e",
+            "camisa": "#b45309",
+            "estilo": 3,
+            "acessorio": "gravata"
+          }
+        },
+        {
+          "id": "estudio-labs_pe",
+          "nome": "Líder de Escopo",
+          "papel": "engenheiro-de-prompt",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2200,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Converta o pedido em um plano enxuto e acionável. Responda apenas com o prompt.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#4a2e1b",
+            "camisa": "#7c3aed",
+            "estilo": 1,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "estudio-labs_dev1",
+          "nome": "Dev Full-Stack I",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 900,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Construa código completo, limpo e pragmático.",
+          "skills": [],
+          "visual": {
+            "pele": "#c6865c",
+            "cabelo": "#181516",
+            "camisa": "#2563eb",
+            "estilo": 0,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "estudio-labs_dev2",
+          "nome": "Dev Full-Stack II",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Assuma o bastão mantendo simplicidade e velocidade.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#8c4a27",
+            "camisa": "#059669",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "estudio-labs_qa1",
+          "nome": "Inspetor QA",
+          "papel": "revisor",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Valide casos de borda rapidamente.",
+          "skills": [],
+          "visual": {
+            "pele": "#9c623e",
+            "cabelo": "#1a1718",
+            "camisa": "#0d9488",
+            "estilo": 1,
+            "acessorio": "nenhum"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sabor-local-h6u",
+      "lote": 4,
+      "nome": "sabor local",
+      "pasta": "./projetos/sabor-local",
+      "porte": "sede",
+      "checkpointGit": false,
+      "salas": [
+        {
+          "id": "copa",
+          "nome": "Copa",
+          "caminho": "/Comum/Copa",
+          "tipo": "copa",
+          "linha": 0,
+          "col": 0
+        },
+        {
+          "id": "presidencia",
+          "nome": "Sala do Diretor Geral",
+          "caminho": "/Executivo/Presidência",
+          "tipo": "exclusiva-lider",
+          "linha": 0,
+          "col": 1
+        },
+        {
+          "id": "prompt",
+          "nome": "Prompt & Escopo",
+          "caminho": "/Escritório/Prompt-Escopo",
+          "tipo": "trabalho",
+          "linha": 0,
+          "col": 2
+        },
+        {
+          "id": "core",
+          "nome": "Engenharia - Core",
+          "caminho": "/Escritório/Engenharia-Core",
+          "tipo": "trabalho",
+          "linha": 0,
+          "col": 3
+        },
+        {
+          "id": "frontend",
+          "nome": "Produto - Interface & UI",
+          "caminho": "/Escritório/Produto-UI",
+          "tipo": "trabalho",
+          "linha": 0,
+          "col": 4
+        },
+        {
+          "id": "lounge",
+          "nome": "Lounge & Dormitório",
+          "caminho": "/Comum/Dormitório",
+          "tipo": "dormitorio",
+          "linha": 1,
+          "col": 0
+        },
+        {
+          "id": "qa",
+          "nome": "Qualidade & Verificação",
+          "caminho": "/Escritório/Qualidade-QA",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 1
+        },
+        {
+          "id": "dados",
+          "nome": "Arquitetura & Dados",
+          "caminho": "/Escritório/Dados-API",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 2
+        },
+        {
+          "id": "entrega",
+          "nome": "Integração & Releases",
+          "caminho": "/Escritório/Releases",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 3
+        },
+        {
+          "id": "devops",
+          "nome": "Infra & Segurança",
+          "caminho": "/Escritório/Infra-Sec",
+          "tipo": "trabalho",
+          "linha": 1,
+          "col": 4
+        }
+      ],
+      "agentes": [
+        {
+          "id": "sabor-local-h6u_lider",
+          "nome": "Diretor Geral",
+          "papel": "lider",
+          "especializacao": "",
+          "sala": "presidencia",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 0,
+          "resetMin": 60,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Coordene os esquadrões mantendo foco estrito no objetivo principal do projeto.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#2c221e",
+            "camisa": "#d97724",
+            "estilo": 0,
+            "acessorio": "gravata"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_pe",
+          "nome": "Arquiteto de Prompt",
+          "papel": "engenheiro-de-prompt",
+          "especializacao": "",
+          "sala": "prompt",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2400,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Reescreva o pedido como especificação técnica clara e acionável. Responda apenas com o prompt final.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#4a2e1b",
+            "camisa": "#7c4dff",
+            "estilo": 1,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_pauta",
+          "nome": "Curador de Escopo",
+          "papel": "engenheiro-de-prompt",
+          "especializacao": "",
+          "sala": "prompt",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2400,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Transforme o pedido em requisitos claros e critérios de aceite concisos. Responda apenas com o prompt.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#8c4a27",
+            "camisa": "#3b82f6",
+            "estilo": 2,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_dev1",
+          "nome": "Dev Alfa",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 600,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Escreva código limpo, modular, seguro e sem dependências desnecessárias.",
+          "skills": [],
+          "visual": {
+            "pele": "#c6865c",
+            "cabelo": "#1a1718",
+            "camisa": "#2563eb",
+            "estilo": 0,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_dev2",
+          "nome": "Dev Beta",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Continue o trabalho com atenção ao contexto recebido no bastão.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#5c3824",
+            "camisa": "#059669",
+            "estilo": 3,
+            "acessorio": "bigode"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_dev3",
+          "nome": "Integrador Core",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Garanta integração coesa entre módulos e tratamento de erros.",
+          "skills": [],
+          "visual": {
+            "pele": "#8d5534",
+            "cabelo": "#181516",
+            "camisa": "#e11d48",
+            "estilo": 1,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_ui1",
+          "nome": "Designer de UI",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "frontend",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1500,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Priorize hierarquia visual clara, responsividade e acessibilidade WCAG.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#b4532a",
+            "camisa": "#db2777",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_ui2",
+          "nome": "Dev Frontend",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "frontend",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Construa componentes HTML/CSS/JS semânticos e rápidos.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#221d24",
+            "camisa": "#0284c7",
+            "estilo": 0,
+            "acessorio": "nenhum"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_qa1",
+          "nome": "Verificador QA",
+          "papel": "revisor",
+          "especializacao": "",
+          "sala": "qa",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Verifique bugs de borda, segurança e aderência ao pedido.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#d49b38",
+            "camisa": "#16a34a",
+            "estilo": 2,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_qa2",
+          "nome": "Caçador de Bugs",
+          "papel": "revisor",
+          "especializacao": "",
+          "sala": "qa",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 1,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Inspecione falhas lógicas, vazamentos de estado e segurança.",
+          "skills": [],
+          "visual": {
+            "pele": "#9c623e",
+            "cabelo": "#1a1718",
+            "camisa": "#ea580c",
+            "estilo": 3,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_db1",
+          "nome": "Arquiteto de Dados",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "dados",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Modele esquemas de dados, contratos de API e validações.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#3b2820",
+            "camisa": "#4f46e5",
+            "estilo": 1,
+            "acessorio": "bigode"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_db2",
+          "nome": "Engenheiro de API",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "dados",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Implemente rotas HTTP/WebSocket seguras e idempotentes.",
+          "skills": [],
+          "visual": {
+            "pele": "#f6d2b8",
+            "cabelo": "#2c221e",
+            "camisa": "#0d9488",
+            "estilo": 0,
+            "acessorio": "nenhum"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_rel1",
+          "nome": "Maestro de PRs",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "entrega",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Documente mudanças claramente e estruture scripts de release.",
+          "skills": [],
+          "visual": {
+            "pele": "#c6865c",
+            "cabelo": "#1f1b18",
+            "camisa": "#9333ea",
+            "estilo": 3,
+            "acessorio": "oculos"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_sec1",
+          "nome": "Guardião de Infra",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "devops",
+          "conta": "B",
+          "adapter": "",
+          "modelo": "",
+          "limite": 2000,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Endureça configurações, automações e observabilidade local.",
+          "skills": [],
+          "visual": {
+            "pele": "#f1c29b",
+            "cabelo": "#6e3b23",
+            "camisa": "#0f766e",
+            "estilo": 2,
+            "acessorio": "headset"
+          }
+        },
+        {
+          "id": "sabor-local-h6u_ag_4uv2",
+          "nome": "Especialista Sênior",
+          "papel": "codador",
+          "especializacao": "",
+          "sala": "core",
+          "conta": "A",
+          "adapter": "",
+          "modelo": "",
+          "limite": 1800,
+          "resetMin": 2,
+          "modoLimite": "herdar",
+          "descansoAutoRateLimit": true,
+          "promptSistema": "Escreva código limpo, seguro e aderente à arquitetura do projeto.",
+          "skills": [],
+          "visual": {
+            "pele": "#e0ac82",
+            "cabelo": "#2c221e",
+            "camisa": "#0284c7",
+            "estilo": 1,
+            "acessorio": "headset"
+          }
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "id": "planejar-antes",
+      "titulo": "Planejar Antes de Codar",
+      "categoria": "Fluxo",
+      "cor": "#3b82f6",
+      "descricao": "Obriga a listar arquivos impactados e um plano objetivo antes de aplicar edições.",
+      "conteudo": "Antes de alterar qualquer arquivo:\n1. Liste os arquivos exatos que serão lidos ou modificados.\n2. Descreva o plano em 3 a 5 passos objetivos.\n3. Valide riscos de regressão antes de iniciar a implementação.",
+      "ativa": true,
+      "global": true,
+      "nativa": true
+    },
+    {
+      "id": "diff-cirurgico",
+      "titulo": "Diff Cirúrgico (Anti-Regressão)",
+      "categoria": "Qualidade",
+      "cor": "#10b981",
+      "descricao": "Altera somente o estritamente necessário sem quebrar funcionalidades vizinhas.",
+      "conteudo": "Mantenha cada alteração cirúrgica:\n- Não reescreva módulos inteiros quando um ajuste localizado resolve.\n- Preserve contratos de API, nomes de estado e fluxos já validados.\n- Evite mudanças cosméticas fora do escopo pedido.",
+      "ativa": true,
+      "global": true,
+      "nativa": true
+    },
+    {
+      "id": "ui-ux-dark",
+      "titulo": "UI/UX Dark Premium",
+      "categoria": "Design",
+      "cor": "#a855f7",
+      "descricao": "Garante hierarquia visual, contraste, alinhamento e responsividade sem cara de template genérico.",
+      "conteudo": "Ao projetar ou ajustar interfaces:\n- Priorize hierarquia tipográfica clara, superfícies escuras com contraste legível e bordas sutis de 1px.\n- Garanta estados nítidos de hover, focus-visible e disabled.\n- Verifique alinhamento, respiro consistente e responsividade sem scroll horizontal.",
+      "ativa": true,
+      "global": false,
+      "nativa": true
+    },
+    {
+      "id": "debug-causa-raiz",
+      "titulo": "Debug na Causa Raiz",
+      "categoria": "Debug",
+      "cor": "#f59e0b",
+      "descricao": "Investiga logs, estado e causa real antes de propor remendos superficiais.",
+      "conteudo": "Ao depurar um erro:\n- Reproduza ou rastreie o fluxo completo da origem até o sintoma.\n- Identifique a causa raiz real em vez de silenciar exceções ou aplicar workarounds frágeis.\n- Confirme a correção verificando cenários de borda.",
+      "ativa": true,
+      "global": false,
+      "nativa": true
+    },
+    {
+      "id": "codigo-limpo",
+      "titulo": "Código Limpo & Tipado",
+      "categoria": "Engenharia",
+      "cor": "#06b6d4",
+      "descricao": "Evita duplicação, funções gigantes e contratos ambíguos.",
+      "conteudo": "Escreva código modular e legível:\n- Extraia funções coesas e evite duplicação desnecessária.\n- Use nomes claros e consistentes para variáveis, eventos e payloads.\n- Valide tipos, valores nulos e limites antes de operar sobre dados.",
+      "ativa": true,
+      "global": true,
+      "nativa": true
+    },
+    {
+      "id": "seguranca-boas-praticas",
+      "titulo": "Segurança & Boas Práticas",
+      "categoria": "Segurança",
+      "cor": "#ef4444",
+      "descricao": "Protege segredos, valida entradas e evita vulnerabilidades óbvias.",
+      "conteudo": "Aplique defesa em profundidade:\n- Nunca exponha chaves, tokens ou segredos em código ou logs.\n- Sanitize saídas HTML, valide caminhos de arquivo contra traversal e evite shell injection.\n- Respeite limites de permissão e validação de origem.",
+      "ativa": true,
+      "global": false,
+      "nativa": true
+    },
+    {
+      "id": "performance-fluidez",
+      "titulo": "Performance & Fluidez",
+      "categoria": "Performance",
+      "cor": "#eab308",
+      "descricao": "Evita re-renders desnecessários, gargalos de layout e operações bloqueantes.",
+      "conteudo": "Otimize responsividade e fluidez:\n- Evite reflows repetidos, loops O(n²) em listas grandes e I/O síncrono desnecessário.\n- Prefira transform/opacity em animações e debounce em buscas ao vivo.\n- Reduza trabalho redundante em ciclos de renderização.",
+      "ativa": true,
+      "global": false,
+      "nativa": true
+    },
+    {
+      "id": "revisao-prompt-escopo",
+      "titulo": "Revisão de Prompt & Escopo",
+      "categoria": "Orquestração",
+      "cor": "#ec4899",
+      "descricao": "Reduz ambiguidade e define critérios objetivos antes de delegar aos desenvolvedores.",
+      "conteudo": "Antes de repassar uma tarefa ao setor técnico:\n- Transforme pedidos abertos em requisitos objetivos e critérios de aceite claros.\n- Destaque restrições de compatibilidade e o que NÃO deve ser alterado.\n- Mantenha a especificação concisa e imediatamente executável.",
+      "ativa": true,
+      "global": false,
+      "nativa": true
+    }
+  ]
+}
