@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.7.0';
+const VERSAO = 'v1.8.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const PUB_DIR = path.join(ROOT, 'public');
@@ -2749,6 +2749,77 @@ wss.on('connection', ws => {
       }
     } else if (d.t === 'lerRecursos') {
       ws.send(JSON.stringify({ t: 'recursosSistema', ...coletarRecursosSistema() }));
+    } else if (d.t === 'listarNotasMd') {
+      const rt = localizarProjeto(d.projetoId);
+      const baseDir = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
+      const itens = [];
+      const addSeMd = (full, rel, origem) => {
+        try {
+          if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return;
+          const st = fs.statSync(full);
+          itens.push({ caminho: rel.split(path.sep).join('/'), nome: path.basename(full), origem, bytes: st.size, atualizadoEm: st.mtimeMs });
+        } catch {}
+      };
+      if (rt && rt.pastaValida && rt.WD) {
+        for (const raizMd of ['README.md', 'AGENTS.md', 'CLAUDE.md', 'CHANGELOG.md']) {
+          addSeMd(path.join(rt.WD, raizMd), raizMd, 'raiz');
+        }
+        const dirNotas = path.join(rt.WD, '.ayllu', 'notas');
+        if (fs.existsSync(dirNotas)) {
+          for (const e of fs.readdirSync(dirNotas, { withFileTypes: true })) {
+            if (e.isFile() && /\.md$/i.test(e.name)) addSeMd(path.join(dirNotas, e.name), `.ayllu/notas/${e.name}`, 'nota');
+          }
+        }
+        if (rt.ARQ_ARTEFATOS && fs.existsSync(rt.ARQ_ARTEFATOS)) {
+          for (const e of fs.readdirSync(rt.ARQ_ARTEFATOS, { withFileTypes: true })) {
+            if (e.isFile() && /\.md$/i.test(e.name)) addSeMd(path.join(rt.ARQ_ARTEFATOS, e.name), `.minkayni/artefatos/${e.name}`, 'entrega');
+          }
+        }
+      } else {
+        const dirNotas = path.join(DATA_DIR, 'notas');
+        if (fs.existsSync(dirNotas)) {
+          for (const e of fs.readdirSync(dirNotas, { withFileTypes: true })) {
+            if (e.isFile() && /\.md$/i.test(e.name)) addSeMd(path.join(dirNotas, e.name), `notas/${e.name}`, 'nota');
+          }
+        }
+      }
+      itens.sort((a, b) => b.atualizadoEm - a.atualizadoEm);
+      ws.send(JSON.stringify({ t: 'listaNotasMd', tabId: String(d.tabId || ''), base: rt?.nome || 'Ayllu', itens }));
+    } else if (d.t === 'lerNotaMd' && typeof d.caminho === 'string') {
+      const rt = localizarProjeto(d.projetoId);
+      const baseDir = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
+      const dest = path.resolve(baseDir, d.caminho);
+      if (!estaDentroDe(dest, baseDir) || !/\.md$/i.test(dest) || !fs.existsSync(dest) || !fs.statSync(dest).isFile()) {
+        ws.send(JSON.stringify({ t: 'notaMdConteudo', tabId: String(d.tabId || ''), ok: false, erro: 'Arquivo Markdown não encontrado.' }));
+        return;
+      }
+      const rel = path.relative(baseDir, dest).split(path.sep).join('/');
+      ws.send(JSON.stringify({ t: 'notaMdConteudo', tabId: String(d.tabId || ''), ok: true, caminho: rel, nome: path.basename(dest), conteudo: fs.readFileSync(dest, 'utf8').slice(0, 120000) }));
+    } else if (d.t === 'salvarNotaMd' && typeof d.conteudo === 'string') {
+      const rt = localizarProjeto(d.projetoId);
+      const baseDir = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
+      const defaultDir = (rt && rt.pastaValida && rt.WD) ? path.join('.ayllu', 'notas') : 'notas';
+      let rel = String(d.caminho || '').trim();
+      if (!rel) {
+        const nomeLimpo = String(d.nome || 'nota').trim().replace(/[^a-zA-Z0-9._-]/g, '-').replace(/^-+|-+$/g, '') || 'nota';
+        const comExt = /\.md$/i.test(nomeLimpo) ? nomeLimpo : `${nomeLimpo}.md`;
+        rel = path.join(defaultDir, comExt);
+      } else if (!/\.md$/i.test(rel)) {
+        rel += '.md';
+      }
+      const dest = path.resolve(baseDir, rel);
+      if (!estaDentroDe(dest, baseDir)) {
+        ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: false, erro: 'Caminho fora do diretório permitido.' }));
+        return;
+      }
+      try {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, d.conteudo, 'utf8');
+        const relFinal = path.relative(baseDir, dest).split(path.sep).join('/');
+        ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: true, caminho: relFinal, nome: path.basename(dest) }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: false, erro: err.message }));
+      }
     } else if (d.t === 'buscarSessoes') {
       ws.send(JSON.stringify({ t: 'resultadoBuscaSessoes', termo: String(d.termo || ''), itens: buscarSessoesCidade(d.termo) }));
     } else if (d.t === 'definirManterAtivo') {

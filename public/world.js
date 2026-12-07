@@ -1544,92 +1544,165 @@ export function criarCanvasCidadeBase() {
   c.height = CITY_H;
   const ctx = c.getContext('2d');
 
-  // Gramado base
-  R(ctx, '#5da33e', 0, 0, CITY_W, CITY_H);
+  // Gramado base em tons naturais de prado (agradável em tela dark)
+  R(ctx, '#43693d', 0, 0, CITY_W, CITY_H);
   for (let y = 0; y < CITY_H; y += 32) {
     for (let x = 0; x < CITY_W; x += 32) {
-      const h = (x * 13 + y * 29) % 11;
-      if (h === 0 || h === 3) R(ctx, '#549737', x, y, 32, 32);
-      else if (h === 6) R(ctx, '#6bb24b', x + 8, y + 10, 8, 4);
+      const h = (x * 13 + y * 29) % 13;
+      if (h === 0 || h === 4) R(ctx, '#3c6037', x, y, 32, 32);
+      else if (h === 7) R(ctx, '#4b7344', x + 6, y + 8, 10, 4);
+      else if (h === 11) R(ctx, '#537d4b', x + 12, y + 14, 4, 3);
     }
   }
 
-  // Avenidas Horizontais: Norte (y=0..56), Boulevard Central (y=948..1092), Sul (y=2004..2108)
+  // Avenidas Horizontais: Boulevard Central (y=952..1088), Sul (y=2008..2104)
   const hRoads = [
     { y: 952, h: 136, dupla: true },
     { y: 2008, h: 96, dupla: false }
   ];
-  // Ruas Verticais entre as quadras: x=2208..2306 e x=4434..4532
   const vRoads = [2210, 4436];
 
-  // Calçadas ao redor de cada um dos 6 quarteirões
+  // Árvore detalhada top-down com 3 variações de copa + sombra suave
+  const desenharArvoreTopDown = (tx, ty, variacao = 0) => {
+    ctx.fillStyle = 'rgba(10, 22, 12, 0.30)';
+    ctx.beginPath(); ctx.ellipse(tx + 5, ty + 10, 24, 15, 0, 0, Math.PI * 2); ctx.fill();
+    // Tronco sutil
+    R(ctx, '#5a3f28', tx - 3, ty + 2, 6, 10);
+    if (variacao === 1) {
+      // Pinheiro / cipreste em camadas
+      ctx.fillStyle = '#254a2b';
+      ctx.beginPath(); ctx.arc(tx, ty - 2, 20, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#316036';
+      ctx.beginPath(); ctx.arc(tx - 3, ty - 5, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#477e48';
+      ctx.beginPath(); ctx.arc(tx - 5, ty - 8, 8, 0, Math.PI * 2); ctx.fill();
+    } else if (variacao === 2) {
+      // Copa oliva / outono suave
+      ctx.fillStyle = '#3b572d';
+      ctx.beginPath(); ctx.arc(tx - 5, ty - 1, 16, 0, Math.PI * 2); ctx.arc(tx + 7, ty, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#57783e';
+      ctx.beginPath(); ctx.arc(tx - 3, ty - 6, 13, 0, Math.PI * 2); ctx.arc(tx + 5, ty - 4, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#759652';
+      ctx.beginPath(); ctx.arc(tx - 5, ty - 9, 6, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // Carvalho frondoso com sub-copas
+      ctx.fillStyle = '#2a522c';
+      ctx.beginPath(); ctx.arc(tx - 7, ty, 16, 0, Math.PI * 2); ctx.arc(tx + 8, ty + 1, 15, 0, Math.PI * 2); ctx.arc(tx, ty - 7, 16, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3c6e3a';
+      ctx.beginPath(); ctx.arc(tx - 5, ty - 4, 13, 0, Math.PI * 2); ctx.arc(tx + 5, ty - 3, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#568d4e';
+      ctx.beginPath(); ctx.arc(tx - 6, ty - 8, 7, 0, Math.PI * 2); ctx.arc(tx + 3, ty - 7, 5, 0, Math.PI * 2); ctx.fill();
+    }
+  };
+
+  // Calçadas ladrilhadas + meio-fio + gramado natural dos 6 quarteirões
   for (const lt of LOTES_CIDADE) {
-    R(ctx, '#999286', lt.x - 24, lt.y - 22, lt.w + 48, lt.h + 48);
-    R(ctx, '#d4cec2', lt.x - 20, lt.y - 18, lt.w + 40, lt.h + 40);
-    R(ctx, '#65ab45', lt.x, lt.y, lt.w, lt.h);
-    for (let ly = lt.y; ly < lt.y + lt.h; ly += 24) {
-      for (let lx = lt.x; lx < lt.x + lt.w; lx += 24) {
-        if (((lx * 7 + ly * 17) % 9) === 0) R(ctx, '#5da03e', lx, ly, 24, 24);
+    // Sombra/meio-fio externo
+    R(ctx, '#7e786e', lt.x - 24, lt.y - 22, lt.w + 48, lt.h + 48);
+    R(ctx, '#c8c2b6', lt.x - 20, lt.y - 18, lt.w + 40, lt.h + 40);
+    // Juntas discretas de ladrilho na calçada
+    ctx.fillStyle = 'rgba(80, 74, 66, 0.16)';
+    for (let sx = lt.x - 16; sx < lt.x + lt.w + 18; sx += 28) {
+      ctx.fillRect(sx, lt.y - 18, 1, 18);
+      ctx.fillRect(sx, lt.y + lt.h, 1, 22);
+    }
+    for (let sy = lt.y - 14; sy < lt.y + lt.h + 18; sy += 28) {
+      ctx.fillRect(lt.x - 20, sy, 20, 1);
+      ctx.fillRect(lt.x + lt.w, sy, 20, 1);
+    }
+    // Borda interna do canteiro
+    R(ctx, '#8e887d', lt.x - 2, lt.y - 2, lt.w + 4, lt.h + 4);
+    // Gramado natural do terreno (3 tons suaves + tufinhos + florzinhas pontuais)
+    R(ctx, '#4d7745', lt.x, lt.y, lt.w, lt.h);
+    for (let ly = lt.y; ly < lt.y + lt.h; ly += 28) {
+      for (let lx = lt.x; lx < lt.x + lt.w; lx += 28) {
+        const h = ((lx * 7 + ly * 17 + lt.idx * 31) >>> 0) % 23;
+        if (h === 0 || h === 5) R(ctx, '#466e3f', lx, ly, 28, 28);
+        else if (h === 9) R(ctx, '#56834d', lx + 6, ly + 10, 7, 3);
+        else if (h === 14) { R(ctx, '#3e6338', lx + 12, ly + 14, 3, 4); R(ctx, '#5e8c54', lx + 15, ly + 13, 3, 3); }
+        else if (h === 21) {
+          // Florzinha minúscula pontual
+          const corFlor = ((lx + ly) % 3 === 0) ? '#fef3c7' : (((lx + ly) % 3 === 1) ? '#f8fafc' : '#fbcfe8');
+          R(ctx, corFlor, lx + 10, ly + 12, 3, 3);
+        }
       }
     }
   }
 
-  // Asfalto das avenidas horizontais e verticais
+  // Asfalto das avenidas horizontais e verticais com leve textura
   for (const vr of vRoads) {
-    R(ctx, '#3b404a', vr, 0, 96, CITY_H);
-    for (let y = 30; y < CITY_H; y += 64) R(ctx, '#e2e8f0', vr + 46, y, 4, 32);
+    R(ctx, '#353a44', vr, 0, 96, CITY_H);
+    R(ctx, '#2a2f38', vr, 0, 3, CITY_H);
+    R(ctx, '#2a2f38', vr + 93, 0, 3, CITY_H);
+    for (let y = 30; y < CITY_H; y += 64) R(ctx, 'rgba(226, 232, 240, 0.72)', vr + 46, y, 4, 30);
   }
   for (const hr of hRoads) {
-    R(ctx, '#3b404a', 0, hr.y, CITY_W, hr.h);
-    R(ctx, '#2f343d', 0, hr.y, CITY_W, 4);
-    R(ctx, '#2f343d', 0, hr.y + hr.h - 4, CITY_W, 4);
+    R(ctx, '#353a44', 0, hr.y, CITY_W, hr.h);
+    R(ctx, '#282d36', 0, hr.y, CITY_W, 4);
+    R(ctx, '#282d36', 0, hr.y + hr.h - 4, CITY_W, 4);
     const cy = hr.y + (hr.h >> 1);
     if (hr.dupla) {
-      // Canteiro arborizado / faixa dupla dourada no Boulevard Central
       for (let x = 24; x < CITY_W; x += 68) {
-        R(ctx, '#facc15', x, cy - 5, 38, 3);
-        R(ctx, '#facc15', x, cy + 3, 38, 3);
+        R(ctx, 'rgba(250, 204, 21, 0.78)', x, cy - 5, 36, 3);
+        R(ctx, 'rgba(250, 204, 21, 0.78)', x, cy + 3, 36, 3);
       }
     } else {
-      for (let x = 24; x < CITY_W; x += 68) R(ctx, '#facc15', x, cy - 2, 36, 4);
+      for (let x = 24; x < CITY_W; x += 68) R(ctx, 'rgba(250, 204, 21, 0.74)', x, cy - 2, 34, 4);
     }
   }
 
-  // Faixas de pedestres nos cruzamentos e entradas dos lotes
+  // Faixas de pedestres limpas nos cruzamentos e entradas dos lotes
   for (const lt of LOTES_CIDADE) {
     const fx = lt.x + (lt.w >> 1) - 22;
     const roadY = lt.linha === 0 ? 958 : 2014;
     const roadH = lt.linha === 0 ? 124 : 84;
     for (let py = roadY + 6; py < roadY + roadH - 8; py += 14) {
-      R(ctx, '#f1f5f9', fx, py, 44, 8);
+      R(ctx, 'rgba(241, 245, 249, 0.85)', fx, py, 44, 7);
     }
   }
 
-  // Rotatórias / Praças com chafariz nos 2 cruzamentos principais do Boulevard Central
+  // Rotatórias / Praças com chafariz detalhado + canteiros nos 2 cruzamentos principais
   for (const vr of vRoads) {
     const cx = vr + 48, cy = 1020;
-    ctx.fillStyle = '#948d80';
-    ctx.beginPath(); ctx.arc(cx, cy, 42, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#d6d0c4';
-    ctx.beginPath(); ctx.arc(cx, cy, 37, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#0284c7';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.beginPath(); ctx.arc(cx + 3, cy + 4, 44, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#8b8579';
+    ctx.beginPath(); ctx.arc(cx, cy, 43, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#cfc9bc';
+    ctx.beginPath(); ctx.arc(cx, cy, 38, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#477341';
+    ctx.beginPath(); ctx.arc(cx, cy, 31, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#9ca3af';
     ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#0369a1';
+    ctx.beginPath(); ctx.arc(cx, cy, 20, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#38bdf8';
-    ctx.beginPath(); ctx.arc(cx, cy, 17, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
   }
 
-  // Postes e árvores nas calçadas de todos os quarteirões
+  // Postes delicados, árvores variadas e arbustos nas bordas dos quarteirões
   for (const lt of LOTES_CIDADE) {
     for (let px = lt.x + 180; px < lt.x + lt.w - 140; px += 380) {
       const py = lt.y + lt.h - 4;
-      R(ctx, '#1e232e', px - 3, py - 24, 6, 28);
-      R(ctx, '#fef08a', px - 5, py - 26, 10, 4);
-      haloLuz(ctx, px, py - 22, 42, 'rgba(253, 224, 71, 0.18)');
+      R(ctx, 'rgba(0,0,0,0.22)', px + 2, py - 2, 12, 4);
+      R(ctx, '#272c38', px - 2, py - 22, 4, 24);
+      R(ctx, '#fef3c7', px - 4, py - 25, 8, 4);
+      haloLuz(ctx, px, py - 22, 38, 'rgba(254, 243, 199, 0.16)');
     }
-    for (let tx = lt.x + 90; tx < lt.x + lt.w - 80; tx += 220) {
-      desenharArvore(ctx, tx, lt.y + 42);
+    let idxArv = lt.idx;
+    for (let tx = lt.x + 90; tx < lt.x + lt.w - 80; tx += 220, idxArv++) {
+      desenharArvoreTopDown(tx, lt.y + 42, idxArv % 3);
+      if (idxArv % 2 === 0 && tx + 110 < lt.x + lt.w - 90) {
+        // Arbusto ornamental discreto entre árvores
+        ctx.fillStyle = 'rgba(10, 22, 12, 0.24)';
+        ctx.beginPath(); ctx.ellipse(tx + 112, lt.y + 46, 12, 7, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#2f5a30';
+        ctx.beginPath(); ctx.arc(tx + 110, lt.y + 42, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#477c45';
+        ctx.beginPath(); ctx.arc(tx + 108, lt.y + 40, 5, 0, Math.PI * 2); ctx.fill();
+      }
     }
   }
 
@@ -1724,23 +1797,38 @@ export function criarCanvasEntornoUrbano() {
   };
 
   const desenharPredioComercial = (wx, wy, bw, bh, seed) => {
-    const tons = ['#3a414d', '#444b57', '#38434a', '#46424d', '#3e4652'];
+    const tons = ['#343a46', '#3d4452', '#323c44', '#3f3d48', '#38404c'];
     const cor = tons[Math.floor(hash(wx, wy, seed + 5) * tons.length)];
-    rect('rgba(10,16,12,0.38)', wx + 10, wy + 12, bw, bh);
-    rect('#2b313c', wx, wy, bw, bh);
+    // Sombra direcional projetada na calçada
+    rect('rgba(8,14,10,0.42)', wx + 12, wy + 14, bw, bh);
+    // Platibanda / borda do telhado
+    rect('#242933', wx, wy, bw, bh);
     rect(cor, wx + 8, wy + 8, bw - 16, bh - 42);
-    // Detalhes de cobertura (claraboia / unidades de AC)
-    rect('#1f2630', wx + 22, wy + 22, 44, 30);
-    rect('#475569', wx + 26, wy + 26, 36, 22);
-    if (bw > 180) {
-      rect('#27313d', wx + bw - 74, wy + 24, 48, 34);
-      rect('#3b6e8c', wx + bw - 68, wy + 30, 36, 22);
+    rect('rgba(255,255,255,0.06)', wx + 10, wy + 10, bw - 20, 4);
+    // Unidades de ar-condicionado + claraboia + antena / painéis solares
+    rect('#1f2630', wx + 22, wy + 22, 42, 28);
+    rect('#4b5563', wx + 26, wy + 26, 34, 20);
+    rect('#18202c', wx + 32, wy + 31, 10, 10);
+    if (bw > 175) {
+      // Claraboia de vidro
+      rect('#1e293b', wx + bw - 82, wy + 22, 56, 36);
+      rect('#356684', wx + bw - 76, wy + 28, 44, 24);
+      rect('rgba(255,255,255,0.16)', wx + bw - 74, wy + 30, 18, 20);
     }
-    // Fachada frontal discreta
-    rect('#333a47', wx, wy + bh - 34, bw, 34);
+    if (bh > 150 && hash(wx, wy, seed + 13) > 0.45) {
+      // Painéis solares no terraço
+      rect('#0f172a', wx + 24, wy + 64, 58, 30);
+      rect('#1e3a5f', wx + 27, wy + 67, 52, 24);
+      rect('#3b6fa0', wx + 27, wy + 78, 52, 2);
+    }
+    // Antena discreta no canto
+    rect('#64748b', wx + bw - 20, wy + 14, 3, 18);
+    rect('#94a3b8', wx + bw - 24, wy + 16, 11, 2);
+    // Fachada frontal sóbria
+    rect('#2c323e', wx, wy + bh - 34, bw, 34);
     for (let jx = wx + 18; jx < wx + bw - 24; jx += 32) {
-      rect('#18202c', jx, wy + bh - 24, 18, 12);
-      if (hash(jx, wy, 9) > 0.55) rect('#cbd5e1', jx + 2, wy + bh - 22, 14, 8);
+      rect('#151c27', jx, wy + bh - 24, 18, 12);
+      if (hash(jx, wy, 9) > 0.58) rect('#94a3b8', jx + 2, wy + bh - 22, 14, 8);
     }
   };
 
@@ -1762,20 +1850,33 @@ export function criarCanvasEntornoUrbano() {
   };
 
   const desenharPraca = (wx, wy, bw, bh) => {
-    rect('#4f8140', wx, wy, bw, bh);
+    rect('#446b3c', wx, wy, bw, bh);
     // Caminhos em cruz de pedra clara suave
     const cx = wx + (bw >> 1), cy = wy + (bh >> 1);
-    rect('#a8a397', cx - 18, wy + 8, 36, bh - 16);
-    rect('#a8a397', wx + 8, cy - 18, bw - 16, 36);
+    rect('#9f9a8e', cx - 18, wy + 8, 36, bh - 16);
+    rect('#9f9a8e', wx + 8, cy - 18, bw - 16, 36);
+    // Canteiros simétricos de flores ao redor da fonte
+    rect('#355730', cx - 46, cy - 46, 18, 18);
+    rect('#fef3c7', cx - 40, cy - 40, 6, 6);
+    rect('#355730', cx + 28, cy - 46, 18, 18);
+    rect('#fbcfe8', cx + 34, cy - 40, 6, 6);
+    rect('#355730', cx - 46, cy + 28, 18, 18);
+    rect('#fbcfe8', cx - 40, cy + 34, 6, 6);
+    rect('#355730', cx + 28, cy + 28, 18, 18);
+    rect('#fef3c7', cx + 34, cy + 34, 6, 6);
+    // Bancos de madeira nos caminhos
+    rect('#6b4c32', cx - 28, wy + 26, 8, 22);
+    rect('#6b4c32', cx + 20, bh + wy - 48, 8, 22);
     // Chafariz central
-    rect('#8a8579', cx - 32, cy - 32, 64, 64);
-    rect('#3b7a9e', cx - 22, cy - 22, 44, 44);
-    rect('#7dd3fc', cx - 10, cy - 10, 20, 20);
+    rect('#8a8579', cx - 30, cy - 30, 60, 60);
+    rect('#2f6e91', cx - 22, cy - 22, 44, 44);
+    rect('#67c2ee', cx - 10, cy - 10, 20, 20);
+    rect('#e0f2fe', cx - 4, cy - 4, 8, 8);
     // Árvores nos 4 quadrantes
-    desenharArvoreDecor(wx + 52, wy + 52, 1.05);
-    desenharArvoreDecor(wx + bw - 56, wy + 52, 0.95);
-    desenharArvoreDecor(wx + 56, wy + bh - 54, 0.95);
-    desenharArvoreDecor(wx + bw - 52, wy + bh - 54, 1.05);
+    desenharArvoreDecor(wx + 50, wy + 50, 1.05);
+    desenharArvoreDecor(wx + bw - 54, wy + 50, 0.95);
+    desenharArvoreDecor(wx + 54, wy + bh - 52, 0.95);
+    desenharArvoreDecor(wx + bw - 50, wy + bh - 52, 1.05);
   };
 
   // 2. Preencher todos os quarteirões vizinhos ao redor da área ativa (0..CITY_W, 0..CITY_H)
@@ -2095,37 +2196,43 @@ export function desenharTerrenoDisponivel(ctx, lote, focado = false, zoom = 1) {
   const x = lote.x + 220, y = lote.y + 130, w = lote.w - 440, h = lote.h - 220;
 
   ctx.save();
-  // Demarcação tracejada limpa no gramado
-  ctx.strokeStyle = focado ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.36)';
-  ctx.lineWidth = focado ? 5 : 3;
-  ctx.setLineDash([18, 14]);
+  // Área interna sutilmente cuidada + marcação arquitetônica limpa
+  R(ctx, focado ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.025)', x, y, w, h);
+
+  ctx.strokeStyle = focado ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.30)';
+  ctx.lineWidth = focado ? 4 : 2.5;
+  ctx.setLineDash([16, 12]);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
 
-  if (focado) {
-    R(ctx, 'rgba(255, 255, 255, 0.08)', x, y, w, h);
+  // Estacas arquitetônicas / marcos de canto nos 4 vértices do terreno
+  const marcos = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
+  for (const [mx, my] of marcos) {
+    R(ctx, 'rgba(0, 0, 0, 0.30)', mx - 6, my - 4, 16, 14);
+    R(ctx, focado ? '#fafafa' : '#d6d0c4', mx - 8, my - 8, 16, 16);
+    R(ctx, focado ? '#09090b' : '#57534e', mx - 4, my - 4, 8, 8);
   }
 
-  // Pill monocromática legível em qualquer zoom ("Lote X · + Fundar")
+  // Pill translúcida monocromática legível em qualquer zoom ("Lote X · + Fundar")
   const cx = lote.x + (lote.w >> 1), cy = lote.y + (lote.h >> 1);
-  const esc = Math.min(3.1, Math.max(0.95, 1 / Math.max(0.28, zoom)));
-  const pw = 168 * esc;
+  const esc = Math.min(3.0, Math.max(0.95, 1 / Math.max(0.28, zoom)));
+  const pw = 172 * esc;
   const ph = 36 * esc;
   const rad = 18 * esc;
   const px = cx - pw / 2;
-  const py = cy - ph / 2;
+  const py = cy - ph / 2 - (focado ? 2 * esc : 0);
 
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = 14 * esc;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 16 * esc;
   ctx.shadowOffsetY = 4 * esc;
 
   ctx.beginPath();
   ctx.roundRect(px, py, pw, ph, rad);
-  ctx.fillStyle = focado ? '#fafafa' : 'rgba(9, 9, 11, 0.90)';
+  ctx.fillStyle = focado ? 'rgba(250, 250, 250, 0.96)' : 'rgba(10, 10, 12, 0.80)';
   ctx.fill();
 
   ctx.shadowColor = 'transparent';
-  ctx.lineWidth = 1.4 * esc;
+  ctx.lineWidth = 1.3 * esc;
   ctx.strokeStyle = focado ? '#ffffff' : 'rgba(255, 255, 255, 0.22)';
   ctx.stroke();
 
@@ -2133,7 +2240,7 @@ export function desenharTerrenoDisponivel(ctx, lote, focado = false, zoom = 1) {
   ctx.font = `600 ${Math.round(13 * esc)}px "Plus Jakarta Sans", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`Lote ${lote.idx + 1} · + Fundar`, cx, cy + 0.5 * esc);
+  ctx.fillText(`Lote ${lote.idx + 1} · + Fundar`, cx, py + ph / 2 + 0.5 * esc);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.restore();

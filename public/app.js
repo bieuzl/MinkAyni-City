@@ -5,8 +5,8 @@ import {
   obterGeometriaPredio, desenharJanelasAcesasFachada, desenharTerrenoDisponivel,
   desenharDetalhesDinamicosPredio, calcularRotaNoPredio, atribuirPosicoesAgentesCidade,
   desenharSpritePersonagem, gerarRetratoDataURL
-} from './world.js?v=1.7.0';
-import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=1.7.0';
+} from './world.js?v=1.8.0';
+import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=1.8.0';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -473,7 +473,13 @@ function conecta() {
         }
         if (buf.length > 400) buf.splice(0, buf.length - 400);
       }
-      if (termAbaAtiva === sid) renderizarSaidaTerminal();
+      fwAtualizarTerminalSaida(sid);
+    } else if (m.t === 'listaNotasMd') {
+      fwReceberListaNotas(m);
+    } else if (m.t === 'notaMdConteudo') {
+      fwReceberConteudoNota(m);
+    } else if (m.t === 'notaMdSalva') {
+      fwReceberNotaSalva(m);
     } else if (m.t === 'resultadoGit') {
       atualizarIndicadorSave(m.detalhe || (m.ok ? 'Git atualizado' : 'Erro Git'), m.ok ? 'salvo' : 'erro');
     } else if (m.t === 'configSalva') {
@@ -552,45 +558,87 @@ function conecta() {
 // SELETOR DE PROJETO, MODAL DE LOTE LIVRE & HUD CONTEXTUAL
 // =========================================================================
 function sincronizarSeletorProjetosTopbar() {
-  const sel = $('sel-projeto-hud');
-  sel.innerHTML = '';
-  if (!projetos.length) {
-    const op = document.createElement('option');
-    op.value = '';
-    op.textContent = '6 lotes livres';
-    sel.append(op);
-    return;
-  }
-  for (const p of projetos) {
-    const op = document.createElement('option');
-    op.value = p.id;
-    const tagTrab = p.trabalhandoQtd > 0 ? ` (${p.trabalhandoQtd})` : '';
-    op.textContent = `${p.nome}${tagTrab}`;
-    if (p.id === projetoAtivoId) op.selected = true;
-    sel.append(op);
+  const sels = [$('sel-projeto-hud'), $('sel-projeto-chat')].filter(Boolean);
+  for (const sel of sels) {
+    sel.innerHTML = '';
+    if (!projetos.length) {
+      const op = document.createElement('option');
+      op.value = '';
+      op.textContent = sel.id === 'sel-projeto-chat' ? 'Sem projeto' : '6 lotes livres';
+      sel.append(op);
+      continue;
+    }
+    for (const p of projetos) {
+      const op = document.createElement('option');
+      op.value = p.id;
+      const tagTrab = p.trabalhandoQtd > 0 ? ` (${p.trabalhandoQtd})` : '';
+      op.textContent = `${p.nome}${tagTrab}`;
+      if (p.id === projetoAtivoId) op.selected = true;
+      sel.append(op);
+    }
   }
 }
 
 $('sel-projeto-hud').onchange = e => { if (e.target.value) focarPredio(e.target.value, true); };
+$('sel-projeto-chat')?.addEventListener('change', e => { if (e.target.value) focarPredio(e.target.value, true); });
 $('btn-visao-cidade').onclick = () => {
   if (modoVisaoCidade && projetoAtivoId) focarPredio(projetoAtivoId, true);
   else mostrarVisaoPanoramicaCidade(true);
 };
 
+function renderizarFeedChatDiretor() {
+  const feed = $('chat-feed');
+  if (!feed) return;
+  const p = projetoAtivo();
+  if (!p) {
+    feed.innerHTML = `
+      <div class="chat-empty">
+        <b>Pronto para coordenar sua equipe</b>
+        <span>Clique em um dos 6 lotes livres no mapa para fundar um projeto local e enviar pedidos ao Diretor Geral.</span>
+      </div>
+    `;
+    return;
+  }
+  const itens = (p.logs || []).slice(-40);
+  if (!itens.length) {
+    feed.innerHTML = `
+      <div class="chat-empty">
+        <b>${esc(p.nome)}</b>
+        <span>${iaConectada ? 'Descreva uma tarefa abaixo para o Diretor Geral planejar e delegar aos setores.' : 'Conecte uma IA em Configurações → Agentes para enviar tarefas reais.'}</span>
+      </div>
+    `;
+    return;
+  }
+  feed.innerHTML = itens.map(l => {
+    const ehVoce = l.quem === 'voce' || l.quem === 'Você';
+    return `
+      <div class="chat-msg ${ehVoce ? 'voce' : ''}">
+        <div class="chat-msg-meta">
+          <strong>${esc(ehVoce ? 'Você' : (l.quem || 'Diretor Geral'))}</strong>
+          <span class="mono">${esc(l.hora || '')}</span>
+        </div>
+        <div>${esc(l.msg || '')}</div>
+      </div>
+    `;
+  }).join('');
+  feed.scrollTop = feed.scrollHeight;
+}
+
 function sincronizarContextoProjetoUI() {
   const p = projetoAtivo();
   if (!p) {
     $('painel-esq-titulo').textContent = 'Cidade vazia';
-    $('cmd-titulo-txt').textContent = 'Nenhum projeto ativo · Diretor Geral';
+    $('cmd-titulo-txt').textContent = 'Diretor Geral';
     const selSala = $('sala-alvo');
     if (selSala) selSala.innerHTML = '<option value="auto">Sem projeto ativo</option>';
     renderizarFiltrosChips();
     renderizarSidebar();
     renderizarLogs();
+    renderizarFeedChatDiretor();
     return;
   }
   $('painel-esq-titulo').textContent = p.nome;
-  $('cmd-titulo-txt').textContent = `${p.nome} · Diretor Geral`;
+  $('cmd-titulo-txt').textContent = 'Diretor Geral';
 
   // Atualizar setores disponíveis no dropdown de comando
   const selSala = $('sala-alvo');
@@ -608,6 +656,7 @@ function sincronizarContextoProjetoUI() {
   renderizarFiltrosChips();
   renderizarSidebar();
   renderizarLogs();
+  renderizarFeedChatDiretor();
 }
 
 function atualizarEstadoCaixaComando() {
@@ -5268,101 +5317,494 @@ function renderizarSaidaTerminal() {
   if ($('term-prompt-lbl')) $('term-prompt-lbl').textContent = `ayllu@${projetoAtivo()?.id || 'cidade'} $`;
 }
 
-// Redimensionamento suave por arrasto da gaveta de Terminal
-let redimTerm = false, redimIniY = 0, redimIniH = 260;
-$('term-resize-handle')?.addEventListener('mousedown', e => {
-  e.preventDefault();
-  redimTerm = true;
-  redimIniY = e.clientY;
-  redimIniH = $('cfg-term-drawer')?.getBoundingClientRect().height || 260;
-});
-window.addEventListener('mousemove', e => {
-  if (!redimTerm || !$('cfg-term-drawer')) return;
-  $('cfg-term-drawer').classList.remove('maximizado');
-  const nh = Math.min(window.innerHeight * 0.75, Math.max(150, redimIniH + (redimIniY - e.clientY)));
-  $('cfg-term-drawer').style.height = `${nh}px`;
-});
-window.addEventListener('mouseup', () => { redimTerm = false; });
+// =========================================================================
+// JANELA FLUTUANTE PERSISTENTE (TERMINAL, NOTAS MARKDOWN, NAVEGADOR)
+// =========================================================================
+const fwState = {
+  aberta: false,
+  expandida: false,
+  posInit: false,
+  x: 160,
+  y: 96,
+  w: 680,
+  h: 460,
+  seq: 0,
+  ativaId: null,
+  tabs: [] // { id, tipo: 'launcher'|'terminal'|'markdown'|'abrir-md'|'browser', titulo, ... }
+};
 
-function alternarGavetaTerminal(forcar = null) {
-  const dr = $('cfg-term-drawer'), bt = $('btn-float-term');
-  if (!dr) return;
-  const abrir = forcar === null ? !dr.classList.contains('aberto') : Boolean(forcar);
-  dr.classList.toggle('aberto', abrir);
-  bt?.classList.toggle('ativo', abrir);
+function fwAtualizarFabBadge() {
+  const fab = $('btn-fw-toggle');
+  if (!fab) return;
+  const temConteudo = fwState.tabs.some(t => t.tipo !== 'launcher');
+  fab.classList.toggle('tem-abas', temConteudo);
+}
+
+function fwAplicarGeometria() {
+  const win = $('fw-window');
+  if (!win) return;
+  if (!fwState.posInit) {
+    fwState.w = Math.min(680, Math.max(400, window.innerWidth - 80));
+    fwState.h = Math.min(460, Math.max(280, window.innerHeight - 120));
+    fwState.x = Math.max(16, Math.round((window.innerWidth - fwState.w) / 2));
+    fwState.y = Math.max(54, Math.round((window.innerHeight - fwState.h) / 2));
+    fwState.posInit = true;
+  }
+  const maxX = Math.max(8, window.innerWidth - 120);
+  const maxY = Math.max(48, window.innerHeight - 60);
+  fwState.x = Math.min(maxX, Math.max(8, fwState.x));
+  fwState.y = Math.min(maxY, Math.max(48, fwState.y));
+  win.style.left = `${fwState.x}px`;
+  win.style.top = `${fwState.y}px`;
+  win.style.width = `${fwState.w}px`;
+  win.style.height = `${fwState.h}px`;
+}
+
+function fwAbrirJanela(forcar = null) {
+  const win = $('fw-window');
+  if (!win) return;
+  const abrir = forcar === null ? !fwState.aberta : Boolean(forcar);
+  fwState.aberta = abrir;
+  win.classList.toggle('aberta', abrir);
+  win.setAttribute('aria-hidden', abrir ? 'false' : 'true');
   if (abrir) {
-    renderizarSaidaTerminal();
-    $('term-drawer-input')?.focus();
+    fwAplicarGeometria();
+    if (!fwState.tabs.length) fwCriarAbaLauncher();
+    else fwRenderizarTudo();
+  }
+  fwAtualizarFabBadge();
+}
+
+function fwIconeAba(tipo) {
+  if (tipo === 'terminal') return 'terminal';
+  if (tipo === 'markdown' || tipo === 'abrir-md') return 'fileCode';
+  if (tipo === 'browser') return 'globe';
+  return 'plus';
+}
+
+function fwCriarAbaLauncher() {
+  const existente = fwState.tabs.find(t => t.tipo === 'launcher');
+  if (existente) { fwState.ativaId = existente.id; fwRenderizarTudo(); return existente; }
+  fwState.seq++;
+  const tab = { id: `fw_${fwState.seq}`, tipo: 'launcher', titulo: 'Nova aba' };
+  fwState.tabs.push(tab);
+  fwState.ativaId = tab.id;
+  fwRenderizarTudo();
+  return tab;
+}
+
+function fwCriarAbaTerminal(substituirLauncher = true) {
+  fwState.seq++;
+  const num = fwState.tabs.filter(t => t.tipo === 'terminal').length + 1;
+  const sid = `fw_term_${fwState.seq}`;
+  termHistorico[sid] = [`Sessão Terminal ${num} em ${projetoAtivo()?.pasta || 'workspace local'}`];
+  const tab = { id: sid, tipo: 'terminal', titulo: `Terminal ${num}`, hist: [], histIdx: -1 };
+  const idxL = substituirLauncher ? fwState.tabs.findIndex(t => t.id === fwState.ativaId && t.tipo === 'launcher') : -1;
+  if (idxL >= 0) fwState.tabs[idxL] = tab;
+  else fwState.tabs.push(tab);
+  fwState.ativaId = tab.id;
+  fwRenderizarTudo();
+  setTimeout(() => $('fw-term-input')?.focus(), 20);
+  return tab;
+}
+
+function fwCriarAbaMarkdown(opts = {}) {
+  fwState.seq++;
+  const tab = {
+    id: `fw_md_${fwState.seq}`,
+    tipo: 'markdown',
+    titulo: opts.nome || `nota-${fwState.seq}.md`,
+    caminho: opts.caminho || '',
+    nome: opts.nome || `nota-${fwState.seq}.md`,
+    conteudo: opts.conteudo ?? `# Nova Nota\n\n`,
+    modo: 'editar',
+    status: ''
+  };
+  const idxL = fwState.tabs.findIndex(t => t.id === fwState.ativaId && (t.tipo === 'launcher' || t.tipo === 'abrir-md'));
+  if (idxL >= 0) fwState.tabs[idxL] = tab;
+  else fwState.tabs.push(tab);
+  fwState.ativaId = tab.id;
+  fwRenderizarTudo();
+  setTimeout(() => $('fw-md-textarea')?.focus(), 20);
+  return tab;
+}
+
+function fwCriarAbaAbrirMd() {
+  fwState.seq++;
+  const tab = { id: `fw_openmd_${fwState.seq}`, tipo: 'abrir-md', titulo: 'Abrir Markdown', itens: null, base: '' };
+  const idxL = fwState.tabs.findIndex(t => t.id === fwState.ativaId && t.tipo === 'launcher');
+  if (idxL >= 0) fwState.tabs[idxL] = tab;
+  else fwState.tabs.push(tab);
+  fwState.ativaId = tab.id;
+  fwRenderizarTudo();
+  enviar({ t: 'listarNotasMd', projetoId: projetoAtivoId, tabId: tab.id });
+  return tab;
+}
+
+function fwCriarAbaBrowser(urlInicial = 'http://127.0.0.1:3000') {
+  fwState.seq++;
+  const tab = { id: `fw_web_${fwState.seq}`, tipo: 'browser', titulo: 'Navegador', url: urlInicial };
+  const idxL = fwState.tabs.findIndex(t => t.id === fwState.ativaId && t.tipo === 'launcher');
+  if (idxL >= 0) fwState.tabs[idxL] = tab;
+  else fwState.tabs.push(tab);
+  fwState.ativaId = tab.id;
+  fwRenderizarTudo();
+  return tab;
+}
+
+function fwFecharAba(tabId) {
+  const idx = fwState.tabs.findIndex(t => t.id === tabId);
+  if (idx < 0) return;
+  fwState.tabs.splice(idx, 1);
+  if (!fwState.tabs.length) {
+    fwState.ativaId = null;
+    fwAbrirJanela(false);
+    return;
+  }
+  if (fwState.ativaId === tabId) {
+    fwState.ativaId = fwState.tabs[Math.max(0, idx - 1)].id;
+  }
+  fwRenderizarTudo();
+}
+
+function fwAtualizarTerminalSaida(sid) {
+  const aba = fwState.tabs.find(t => t.id === fwState.ativaId && t.tipo === 'terminal');
+  if (!aba || aba.id !== sid) return;
+  const out = $('fw-term-out');
+  if (!out) return;
+  out.innerHTML = ansiParaHtmlSeguro((termHistorico[sid] || []).join('\n'));
+  out.scrollTop = out.scrollHeight;
+}
+
+function fwReceberListaNotas(m) {
+  const tab = fwState.tabs.find(t => t.id === m.tabId && t.tipo === 'abrir-md') || fwState.tabs.find(t => t.tipo === 'abrir-md');
+  if (!tab) return;
+  tab.itens = m.itens || [];
+  tab.base = m.base || 'Ayllu';
+  if (fwState.ativaId === tab.id) fwRenderizarCorpo();
+}
+
+function fwReceberConteudoNota(m) {
+  if (!m.ok) { atualizarIndicadorSave(m.erro || 'Erro ao abrir nota', 'erro'); return; }
+  fwCriarAbaMarkdown({ caminho: m.caminho, nome: m.nome, conteudo: m.conteudo || '' });
+}
+
+function fwReceberNotaSalva(m) {
+  const tab = fwState.tabs.find(t => t.id === m.tabId && t.tipo === 'markdown');
+  if (!tab) return;
+  if (m.ok) {
+    tab.caminho = m.caminho;
+    tab.nome = m.nome;
+    tab.titulo = m.nome;
+    tab.status = `Salvo em ${m.caminho}`;
+  } else {
+    tab.status = `Erro: ${m.erro || 'falha ao salvar'}`;
+  }
+  if (fwState.ativaId === tab.id) fwRenderizarTudo();
+}
+
+function fwRenderizarAbas() {
+  const cont = $('fw-tabs');
+  if (!cont) return;
+  cont.innerHTML = '';
+  for (const t of fwState.tabs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'fw-tab' + (t.id === fwState.ativaId ? ' ativa' : '');
+    b.innerHTML = `${icone(fwIconeAba(t.tipo), 12)}<span class="fw-tab-lbl">${esc(t.titulo)}</span><span class="fw-tab-x" title="Fechar aba">×</span>`;
+    b.addEventListener('click', e => {
+      if (e.target.closest('.fw-tab-x')) { e.stopPropagation(); fwFecharAba(t.id); return; }
+      fwState.ativaId = t.id;
+      fwRenderizarTudo();
+    });
+    cont.append(b);
+  }
+  fwAtualizarFabBadge();
+}
+
+function fwRenderizarCorpo() {
+  const body = $('fw-body');
+  if (!body) return;
+  const tab = fwState.tabs.find(t => t.id === fwState.ativaId);
+  if (!tab) { body.innerHTML = ''; return; }
+
+  if (tab.tipo === 'launcher') {
+    body.innerHTML = `
+      <div class="fw-launcher">
+        <div class="fw-launcher-head"><span>Abrir ferramenta</span><span>${esc(projetoAtivo()?.nome || 'Workspace local')}</span></div>
+        <button type="button" class="fw-launcher-item" data-fw-act="terminal">
+          <span class="fw-launcher-left">${icone('terminal', 14)}<span>Novo Terminal</span></span>
+          <span class="fw-launcher-kbd">${MOD_KEY} T</span>
+        </button>
+        <button type="button" class="fw-launcher-item" data-fw-act="new-md">
+          <span class="fw-launcher-left">${icone('fileCode', 14)}<span>Nova Nota Markdown</span></span>
+          <span class="fw-launcher-kbd">${MOD_KEY} M</span>
+        </button>
+        <button type="button" class="fw-launcher-item" data-fw-act="open-md">
+          <span class="fw-launcher-left">${icone('folder', 14)}<span>Abrir Nota Markdown</span></span>
+          <span class="fw-launcher-kbd">${MOD_KEY} O</span>
+        </button>
+        <button type="button" class="fw-launcher-item" data-fw-act="browser">
+          <span class="fw-launcher-left">${icone('globe', 14)}<span>Novo Navegador</span></span>
+          <span class="fw-launcher-kbd">${MOD_KEY} B</span>
+        </button>
+        <button type="button" class="fw-launcher-item" data-fw-act="minimize">
+          <span class="fw-launcher-left">${icone('minus', 14)}<span>Minimizar</span></span>
+          <span class="fw-launcher-kbd">${MOD_KEY} W</span>
+        </button>
+      </div>
+    `;
+    body.querySelectorAll('[data-fw-act]').forEach(btn => {
+      btn.onclick = () => {
+        const a = btn.dataset.fwAct;
+        if (a === 'terminal') fwCriarAbaTerminal();
+        else if (a === 'new-md') fwCriarAbaMarkdown();
+        else if (a === 'open-md') fwCriarAbaAbrirMd();
+        else if (a === 'browser') fwCriarAbaBrowser();
+        else if (a === 'minimize') fwAbrirJanela(false);
+      };
+    });
+    return;
+  }
+
+  if (tab.tipo === 'terminal') {
+    const promptLbl = `ayllu@${projetoAtivo()?.id || 'cidade'} $`;
+    body.innerHTML = `
+      <div class="fw-subbar">
+        <span class="mono" style="font-size:11px;color:#8e8e98;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(projetoAtivo()?.pasta || 'Diretório local')}</span>
+        <button type="button" class="fw-quick-chip" id="fw-term-limpar">Limpar</button>
+        <button type="button" class="fw-quick-chip" id="fw-term-sys">Terminal externo</button>
+      </div>
+      <div class="fw-term-out" id="fw-term-out"></div>
+      <div class="fw-term-in">
+        <span class="fw-term-prompt">${esc(promptLbl)}</span>
+        <input id="fw-term-input" type="text" placeholder="Digite um comando (ex.: ls, git status, npm test) ou help…" autocomplete="off">
+      </div>
+    `;
+    fwAtualizarTerminalSaida(tab.id);
+    $('fw-term-limpar').onclick = () => { termHistorico[tab.id] = []; fwAtualizarTerminalSaida(tab.id); };
+    $('fw-term-sys').onclick = () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: 'terminal' });
+    const inp = $('fw-term-input');
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'ArrowUp') {
+        if (!tab.hist.length) return;
+        e.preventDefault();
+        tab.histIdx = tab.histIdx <= 0 ? tab.hist.length - 1 : tab.histIdx - 1;
+        inp.value = tab.hist[tab.histIdx] || '';
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        if (!tab.hist.length) return;
+        e.preventDefault();
+        tab.histIdx = tab.histIdx >= tab.hist.length - 1 ? -1 : tab.histIdx + 1;
+        inp.value = tab.histIdx < 0 ? '' : (tab.hist[tab.histIdx] || '');
+        return;
+      }
+      if (e.key !== 'Enter') return;
+      const cmd = inp.value.trim();
+      inp.value = '';
+      if (!cmd) return;
+      tab.hist.push(cmd);
+      tab.histIdx = -1;
+      const buf = (termHistorico[tab.id] ||= []);
+      buf.push(`$ ${cmd}`);
+      const low = cmd.toLowerCase();
+      if (low === 'clear') {
+        termHistorico[tab.id] = [];
+      } else if (low === 'help') {
+        buf.push('Comandos internos: status · projetos · clis · clear · ou qualquer comando real do sistema.');
+      } else if (low === 'status') {
+        buf.push(`Ayllu: ${projetos.length} projetos · ${Object.keys(ag).length} agentes · http://127.0.0.1:${configServidor.porta || 4760}`);
+      } else if (low === 'projetos') {
+        projetos.forEach(p => buf.push(`  [Lote ${p.lote + 1}] ${p.nome} -> ${p.pasta}`));
+      } else if (low === 'clis') {
+        clisDetectadas.forEach(c => buf.push(`  ${c.instalado ? '[OK]' : '[--]'} ${c.nome} (${c.comando})`));
+      } else {
+        enviar({ t: 'executarTerminal', projetoId: projetoAtivoId, sessaoId: tab.id, comando: cmd });
+      }
+      fwAtualizarTerminalSaida(tab.id);
+    });
+    return;
+  }
+
+  if (tab.tipo === 'markdown') {
+    body.innerHTML = `
+      <div class="fw-subbar">
+        <input type="text" class="fw-url-in" id="fw-md-nome" value="${esc(tab.caminho || tab.nome)}" placeholder="nota.md" style="max-width:240px">
+        <button type="button" class="fw-quick-chip" id="fw-md-modo">${tab.modo === 'editar' ? 'Visualizar' : 'Editar'}</button>
+        <button type="button" class="btn-primario-white" id="fw-md-salvar" style="height:24px;padding:0 10px;font-size:11px">Salvar</button>
+        <span class="mono" style="font-size:10.5px;color:#8e8e98;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tab.status || '')}</span>
+      </div>
+      ${tab.modo === 'editar'
+        ? `<textarea class="fw-md-editor" id="fw-md-textarea" placeholder="Escreva sua nota em Markdown…"></textarea>`
+        : `<div class="fw-md-preview">${renderizarMarkdownSeguro(tab.conteudo || '')}</div>`}
+    `;
+    const ta = $('fw-md-textarea');
+    if (ta) {
+      ta.value = tab.conteudo || '';
+      ta.oninput = () => { tab.conteudo = ta.value; };
+    }
+    $('fw-md-nome').oninput = e => {
+      tab.nome = e.target.value.trim();
+      tab.caminho = tab.nome.includes('/') ? tab.nome : '';
+      tab.titulo = tab.nome.split('/').pop() || 'nota.md';
+      fwRenderizarAbas();
+    };
+    $('fw-md-modo').onclick = () => {
+      tab.modo = tab.modo === 'editar' ? 'preview' : 'editar';
+      fwRenderizarCorpo();
+    };
+    $('fw-md-salvar').onclick = () => {
+      enviar({ t: 'salvarNotaMd', projetoId: projetoAtivoId, tabId: tab.id, caminho: tab.caminho, nome: tab.nome, conteudo: tab.conteudo });
+    };
+    return;
+  }
+
+  if (tab.tipo === 'abrir-md') {
+    if (tab.itens === null) {
+      body.innerHTML = '<div class="chat-empty" style="margin:auto;text-align:center">Listando arquivos Markdown…</div>';
+      return;
+    }
+    if (!tab.itens.length) {
+      body.innerHTML = `
+        <div class="chat-empty" style="margin:auto;text-align:center;max-width:300px">
+          <b>Nenhum arquivo .md encontrado</b>
+          <span>Crie sua primeira nota em ${esc(tab.base || 'Ayllu')}.</span>
+          <button type="button" class="btn-primario-white" id="fw-openmd-criar" style="margin:6px auto 0">Nova Nota Markdown</button>
+        </div>
+      `;
+      $('fw-openmd-criar')?.addEventListener('click', () => fwCriarAbaMarkdown());
+      return;
+    }
+    body.innerHTML = `
+      <div class="fw-subbar">
+        <span style="font-size:11.5px;color:#a1a1aa;flex:1">Arquivos Markdown em ${esc(tab.base || 'workspace')}</span>
+        <button type="button" class="fw-quick-chip" id="fw-openmd-refresh">Atualizar</button>
+      </div>
+      <div class="fw-md-list">
+        ${tab.itens.map((it, i) => `
+          <button type="button" class="fw-md-row" data-md-idx="${i}">
+            <span style="display:inline-flex;align-items:center;gap:8px">${icone('fileCode', 13)}<span>${esc(it.caminho)}</span></span>
+            <span class="mono" style="font-size:10.5px;color:#71717a">${esc(it.origem)}</span>
+          </button>
+        `).join('')}
+      </div>
+    `;
+    $('fw-openmd-refresh').onclick = () => enviar({ t: 'listarNotasMd', projetoId: projetoAtivoId, tabId: tab.id });
+    body.querySelectorAll('[data-md-idx]').forEach(b => {
+      b.onclick = () => {
+        const it = tab.itens[Number(b.dataset.mdIdx)];
+        if (it) enviar({ t: 'lerNotaMd', projetoId: projetoAtivoId, tabId: tab.id, caminho: it.caminho });
+      };
+    });
+    return;
+  }
+
+  if (tab.tipo === 'browser') {
+    body.innerHTML = `
+      <div class="fw-subbar">
+        <input type="text" class="fw-url-in" id="fw-web-url" value="${esc(tab.url)}" placeholder="http://localhost:3000">
+        <button type="button" class="fw-quick-chip" data-fw-port="3000">:3000</button>
+        <button type="button" class="fw-quick-chip" data-fw-port="5173">:5173</button>
+        <button type="button" class="fw-quick-chip" data-fw-port="8080">:8080</button>
+        <button type="button" class="fw-icon-btn" id="fw-web-reload" title="Recarregar">${icone('refresh', 12)}</button>
+        <button type="button" class="fw-icon-btn" id="fw-web-ext" title="Abrir fora">${icone('external', 12)}</button>
+      </div>
+      <iframe class="fw-iframe" id="fw-web-frame" src="${esc(tab.url)}" sandbox="allow-scripts allow-forms allow-same-origin allow-popups"></iframe>
+    `;
+    const irUrl = (u) => {
+      let dest = String(u || '').trim();
+      if (!dest) return;
+      if (!/^https?:\/\//i.test(dest)) dest = 'http://' + dest;
+      tab.url = dest;
+      try { tab.titulo = new URL(dest).host || 'Navegador'; } catch { tab.titulo = 'Navegador'; }
+      fwRenderizarAbas();
+      const fr = $('fw-web-frame');
+      if (fr) fr.src = dest;
+      if ($('fw-web-url')) $('fw-web-url').value = dest;
+    };
+    $('fw-web-url').addEventListener('keydown', e => { if (e.key === 'Enter') irUrl(e.target.value); });
+    body.querySelectorAll('[data-fw-port]').forEach(b => { b.onclick = () => irUrl(`http://localhost:${b.dataset.fwPort}`); });
+    $('fw-web-reload').onclick = () => { const fr = $('fw-web-frame'); if (fr) fr.src = tab.url; };
+    $('fw-web-ext').onclick = () => window.open(tab.url, '_blank', 'noopener,noreferrer');
   }
 }
 
-$('btn-float-term')?.addEventListener('click', () => alternarGavetaTerminal());
-$('btn-abrir-gaveta-term')?.addEventListener('click', () => alternarGavetaTerminal(true));
-$('btn-term-fechar')?.addEventListener('click', () => alternarGavetaTerminal(false));
-$('btn-term-max')?.addEventListener('click', () => $('cfg-term-drawer')?.classList.toggle('maximizado'));
-$('btn-term-limpar')?.addEventListener('click', () => {
-  if (termAbaAtiva !== 'cli') termHistorico[termAbaAtiva] = [];
-  renderizarSaidaTerminal();
+function fwRenderizarTudo() {
+  fwRenderizarAbas();
+  fwRenderizarCorpo();
+}
+
+function alternarGavetaTerminal(forcar = null) {
+  const abrir = forcar === null ? !fwState.aberta : Boolean(forcar);
+  if (!abrir) { fwAbrirJanela(false); return; }
+  fwAbrirJanela(true);
+  const abaTerm = fwState.tabs.find(t => t.tipo === 'terminal');
+  if (abaTerm) { fwState.ativaId = abaTerm.id; fwRenderizarTudo(); setTimeout(() => $('fw-term-input')?.focus(), 20); }
+  else fwCriarAbaTerminal();
+}
+
+$('btn-fw-toggle')?.addEventListener('click', () => fwAbrirJanela());
+$('fw-btn-add')?.addEventListener('click', () => fwCriarAbaLauncher());
+$('fw-btn-min')?.addEventListener('click', () => fwAbrirJanela(false));
+$('fw-btn-max')?.addEventListener('click', () => {
+  fwState.expandida = !fwState.expandida;
+  $('fw-window')?.classList.toggle('expandida', fwState.expandida);
 });
+$('btn-abrir-gaveta-term')?.addEventListener('click', () => alternarGavetaTerminal(true));
 $('btn-term-sess-refresh')?.addEventListener('click', () => {
   renderizarSessoesTerminal();
   atualizarIndicadorSave('Sessões sincronizadas', 'salvo');
 });
 
-$('term-drawer-tabs')?.addEventListener('click', e => {
-  const novo = e.target.closest('#btn-term-nova-aba');
-  if (novo) {
-    termTabSeq++;
-    const tid = `term_${termTabSeq}`;
-    termHistorico[tid] = [`Sessão Terminal ${termTabSeq} iniciada em ${projetoAtivo()?.pasta || './projeto'}`];
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'term-tab';
-    b.dataset.ttab = tid;
-    b.innerHTML = `${icone('terminal', 12)} Terminal ${termTabSeq}`;
-    novo.before(b);
-    termAbaAtiva = tid;
-    $('term-drawer-tabs').querySelectorAll('.term-tab[data-ttab]').forEach(x => x.classList.toggle('ativa', x.dataset.ttab === tid));
-    renderizarSaidaTerminal();
-    return;
-  }
-  const tab = e.target.closest('.term-tab[data-ttab]');
-  if (!tab) return;
-  termAbaAtiva = tab.dataset.ttab;
-  $('term-drawer-tabs').querySelectorAll('.term-tab[data-ttab]').forEach(x => x.classList.toggle('ativa', x.dataset.ttab === termAbaAtiva));
-  renderizarSaidaTerminal();
+// Arrastar pela barra superior da Janela Flutuante
+let fwDrag = null;
+$('fw-titlebar')?.addEventListener('mousedown', e => {
+  if (e.target.closest('button')) return;
+  if (fwState.expandida) return;
+  e.preventDefault();
+  fwDrag = { sx: e.clientX, sy: e.clientY, ox: fwState.x, oy: fwState.y };
 });
-
-$('term-drawer-input')?.addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  const cmd = e.target.value.trim();
-  e.target.value = '';
-  if (!cmd) return;
-  if (termAbaAtiva === 'cli') termAbaAtiva = 'console';
-  const buf = (termHistorico[termAbaAtiva] ||= []);
-  buf.push(`$ ${cmd}`);
-  const low = cmd.toLowerCase();
-  if (low === 'clear') {
-    termHistorico[termAbaAtiva] = [];
-  } else if (low === 'help') {
-    buf.push('Comandos disponíveis: status · projetos · clis · run <pedido> · clear');
-  } else if (low === 'status') {
-    buf.push(`Cidade: ${projetos.length} edifícios · ${Object.keys(ag).length} agentes · IP LAN ${ipLan}:${configServidor.porta || 4760}`);
-  } else if (low === 'projetos') {
-    projetos.forEach(p => buf.push(`  [Lote ${p.lote + 1}] ${p.nome} (${p.porte}) -> ${p.pasta}`));
-  } else if (low === 'clis') {
-    clisDetectadas.forEach(c => buf.push(`  ${c.instalado ? '[OK]' : '[--]'} ${c.nome} (${c.comando}) ${c.versao || ''}`));
-  } else if (low.startsWith('run ')) {
-    const pedido = cmd.slice(4).trim();
-    if (pedido) {
-      enviar({ t: 'comando', projetoId: projetoAtivoId, texto: pedido, modo: 'auto', salaAlvo: 'auto', agenteAlvo: '' });
-      buf.push(`-> Despachado para ${projetoAtivo()?.nome || 'edifício ativo'}: "${pedido}"`);
-    }
-  } else {
-    // Execução real na pasta do edifício ativo (sem shell, com cores ANSI e guarda de segurança)
-    enviar({ t: 'executarTerminal', projetoId: projetoAtivoId, sessaoId: termAbaAtiva, comando: cmd });
+// Redimensionar pelas 8 bordas/cantos
+let fwResize = null;
+$('fw-window')?.querySelectorAll('.fw-resize').forEach(h => {
+  h.addEventListener('mousedown', e => {
+    if (fwState.expandida) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fwResize = { dir: h.dataset.r, sx: e.clientX, sy: e.clientY, ox: fwState.x, oy: fwState.y, ow: fwState.w, oh: fwState.h };
+  });
+});
+window.addEventListener('mousemove', e => {
+  if (fwDrag) {
+    fwState.x = fwDrag.ox + (e.clientX - fwDrag.sx);
+    fwState.y = fwDrag.oy + (e.clientY - fwDrag.sy);
+    fwAplicarGeometria();
+  } else if (fwResize) {
+    const dx = e.clientX - fwResize.sx, dy = e.clientY - fwResize.sy;
+    const d = fwResize.dir;
+    let nx = fwResize.ox, ny = fwResize.oy, nw = fwResize.ow, nh = fwResize.oh;
+    if (d.includes('e')) nw = Math.max(400, fwResize.ow + dx);
+    if (d.includes('s')) nh = Math.max(280, fwResize.oh + dy);
+    if (d.includes('w')) { nw = Math.max(400, fwResize.ow - dx); nx = fwResize.ox + (fwResize.ow - nw); }
+    if (d.includes('n')) { nh = Math.max(280, fwResize.oh - dy); ny = fwResize.oy + (fwResize.oh - nh); }
+    fwState.x = nx; fwState.y = ny; fwState.w = nw; fwState.h = nh;
+    fwAplicarGeometria();
   }
-  renderizarSaidaTerminal();
+});
+window.addEventListener('mouseup', () => { fwDrag = null; fwResize = null; });
+
+// Atalhos de teclado da Janela Flutuante quando aberta (⌘ no macOS / Ctrl no Windows/Linux)
+document.addEventListener('keydown', e => {
+  if (!fwState.aberta) return;
+  const mod = EH_MAC ? e.metaKey : e.ctrlKey;
+  if (!mod || e.shiftKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 't') { e.preventDefault(); fwCriarAbaTerminal(); }
+  else if (k === 'm') { e.preventDefault(); fwCriarAbaMarkdown(); }
+  else if (k === 'o') { e.preventDefault(); fwCriarAbaAbrirMd(); }
+  else if (k === 'b') { e.preventDefault(); fwCriarAbaBrowser(); }
+  else if (k === 'w') { e.preventDefault(); fwAbrirJanela(false); }
 });
 
 // =========================================================================
@@ -5584,25 +6026,41 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
 function desenharTrafegoCidade(t) {
   if (configServidor.simulacao?.mostrarCarros === false) return;
   const faixas = [
-    { y: 978, vel: 0.065, dir: 1, cor: '#be123c', teto: '#fda4af' },
-    { y: 1044, vel: 0.052, dir: -1, cor: '#1d4ed8', teto: '#93c5fd' },
-    { y: 2028, vel: 0.048, dir: 1, cor: '#d97706', teto: '#fde68a' },
-    { y: 2068, vel: 0.041, dir: -1, cor: '#0f766e', teto: '#99f6e4' }
+    { y: 978, vel: 0.065, dir: 1, cor: '#9f2c3f', teto: '#d97789' },
+    { y: 1044, vel: 0.052, dir: -1, cor: '#2b548a', teto: '#6d98cf' },
+    { y: 2028, vel: 0.048, dir: 1, cor: '#a16220', teto: '#d9a45b' },
+    { y: 2068, vel: 0.041, dir: -1, cor: '#24665c', teto: '#5ea397' }
   ];
   for (let i = 0; i < faixas.length; i++) {
     const f = faixas[i];
     for (const defasagem of [0, 2200, 4400]) {
       const pos = ((t * f.vel + defasagem + i * 700) % (CITY_W + 240)) - 120;
       const cx = f.dir > 0 ? pos : (CITY_W - pos);
-      ctx.fillStyle = 'rgba(0,0,0,0.26)';
-      ctx.fillRect(cx - 2, f.y + 8, 48, 18);
+      // Sombra suave no asfalto
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.fillRect(cx - 2, f.y + 7, 50, 17);
+      // Carroceria + rodas
       ctx.fillStyle = f.cor;
-      ctx.fillRect(cx, f.y, 44, 18);
+      ctx.fillRect(cx, f.y, 46, 18);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(cx + 6, f.y + 16, 9, 4);
+      ctx.fillRect(cx + 31, f.y + 16, 9, 4);
+      // Cabine + para-brisas dianteiro e traseiro
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(cx + 9, f.y + 2, 28, 12);
       ctx.fillStyle = f.teto;
-      ctx.fillRect(cx + 10, f.y - 5, 24, 8);
-      ctx.fillStyle = '#111827';
-      ctx.fillRect(cx + 6, f.y + 15, 9, 5);
-      ctx.fillRect(cx + 29, f.y + 15, 9, 5);
+      ctx.fillRect(cx + 14, f.y + 3, 18, 10);
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+      ctx.fillRect(f.dir > 0 ? cx + 32 : cx + 9, f.y + 3, 5, 10);
+      // Faróis dianteiros sutis + lanternas traseiras
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(f.dir > 0 ? cx + 44 : cx, f.y + 2, 2, 4);
+      ctx.fillRect(f.dir > 0 ? cx + 44 : cx, f.y + 12, 2, 4);
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.16)';
+      ctx.fillRect(f.dir > 0 ? cx + 46 : cx - 14, f.y + 1, 14, 16);
+      ctx.fillStyle = '#f87171';
+      ctx.fillRect(f.dir > 0 ? cx : cx + 44, f.y + 3, 2, 4);
+      ctx.fillRect(f.dir > 0 ? cx : cx + 44, f.y + 11, 2, 4);
     }
   }
 }
@@ -5928,19 +6386,6 @@ $('btn-zout').onclick = () => {
   cam.z = novoZ;
   limitarCamera();
 };
-$('btn-foco-cmd').onclick = () => {
-  if (!projetoAtivo()) {
-    alternarSuperficie('campus');
-    abrirModalConstruirLote(0);
-    return;
-  }
-  if (!iaConectada) {
-    alternarSuperficie('config', 'pane-motores');
-    return;
-  }
-  alternarSuperficie('campus');
-  $('t')?.focus();
-};
 $('btn-som').onclick = () => {
   somAtivo = !somAtivo;
   $('btn-som').innerHTML = icone(somAtivo ? 'volumeOn' : 'volumeOff', 14);
@@ -5956,6 +6401,18 @@ function definirSidebarEsqRecolhida(recolher) {
 }
 $('btn-toggle-esq').onclick = () => definirSidebarEsqRecolhida(true);
 $('btn-reabrir-esq')?.addEventListener('click', () => definirSidebarEsqRecolhida(false));
+
+function definirChatDirRecolhido(recolher) {
+  const p = $('painel-cmd');
+  const btnReabrir = $('btn-reabrir-chat');
+  if (!p) return;
+  if (recolher && p.classList.contains('expandido')) alternarExpandirPrompt(false);
+  p.classList.toggle('recolhido', Boolean(recolher));
+  document.body.classList.toggle('chat-recolhido', Boolean(recolher));
+  if (btnReabrir) btnReabrir.style.display = recolher ? 'grid' : 'none';
+}
+$('btn-toggle-chat')?.addEventListener('click', () => definirChatDirRecolhido(true));
+$('btn-reabrir-chat')?.addEventListener('click', () => definirChatDirRecolhido(false));
 
 function ajustarAlturaPromptDiretor() {
   const ta = $('t');

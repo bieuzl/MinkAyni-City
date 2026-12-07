@@ -8,10 +8,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css?v=1.7.0">
+  <link rel="stylesheet" href="/style.css?v=1.8.0">
 </head>
 <body>
-  <!-- Barra Superior Monocromática (Ayllu) -->
+  <!-- Barra Superior Monocromática Translúcida (Ayllu) -->
   <header id="topbar">
     <div class="tb-left">
       <div class="brand" id="ayllu-brand" title="Conectando ao servidor local…">
@@ -26,8 +26,8 @@
       <span class="tb-sep" aria-hidden="true"></span>
 
       <nav class="main-tabs" aria-label="Superfície principal">
-        <button class="main-tab ativa" id="tab-btn-campus" type="button">Cidade</button>
-        <button class="main-tab" id="tab-btn-config" type="button">Configurações</button>
+        <button class="main-tab ativa" id="tab-btn-campus" type="button"><span data-ico="map" data-sz="13"></span> Cidade</button>
+        <button class="main-tab" id="tab-btn-config" type="button"><span data-ico="sliders" data-sz="13"></span> Configurações</button>
       </nav>
     </div>
 
@@ -55,16 +55,12 @@
 
       <button class="ghost-btn" id="btn-som" type="button" aria-label="Alternar áudio" title="Alternar áudio"><span data-ico="volumeOff" data-sz="14"></span></button>
       <button class="ghost-btn" id="btn-arqs" type="button" aria-label="Abrir pasta e arquivos" title="Arquivos do projeto" style="display:none"><span data-ico="folder" data-sz="14"></span></button>
-      <button class="ghost-btn" id="btn-cidade-term" type="button" aria-label="Painel de terminal embutido" title="Terminal embutido"><span data-ico="terminal" data-sz="14"></span></button>
+      <button class="ghost-btn" id="btn-cidade-term" type="button" aria-label="Abrir terminal na janela flutuante" title="Terminal"><span data-ico="terminal" data-sz="14"></span></button>
       <button class="ghost-btn" id="btn-ajuda" type="button" aria-label="Atalhos e guia" title="Atalhos (?)"><span data-ico="help" data-sz="14"></span></button>
 
       <span class="tb-sep" aria-hidden="true"></span>
 
       <div class="contas-bar" id="contas-bar"></div>
-
-      <button class="btn-primario-white" id="btn-foco-cmd" type="button" title="Despachar novo pedido (Atalho: /)">
-        <span data-ico="plus" data-sz="13"></span> Novo pedido
-      </button>
     </div>
   </header>
 
@@ -154,6 +150,49 @@
   <!-- Backdrop sutil para o Modo Expandido do Editor do Diretor Geral -->
   <div id="cmd-backdrop" aria-hidden="true"></div>
 
+  <!-- Botão discreto para reabrir o Painel de Chat quando recolhido -->
+  <button class="reopen-chat-btn" id="btn-reabrir-chat" type="button" aria-label="Abrir Chat do Diretor Geral" title="Abrir Diretor Geral" style="display:none">
+    <span data-ico="chevronLeft" data-sz="15"></span>
+  </button>
+
+  <!-- Painel Lateral Direito Dedicado: Chat / Diretor Geral -->
+  <aside id="painel-cmd" class="chat-panel-dir" aria-label="Chat do Diretor Geral">
+    <div class="chat-panel-head">
+      <div class="chat-head-left">
+        <b id="cmd-titulo"><span data-ico="crown" data-sz="13"></span> <span id="cmd-titulo-txt">Diretor Geral</span></b>
+      </div>
+      <div class="chat-head-right">
+        <select id="sel-projeto-chat" class="chat-proj-sel" aria-label="Projeto ativo no chat"></select>
+        <button class="ghost-btn" id="btn-cmd-expandir" type="button" style="width:26px;height:26px" aria-label="Expandir editor de prompt" title="Expandir editor">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>
+        </button>
+        <button class="ghost-btn" id="btn-toggle-chat" type="button" style="width:26px;height:26px" aria-label="Recolher chat" title="Recolher chat">
+          <span data-ico="chevronRight" data-sz="14"></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="chat-feed" id="chat-feed" aria-live="polite"></div>
+
+    <div class="chat-composer">
+      <div class="chat-composer-meta">
+        <select id="sala-alvo" aria-label="Setor preferencial">
+          <option value="auto">Roteamento automático</option>
+        </select>
+        <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
+      </div>
+      <textarea id="t" rows="2" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
+      <div class="cmd-acoes">
+        <label class="chk-mono-wrap"><input type="checkbox" class="chk-mono" id="rev" checked><span>Revisar prompt antes de codar</span></label>
+        <div class="cmd-acoes-btns">
+          <button class="btn-stop" id="par" type="button" style="display:none"><span data-ico="stop" data-sz="12"></span> Parar</button>
+          <button class="btn-primario-white" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
+        </div>
+      </div>
+      <div id="cmd-aviso-pronto" class="cmd-aviso-pronto"></div>
+    </div>
+  </aside>
+
   <div id="dock-inf">
     <section id="painel-ativ" class="minimizado" aria-label="Registro de atividade">
       <div class="ativ-head" id="ativ-toggle" role="button" tabindex="0" aria-label="Alternar painel de atividade">
@@ -164,28 +203,6 @@
         </span>
       </div>
       <div id="log" aria-live="polite"></div>
-    </section>
-
-    <section id="painel-cmd" aria-label="Despacho de tarefas">
-      <div class="cmd-topo">
-        <b id="cmd-titulo"><span data-ico="crown" data-sz="13"></span> <span id="cmd-titulo-txt">Diretor Geral</span></b>
-        <div style="display:flex;align-items:center;gap:6px">
-          <select id="sala-alvo" aria-label="Setor preferencial">
-            <option value="auto">Roteamento automático</option>
-          </select>
-          <button class="ghost-btn" id="btn-cmd-expandir" type="button" style="width:26px;height:26px" aria-label="Expandir editor de prompt" title="Expandir editor">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>
-          </button>
-        </div>
-      </div>
-      <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
-      <textarea id="t" rows="2" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
-      <div class="cmd-acoes">
-        <button class="btn-primario-white" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
-        <label><input type="checkbox" id="rev" checked> revisar prompt antes de codar</label>
-        <span id="cmd-aviso-pronto" style="font-size:11px;color:#71717a;margin-left:auto"></span>
-        <button class="btn-stop" id="par" type="button" style="display:none"><span data-ico="stop" data-sz="12"></span> Parar execução</button>
-      </div>
     </section>
   </div>
 
@@ -1635,27 +1652,41 @@
     </footer>
   </section>
 
-  <!-- Gaveta Global Unificada de Terminal Embutido (Cidade + Configurações) -->
-  <section id="cfg-term-drawer" aria-label="Terminal embutido do Ayllu">
-    <div class="term-resize-handle" id="term-resize-handle" title="Arraste para redimensionar"></div>
-    <div class="term-drawer-bar">
-      <div class="term-tabs" id="term-drawer-tabs">
-        <button type="button" class="term-tab ativa" data-ttab="console"><span data-ico="terminal" data-sz="12"></span> Terminal 1</button>
-        <button type="button" class="term-tab" data-ttab="cli"><span data-ico="zap" data-sz="12"></span> Saída CLI</button>
-        <button type="button" class="term-tab" id="btn-term-nova-aba" title="Nova sessão de terminal"><span data-ico="plus" data-sz="12"></span> Nova sessão</button>
+  <!-- Botão Fixo da Janela Flutuante Multi-Ferramenta (Cidade + Configurações) -->
+  <button type="button" id="btn-fw-toggle" class="fw-fab" aria-label="Abrir janela flutuante (Terminal, Notas, Navegador)" title="Workspace Flutuante (Terminal, Notas, Navegador)">
+    <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.2"/>
+      <path d="M6.25 2.25v11.5"/>
+    </svg>
+    <span class="fw-fab-dot" id="fw-fab-dot" aria-hidden="true"></span>
+  </button>
+
+  <!-- Janela Flutuante Persistente (Terminal, Notas Markdown e Navegador) -->
+  <section id="fw-window" class="fw-window" aria-label="Janela flutuante de ferramentas" aria-hidden="true">
+    <div class="fw-resize fw-r-n" data-r="n"></div>
+    <div class="fw-resize fw-r-s" data-r="s"></div>
+    <div class="fw-resize fw-r-e" data-r="e"></div>
+    <div class="fw-resize fw-r-w" data-r="w"></div>
+    <div class="fw-resize fw-r-ne" data-r="ne"></div>
+    <div class="fw-resize fw-r-nw" data-r="nw"></div>
+    <div class="fw-resize fw-r-se" data-r="se"></div>
+    <div class="fw-resize fw-r-sw" data-r="sw"></div>
+
+    <header class="fw-titlebar" id="fw-titlebar">
+      <div class="fw-tabs" id="fw-tabs"></div>
+      <button type="button" class="fw-icon-btn" id="fw-btn-add" title="Nova aba (Launcher)" aria-label="Nova aba">
+        <span data-ico="plus" data-sz="13"></span>
+      </button>
+      <div class="fw-win-ctrls">
+        <button type="button" class="fw-icon-btn" id="fw-btn-max" title="Expandir ou restaurar" aria-label="Expandir ou restaurar">
+          <span data-ico="maximize" data-sz="12"></span>
+        </button>
+        <button type="button" class="fw-icon-btn" id="fw-btn-min" title="Minimizar janela" aria-label="Minimizar">
+          <span data-ico="minus" data-sz="13"></span>
+        </button>
       </div>
-      <div class="term-drawer-actions">
-        <button type="button" class="cfg-btn" id="btn-term-sistema" style="padding:3px 8px;font-size:11px" title="Abrir pasta do projeto no terminal externo do sistema"><span data-ico="external" data-sz="11"></span> Abrir no terminal do sistema</button>
-        <button type="button" class="cfg-close-btn" id="btn-term-limpar" title="Limpar saída"><span data-ico="trash" data-sz="13"></span></button>
-        <button type="button" class="cfg-close-btn" id="btn-term-max" title="Expandir ou restaurar"><span data-ico="maximize" data-sz="13"></span></button>
-        <button type="button" class="cfg-close-btn" id="btn-term-fechar" title="Fechar terminal"><span data-ico="close" data-sz="13"></span></button>
-      </div>
-    </div>
-    <div class="term-drawer-out" id="term-drawer-out"></div>
-    <div class="term-drawer-in">
-      <span id="term-prompt-lbl">ayllu@cidade $</span>
-      <input id="term-drawer-input" type="text" placeholder="Execute comandos reais na pasta do projeto (ex.: ls, git status, npm test) ou help…" autocomplete="off">
-    </div>
+    </header>
+    <div class="fw-body" id="fw-body"></div>
   </section>
 
   <!-- Command Palette (Cmd+K / Ctrl+K) -->
@@ -2101,6 +2132,6 @@
     </div>
   </div>
 
-  <script type="module" src="/app.js?v=1.7.0"></script>
+  <script type="module" src="/app.js?v=1.8.0"></script>
 </body>
 </html>
