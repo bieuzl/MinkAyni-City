@@ -27,7 +27,7 @@
         <div class="brand-title">MinkAyni</div>
         <div class="brand-sub">
           <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v0.9.0</span>
+          <span id="ver" class="mono">v1.0.0</span>
         </div>
       </div>
     </div>
@@ -69,6 +69,7 @@
         <button class="icon-btn" id="btn-zin" type="button" aria-label="Aumentar zoom" title="Aumentar zoom"><span data-ico="plus" data-sz="14"></span></button>
       </div>
       <button class="icon-btn" id="btn-som" type="button" aria-label="Alternar áudio" title="Alternar áudio"><span data-ico="volumeOff" data-sz="14"></span></button>
+      <button class="icon-btn" id="btn-cidade-term" type="button" aria-label="Abrir terminal embutido" title="Terminal embutido (⌘K)"><span data-ico="terminal" data-sz="14"></span></button>
       <button class="icon-btn" id="btn-arqs" type="button" aria-label="Arquivos e artefatos do edifício atual" title="Arquivos do projeto"><span data-ico="folder" data-sz="14"></span></button>
       <button class="icon-btn" id="btn-cfg" type="button" aria-label="Abrir configurações" title="Configurações"><span data-ico="settings" data-sz="14"></span></button>
       <button class="icon-btn" id="btn-ajuda" type="button" aria-label="Guia operacional" title="Guia operacional"><span data-ico="help" data-sz="14"></span></button>
@@ -286,22 +287,22 @@
         <div class="cfg-body-scroll">
           <div class="cfg-container" id="cfg-container">
 
-            <!-- PANE 0: INÍCIO -->
+            <!-- PANE 0: INÍCIO (Card de progresso + Grid 2 colunas acolhedor) -->
             <div class="cfg-pane" id="pane-checklist" data-titulo="Início">
               <div class="cfg-pane-banner-busca">Início</div>
               <div class="cfg-page-head">
                 <div>
                   <h2>Início</h2>
-                  <p>Passos essenciais para operar múltiplos edifícios, motores de IA e skills em paralelo no MinkAyni.</p>
+                  <p>Acompanhe a prontidão operacional da sua Cidade MinkAyni e conclua os passos essenciais.</p>
                 </div>
-                <button class="cfg-btn" id="btn-ocultar-inicio" type="button" style="display:none">Ocultar Início</button>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--cfg-sub);cursor:pointer">
+                  Ocultar da barra lateral quando concluir
+                  <span class="pill-switch"><input type="checkbox" id="chk-auto-ocultar"><i></i></span>
+                </label>
               </div>
-              <div class="cfg-sec-wrap">
-                <div class="chk-split">
-                  <div class="chk-steps-col" id="chk-steps-col"></div>
-                  <div class="chk-detail-card" id="chk-detail-card"></div>
-                </div>
-              </div>
+              <div class="inicio-hero" id="inicio-hero"></div>
+              <div class="inicio-grid" id="inicio-grid"></div>
+              <button class="cfg-btn" id="btn-ocultar-inicio" type="button" style="display:none">Ocultar Início</button>
             </div>
 
             <!-- PANE 1: EQUIPES (MASTER-DETAIL SPLIT VIEW) -->
@@ -1224,34 +1225,8 @@
 
           </div>
         </div>
-
-        <!-- Gaveta Integrada de Terminal / CLI -->
-        <section id="cfg-term-drawer" aria-label="Console e Terminal integrado">
-          <div class="term-drawer-bar">
-            <div class="term-tabs" id="term-drawer-tabs">
-              <button type="button" class="term-tab ativa" data-ttab="console"><span data-ico="terminal" data-sz="12"></span> Terminal 1</button>
-              <button type="button" class="term-tab" data-ttab="cli"><span data-ico="zap" data-sz="12"></span> Saída CLI</button>
-              <button type="button" class="term-tab" id="btn-term-nova-aba" title="Nova aba de console"><span data-ico="plus" data-sz="12"></span></button>
-            </div>
-            <div class="term-drawer-actions">
-              <button type="button" class="cfg-close-btn" id="btn-term-limpar" title="Limpar saída"><span data-ico="trash" data-sz="13"></span></button>
-              <button type="button" class="cfg-close-btn" id="btn-term-max" title="Expandir ou restaurar"><span data-ico="maximize" data-sz="13"></span></button>
-              <button type="button" class="cfg-close-btn" id="btn-term-fechar" title="Fechar console"><span data-ico="close" data-sz="13"></span></button>
-            </div>
-          </div>
-          <div class="term-drawer-out" id="term-drawer-out"></div>
-          <div class="term-drawer-in">
-            <span id="term-prompt-lbl">minkayni@cidade $</span>
-            <input id="term-drawer-input" type="text" placeholder="Digite status, clis, projetos, clear ou help…" autocomplete="off">
-          </div>
-        </section>
       </div>
     </div>
-
-    <!-- Botão Flutuante Inferior Direito -->
-    <button class="float-term-btn" id="btn-float-term" type="button" title="Alternar console inferior (Terminal / CLI)">
-      <span data-ico="terminal" data-sz="16"></span>
-    </button>
 
     <!-- Barra de Status Inferior (26px) -->
     <footer id="cfg-statusbar">
@@ -1280,13 +1255,13 @@
           <span data-ico="cpu" data-sz="12"></span> <span id="sb-recursos-lbl">Recursos · 4760</span>
         </button>
         <span class="sb-sep"></span>
-        <button class="sb-btn" id="sb-btn-term" type="button" title="Abrir pasta do projeto no Terminal">
-          <span data-ico="external" data-sz="12"></span> Terminal
+        <button class="sb-btn" id="sb-btn-term" type="button" title="Abrir ou fechar Terminal Embutido">
+          <span data-ico="terminal" data-sz="12"></span> Terminal
         </button>
       </div>
 
       <!-- Popover 1: Uso de Provedores -->
-      <div class="sb-popover left" id="pop-uso" role="dialog" aria-label="Uso de contas">
+      <div class="sb-popover left" id="pop-uso" role="dialog" aria-label="Uso de contas" style="width:350px">
         <div class="sb-pop-head">
           <b>Uso de Provedores</b>
           <div class="seg-ctrl" id="pop-uso-modo">
@@ -1295,6 +1270,9 @@
           </div>
         </div>
         <div class="sb-pop-body" id="pop-uso-body"></div>
+        <div class="sb-pop-foot" style="display:flex;justify-content:flex-end">
+          <button class="cfg-btn" id="btn-pop-uso-zerar" type="button" style="padding:4px 10px;font-size:11.5px">Zerar sessão</button>
+        </div>
       </div>
 
       <!-- Popover 2: Manter Ativo -->
@@ -1338,6 +1316,41 @@
       </div>
     </footer>
   </section>
+
+  <!-- Gaveta Global Unificada de Terminal Embutido (Cidade + Configurações) -->
+  <section id="cfg-term-drawer" aria-label="Terminal embutido do MinkAyni">
+    <div class="term-resize-handle" id="term-resize-handle" title="Arraste para redimensionar"></div>
+    <div class="term-drawer-bar">
+      <div class="term-tabs" id="term-drawer-tabs">
+        <button type="button" class="term-tab ativa" data-ttab="console"><span data-ico="terminal" data-sz="12"></span> Terminal 1</button>
+        <button type="button" class="term-tab" data-ttab="cli"><span data-ico="zap" data-sz="12"></span> Saída CLI</button>
+        <button type="button" class="term-tab" id="btn-term-nova-aba" title="Nova sessão de terminal"><span data-ico="plus" data-sz="12"></span> Nova sessão</button>
+      </div>
+      <div class="term-drawer-actions">
+        <button type="button" class="cfg-btn" id="btn-term-sistema" style="padding:3px 8px;font-size:11px" title="Abrir pasta do projeto no terminal externo do sistema"><span data-ico="external" data-sz="11"></span> Abrir no terminal do sistema</button>
+        <button type="button" class="cfg-close-btn" id="btn-term-limpar" title="Limpar saída"><span data-ico="trash" data-sz="13"></span></button>
+        <button type="button" class="cfg-close-btn" id="btn-term-max" title="Expandir ou restaurar"><span data-ico="maximize" data-sz="13"></span></button>
+        <button type="button" class="cfg-close-btn" id="btn-term-fechar" title="Fechar terminal"><span data-ico="close" data-sz="13"></span></button>
+      </div>
+    </div>
+    <div class="term-drawer-out" id="term-drawer-out"></div>
+    <div class="term-drawer-in">
+      <span id="term-prompt-lbl">minkayni@cidade $</span>
+      <input id="term-drawer-input" type="text" placeholder="Execute comandos reais na pasta do projeto (ex.: ls, git status, npm test) ou help…" autocomplete="off">
+    </div>
+  </section>
+
+  <!-- Command Palette (Cmd+K / Ctrl+K) -->
+  <div class="modal-bg" id="modal-cmdk" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+    <div class="cmdk-card">
+      <div class="cmdk-input-wrap">
+        <span data-ico="search" data-sz="15"></span>
+        <input id="cmdk-input" type="text" placeholder="Ir para projeto, configuração, terminal ou atalho de prompt…" autocomplete="off">
+        <span class="kbd-badge">Esc</span>
+      </div>
+      <div class="cmdk-list" id="cmdk-list"></div>
+    </div>
+  </div>
 
   <!-- Modal: Adicionar / Editar Servidor MCP -->
   <div class="modal-bg" id="modal-mcp-editor" role="dialog" aria-modal="true" aria-labelledby="mcp-modal-title">

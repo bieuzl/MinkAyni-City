@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v0.9.0';
+const VERSAO = 'v1.0.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -428,9 +428,29 @@ function obterIpLan() {
   return '127.0.0.1';
 }
 
+let ramCacheMac = { ts: 0, usadaMb: 0 };
+function obterRamUsadaMbReal(totalMb) {
+  if (process.platform === 'darwin') {
+    if (Date.now() - ramCacheMac.ts < 2000 && ramCacheMac.usadaMb > 0) return ramCacheMac.usadaMb;
+    try {
+      const out = execFileSync('vm_stat', [], { encoding: 'utf8', timeout: 1200 });
+      const pageSz = Number(out.match(/page size of (\d+) bytes/i)?.[1] || 16384);
+      const getPages = re => Number((out.match(re)?.[1] || '0').replace(/\./g, ''));
+      const active = getPages(/Pages active:\s+([\d.]+)/i);
+      const wired = getPages(/Pages wired down:\s+([\d.]+)/i);
+      const compressed = getPages(/Pages occupied by compressor:\s+([\d.]+)/i);
+      const usadaMb = Math.min(totalMb, Math.max(0, Math.round(((active + wired + compressed) * pageSz) / 1048576)));
+      ramCacheMac = { ts: Date.now(), usadaMb };
+      return usadaMb;
+    } catch {}
+  }
+  const livreMb = Math.round(os.freemem() / 1048576);
+  return Math.max(0, totalMb - livreMb);
+}
+
 function coletarRecursosSistema() {
   const totalMb = Math.round(os.totalmem() / 1048576);
-  const livreMb = Math.round(os.freemem() / 1048576);
+  const ramUsadaMb = obterRamUsadaMbReal(totalMb);
   const procMb = Math.round(process.memoryUsage().rss / 1048576);
   const cpus = os.cpus()?.length || 1;
   const load1 = os.loadavg()[0] || 0;
@@ -440,7 +460,7 @@ function coletarRecursosSistema() {
     ipLan: obterIpLan(),
     cpuPct,
     cpus,
-    ramUsadaMb: Math.max(0, totalMb - livreMb),
+    ramUsadaMb,
     ramTotalMb: totalMb,
     procMb,
     filhosAtivos: filhos.size,
@@ -1760,6 +1780,44 @@ wss.on('connection', ws => {
       const limpo = path.basename(d.nome), full = path.join(rt.ARQ_ARTEFATOS, limpo);
       if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return;
       ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.minkayni/artefatos/${limpo}`, conteudo: fs.readFileSync(full, 'utf8').slice(0, 25000) }));
+    } else if (d.t === 'executarTerminal' && typeof d.comando === 'string') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      const sessaoId = String(d.sessaoId || 'console');
+      const linha = d.comando.trim();
+      if (!linha) return;
+      const bloq = verificarComandoDestrutivo(linha);
+      if (bloq) {
+        ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: `[Segurança] Comando bloqueado pelo padrão "${bloq}".\n` }));
+        return;
+      }
+      const tokens = linha.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)?.map(s => s.replace(/^["']|["']$/g, '')) || [];
+      if (!tokens.length) return;
+      const [cmdRaw, ...args] = tokens;
+      const bin = procurarBinarioNoSistema(cmdRaw) || cmdRaw;
+      try {
+        const proc = spawn(bin, args, { cwd: rt.WD, shell: false, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
+        filhos.add(proc);
+        const tmr = setTimeout(() => { try { proc.kill(); } catch {} }, 30000);
+        proc.stdout.on('data', chunk => {
+          if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'out', texto: chunk.toString() }));
+        });
+        proc.stderr.on('data', chunk => {
+          if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: chunk.toString() }));
+        });
+        proc.on('error', err => {
+          clearTimeout(tmr);
+          filhos.delete(proc);
+          if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: `Erro ao executar "${cmdRaw}": ${err.message}\n` }));
+        });
+        proc.on('close', code => {
+          clearTimeout(tmr);
+          filhos.delete(proc);
+          if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'done', codigo: code ?? 0 }));
+        });
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: `Falha: ${err.message}\n` }));
+      }
     } else if (d.t === 'lerRecursos') {
       ws.send(JSON.stringify({ t: 'recursosSistema', ...coletarRecursosSistema() }));
     } else if (d.t === 'buscarSessoes') {
