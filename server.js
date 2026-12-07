@@ -9,9 +9,47 @@ import { WebSocketServer } from 'ws';
 const VERSAO = 'v1.7.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
-const CFG_PATH = path.join(ROOT, 'config.json');
 const PUB_DIR = path.join(ROOT, 'public');
-const HOME_DIR = process.env.HOME || os.homedir() || '';
+const HOME_DIR = process.env.HOME || process.env.USERPROFILE || os.homedir() || '';
+
+function resolverDiretorioDados() {
+  if (process.env.AYLLU_DATA_DIR) {
+    const d = path.resolve(process.env.AYLLU_DATA_DIR);
+    fs.mkdirSync(d, { recursive: true });
+    return d;
+  }
+  const raizGravavel = (() => {
+    if (process.env.AYLLU_PACKAGED === '1') return false;
+    try { fs.accessSync(ROOT, fs.constants.W_OK); return true; } catch { return false; }
+  })();
+  if (raizGravavel) return ROOT;
+  const baseOs = process.platform === 'win32'
+    ? path.join(process.env.APPDATA || path.join(HOME_DIR, 'AppData', 'Roaming'), 'Ayllu')
+    : process.platform === 'darwin'
+      ? path.join(HOME_DIR, 'Library', 'Application Support', 'Ayllu')
+      : path.join(process.env.XDG_CONFIG_HOME || path.join(HOME_DIR, '.config'), 'ayllu');
+  fs.mkdirSync(baseOs, { recursive: true });
+  const dstCfg = path.join(baseOs, 'config.json');
+  const srcCfg = path.join(ROOT, 'config.json');
+  if (!fs.existsSync(dstCfg) && fs.existsSync(srcCfg)) {
+    try { fs.copyFileSync(srcCfg, dstCfg); } catch {}
+  }
+  return baseOs;
+}
+
+const DATA_DIR = resolverDiretorioDados();
+const CFG_PATH = path.join(DATA_DIR, 'config.json');
+
+function estaDentroDe(alvo, base) {
+  const b = path.resolve(base);
+  const a = path.resolve(alvo);
+  if (process.platform === 'win32') {
+    const relWin = path.relative(b.toLowerCase(), a.toLowerCase());
+    return relWin === '' || (!relWin.startsWith('..') && !path.isAbsolute(relWin));
+  }
+  const rel = path.relative(b, a);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
 
 const DEFAULTS_AMBIENTE = {
   editorPadrao: 'vscode',
@@ -20,7 +58,7 @@ const DEFAULTS_AMBIENTE = {
   limpezaAutoMin: 0,
   autoSalvarConfig: true,
   abaInicial: 'campus',
-  extraPathCli: '/opt/homebrew/bin:/usr/local/bin'
+  extraPathCli: process.platform === 'win32' ? '' : '/opt/homebrew/bin:/usr/local/bin'
 };
 
 const DEFAULTS_CONFIRMACOES = {
@@ -960,10 +998,11 @@ function extrairCooldownMinDeErro(texto) {
 function resolverPastaReal(pastaBruta) {
   const txt = String(pastaBruta || '').trim();
   if (!txt) return '';
-  const exp = txt.startsWith('~/') ? path.join(HOME_DIR, txt.slice(2))
+  const exp = (txt.startsWith('~/') || txt.startsWith('~\\')) ? path.join(HOME_DIR, txt.slice(2))
     : txt.startsWith('$HOME/') ? path.join(HOME_DIR, txt.slice(6))
+    : /^%USERPROFILE%[\\/]/i.test(txt) ? path.join(HOME_DIR, txt.slice(14))
     : txt;
-  return path.resolve(ROOT, exp);
+  return path.resolve(DATA_DIR, exp);
 }
 
 function validarPastaExistente(pastaBruta) {
@@ -1195,8 +1234,11 @@ sincronizarCidade();
 
 function expandirDirHome(p) {
   if (!p) return '';
-  if (p.startsWith('~/')) return path.join(HOME_DIR, p.slice(2));
+  if (!HOME_DIR) return p;
+  if (p === '~') return HOME_DIR;
+  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(HOME_DIR, p.slice(2));
   if (p.startsWith('$HOME/')) return path.join(HOME_DIR, p.slice(6));
+  if (/^%USERPROFILE%[\\/]/i.test(p)) return path.join(HOME_DIR, p.slice(14));
   return p;
 }
 function listarBinsNvm() {
@@ -1211,12 +1253,17 @@ function listarBinsNvm() {
   } catch { return []; }
 }
 function obterDiretoriosPath() {
-  const extras = String(amb().extraPathCli || '').split(path.delimiter).map(s => expandirDirHome(s.trim())).filter(Boolean);
   const ehWin = process.platform === 'win32';
+  const extras = String(amb().extraPathCli || '')
+    .split(path.delimiter)
+    .map(s => expandirDirHome(s.trim()))
+    .filter(d => d && !(ehWin && d.startsWith('/opt/homebrew')));
   const fixos = ehWin
     ? [
         process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
         process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'bin') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'cursor', 'resources', 'app', 'bin') : '',
         process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Antigravity', 'bin') : '',
         process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps') : '',
         HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
@@ -1242,6 +1289,35 @@ function obterDiretoriosPath() {
 }
 const montarEnvCli = () => ({ ...process.env, PATH: obterDiretoriosPath().join(path.delimiter) });
 
+function escaparArgCmdWin(s) {
+  const txt = String(s ?? '');
+  if (/[\r\n\0]/.test(txt)) throw new Error('Argumento contém caractere de controle inválido');
+  if (!txt) return '""';
+  const esc = txt.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  return `"${esc.replace(/([()%!^"<>&|])/g, '^$1')}"`;
+}
+
+function montarInvocacaoSegura(bin, args = []) {
+  const listaArgs = Array.isArray(args) ? args.map(String) : [];
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(String(bin || ''))) {
+    const comspec = process.env.ComSpec || 'cmd.exe';
+    const cmdLine = `"${String(bin).replace(/"/g, '""')}"${listaArgs.length ? ' ' + listaArgs.map(escaparArgCmdWin).join(' ') : ''}`;
+    return { cmd: comspec, args: ['/d', '/s', '/c', `"${cmdLine}"`], optsExtra: { windowsVerbatimArguments: true, windowsHide: true } };
+  }
+  return { cmd: bin, args: listaArgs, optsExtra: process.platform === 'win32' ? { windowsHide: true } : {} };
+}
+
+function execFileSeguro(bin, args, opts, cb) {
+  let inv;
+  try { inv = montarInvocacaoSegura(bin, args); } catch (err) { return cb(err, '', ''); }
+  return execFile(inv.cmd, inv.args, { ...opts, ...inv.optsExtra, shell: false }, cb);
+}
+
+function spawnSeguro(bin, args, opts) {
+  const inv = montarInvocacaoSegura(bin, args);
+  return spawn(inv.cmd, inv.args, { ...opts, ...inv.optsExtra, shell: false });
+}
+
 function ehExecutavel(arq) {
   try {
     if (!arq || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) return false;
@@ -1255,18 +1331,31 @@ function procurarBinarioNoSistema(comando) {
   if (!limpo) return '';
   if (path.isAbsolute(limpo)) return ehExecutavel(limpo) ? limpo : '';
   if (/[/\\]/.test(limpo)) return '';
-  const sufixos = process.platform === 'win32' ? ['', '.cmd', '.exe', '.bat'] : [''];
+  // No Windows, prioriza .exe/.cmd/.bat ANTES de arquivo sem extensão (evita escolher shim POSIX sh do npm)
+  const sufixos = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
   for (const dir of obterDiretoriosPath()) {
     for (const suf of sufixos) {
       const c = path.join(dir, limpo + suf);
       if (ehExecutavel(c)) return c;
     }
   }
+  // Fallback nativo: where (Windows) / which (macOS/Linux)
+  if (/^[a-zA-Z0-9._-]+$/.test(limpo)) {
+    try {
+      const finder = process.platform === 'win32' ? 'where' : 'which';
+      const out = execFileSync(finder, [limpo], { encoding: 'utf8', timeout: 1200, env: montarEnvCli(), windowsHide: true });
+      const linhas = String(out || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const preferido = process.platform === 'win32'
+        ? (linhas.find(l => /\.(exe|cmd|bat)$/i.test(l) && ehExecutavel(l)) || linhas.find(ehExecutavel))
+        : linhas.find(ehExecutavel);
+      if (preferido) return preferido;
+    } catch {}
+  }
   return '';
 }
 function extrairVersaoBinario(caminhoBin) {
   return new Promise(resolve => {
-    execFile(caminhoBin, ['--version'], { timeout: 2500, shell: false, env: montarEnvCli() }, (err, stdout, stderr) => {
+    execFileSeguro(caminhoBin, ['--version'], { timeout: 2500, env: montarEnvCli() }, (err, stdout, stderr) => {
       const l = String(stdout || stderr || '').trim().split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
       resolve(l ? l.slice(0, 120) : (err ? 'instalado' : ''));
     });
@@ -1304,7 +1393,7 @@ async function checarCliAuth(comando, args) {
   const bin = procurarBinarioNoSistema(comando);
   if (!bin) return { instalado: false, logado: false, conta: '', detalhe: '' };
   return new Promise(resolve => {
-    execFile(bin, args, { timeout: 3500, shell: false, env: montarEnvCli() }, (err, out, errOut) => {
+    execFileSeguro(bin, args, { timeout: 3500, env: montarEnvCli() }, (err, out, errOut) => {
       const txt = `${out || ''}\n${errOut || ''}`.trim();
       const logado = !err && /logged in/i.test(txt);
       const mAcc = txt.match(/account\s+([^\s(]+)/i) || txt.match(/as\s+([^\s(]+)/i);
@@ -1770,7 +1859,7 @@ const ad = {
       }
       const bloq = verificarComandoDestrutivo(`${cmdExec} ${finalArgs.slice(0, -1).join(' ')}`);
       if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (padrão: "${bloq}")`));
-      const c = spawn(bin, finalArgs, { cwd: cwdAlvo, shell: false, env: finalEnv });
+      const c = spawnSeguro(bin, finalArgs, { cwd: cwdAlvo, env: finalEnv });
       filhos.add(c);
       let o = '', e = '';
       const matar = () => c.kill();
@@ -1795,7 +1884,7 @@ const ad = {
 // EXECUÇÃO PARALELA POR PRÉDIO / PROJETO
 // ============================================================================
 
-const sh = (cwd, c, args) => new Promise(r => execFile(c, args, { cwd, shell: false, env: montarEnvCli() }, (e, o) => r(e ? '' : o)));
+const sh = (cwd, c, args) => new Promise(r => execFileSeguro(c, args, { cwd, env: montarEnvCli() }, (e, o) => r(e ? '' : o)));
 
 async function atualizarGitInfoProjeto(rt) {
   const init = fs.existsSync(path.join(rt.WD, '.git'));
@@ -2119,10 +2208,36 @@ function localizarAgenteGlobal(agId) {
 }
 
 async function abrirPastaNoApp(wdAlvo, app) {
-  const mapaMac = { vscode: ['code', 'Visual Studio Code'], cursor: ['cursor', 'Cursor'], zed: ['zed', 'Zed'] };
+  const mapaEdit = { vscode: ['code', 'Visual Studio Code'], cursor: ['cursor', 'Cursor'], zed: ['zed', 'Zed'] };
+  if (process.platform === 'win32') {
+    if (app === 'finder') return sh(wdAlvo, 'explorer.exe', [wdAlvo]);
+    if (app === 'terminal') {
+      const wt = procurarBinarioNoSistema('wt');
+      if (wt) return sh(wdAlvo, wt, ['-d', wdAlvo]);
+      return sh(wdAlvo, process.env.ComSpec || 'cmd.exe', ['/c', 'start', '""', '/D', wdAlvo, 'cmd.exe']);
+    }
+    const info = mapaEdit[app];
+    if (!info) throw new Error('Editor inválido');
+    const bin = procurarBinarioNoSistema(info[0]);
+    if (bin) return sh(wdAlvo, bin, [wdAlvo]);
+    throw new Error(`${info[1]} não encontrado no PATH do Windows`);
+  }
+  if (process.platform === 'linux') {
+    if (app === 'finder') return sh(wdAlvo, 'xdg-open', [wdAlvo]);
+    if (app === 'terminal') {
+      const termBin = procurarBinarioNoSistema('x-terminal-emulator') || procurarBinarioNoSistema('gnome-terminal') || procurarBinarioNoSistema('konsole');
+      if (!termBin) throw new Error('Emulador de terminal não encontrado no PATH');
+      return sh(wdAlvo, termBin, ['--working-directory', wdAlvo]);
+    }
+    const info = mapaEdit[app];
+    if (!info) throw new Error('Editor inválido');
+    const bin = procurarBinarioNoSistema(info[0]);
+    if (bin) return sh(wdAlvo, bin, [wdAlvo]);
+    throw new Error(`${info[1]} não encontrado no PATH`);
+  }
   if (app === 'finder') return sh(wdAlvo, 'open', [wdAlvo]);
   if (app === 'terminal') return sh(wdAlvo, 'open', ['-a', 'Terminal', wdAlvo]);
-  const info = mapaMac[app];
+  const info = mapaEdit[app];
   if (!info) throw new Error('Editor inválido');
   const bin = procurarBinarioNoSistema(info[0]);
   if (bin) return sh(wdAlvo, bin, [wdAlvo]);
@@ -2137,10 +2252,11 @@ const MIMES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=
 const porta = cfg.porta, origens = [`http://127.0.0.1:${porta}`, `http://localhost:${porta}`];
 
 const srv = http.createServer((q, r) => {
-  const urlPath = decodeURIComponent((q.url || '/').split('?')[0]);
+  let urlPath = '/';
+  try { urlPath = decodeURIComponent((q.url || '/').split('?')[0]); } catch { r.writeHead(400); r.end(); return; }
   const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
   const full = path.resolve(PUB_DIR, rel);
-  if (!full.startsWith(PUB_DIR + path.sep) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+  if (!estaDentroDe(full, PUB_DIR) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
     r.writeHead(404); r.end(); return;
   }
   r.writeHead(200, { 'content-type': MIMES[path.extname(full)] || 'application/octet-stream' });
@@ -2307,7 +2423,7 @@ wss.on('connection', ws => {
           const bin = procurarBinarioNoSistema(cmd);
           if (!bin) throw new Error(`Binário "${cmd}" não encontrado no PATH`);
           const ver = await new Promise((ok, no) => {
-            execFile(bin, ['--version'], { env: montarEnvCli(), timeout: 8000, shell: false }, (err, out, errOut) => {
+            execFileSeguro(bin, ['--version'], { env: montarEnvCli(), timeout: 8000 }, (err, out, errOut) => {
               if (err && !out && !errOut) return no(new Error(`Falha ao invocar ${cmd}: ${err.message}`));
               ok(String(out || errOut || '').split(/\r?\n/)[0].trim().slice(0, 80));
             });
@@ -2472,7 +2588,7 @@ wss.on('connection', ws => {
       }
       send({ t: 'statusInstalacaoCli', id, estado: 'instalando', detalhe: `Instalando ${profile.nome}…` });
       try {
-        const proc = spawn(bin, profile.installSpec.args, { cwd: ROOT, shell: false, env: montarEnvCli() });
+        const proc = spawnSeguro(bin, profile.installSpec.args, { cwd: DATA_DIR, env: montarEnvCli() });
         const rec = { proc, cancelado: false };
         instalacoesAtivas.set(id, rec);
         filhos.add(proc);
@@ -2579,8 +2695,8 @@ wss.on('connection', ws => {
       const rt = localizarProjeto(d.projetoId);
       if (!rt) return;
       const dest = path.resolve(rt.WD, d.caminho), rel = path.relative(rt.WD, dest);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(dest) || fs.statSync(dest).isDirectory()) return;
-      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/${rel}`, conteudo: fs.readFileSync(dest, 'utf8').slice(0, 25000) }));
+      if (!rel || !estaDentroDe(dest, rt.WD) || !fs.existsSync(dest) || fs.statSync(dest).isDirectory()) return;
+      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/${rel.split(path.sep).join('/')}`, conteudo: fs.readFileSync(dest, 'utf8').slice(0, 25000) }));
     } else if (d.t === 'lerArtefato' && typeof d.nome === 'string') {
       const rt = localizarProjeto(d.projetoId);
       if (!rt) return;
@@ -2589,7 +2705,7 @@ wss.on('connection', ws => {
       ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.minkayni/artefatos/${limpo}`, conteudo: fs.readFileSync(full, 'utf8').slice(0, 25000) }));
     } else if (d.t === 'executarTerminal' && typeof d.comando === 'string') {
       const rt = localizarProjeto(d.projetoId);
-      const cwdExec = (rt && rt.pastaValida && rt.WD) ? rt.WD : ROOT;
+      const cwdExec = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
       const sessaoId = String(d.sessaoId || 'console');
       const linha = d.comando.trim();
       if (!linha) return;
@@ -2604,7 +2720,7 @@ wss.on('connection', ws => {
       const bin = procurarBinarioNoSistema(cmdRaw) || cmdRaw;
       if (rt) registrarAtividade(rt, `Terminal: ${linha.slice(0, 90)}`, 'voce', 'info');
       try {
-        const proc = spawn(bin, args, { cwd: cwdExec, shell: false, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
+        const proc = spawnSeguro(bin, args, { cwd: cwdExec, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
         filhos.add(proc);
         const tmr = setTimeout(() => { try { proc.kill(); } catch {} }, 30000);
         proc.stdout.on('data', chunk => {

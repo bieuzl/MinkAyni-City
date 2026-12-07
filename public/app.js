@@ -1174,7 +1174,7 @@ function renderizarChecklist() {
   const jaEntregou = Boolean((estatisticas.tarefasConcluidas || 0) > 0);
 
   const itens = [
-    { cat: 'PREPARAÇÃO', ok: Boolean(iaConectada), tit: 'Conectar primeiro motor de IA real', desc: 'Conecte Antigravity (agy), Gemini CLI, Copilot, Kimi, chave de API ou Ollama em Motores IA.', pane: 'pane-motores', acao: 'Conectar IA' },
+    { cat: 'PREPARAÇÃO', ok: Boolean(iaConectada), tit: 'Conectar primeiro motor de IA real', desc: 'Conecte uma CLI instalada, chave de API ou modelo local em Agentes.', pane: 'pane-motores', acao: 'Conectar IA' },
     { cat: 'PREPARAÇÃO', ok: temProjeto, tit: 'Fundar primeiro projeto local', desc: temProjeto ? `${projetos.length} projeto(s) vinculado(s) a pastas reais no disco.` : 'Escolha um dos 6 lotes disponíveis e aponte para uma pasta local existente no seu computador.', pane: 'pane-workspaces', acao: 'Criar projeto' },
     { cat: 'PREPARAÇÃO', ok: Boolean(p?.gitInicializado), tit: `Inicializar Git${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Habilita checkpoints reais, histórico de commits e reversão segura no repositório do projeto.', pane: 'pane-git', acao: 'Abrir Git' },
     { cat: 'MARCOS DA CIDADE', ok: temAgentesMd, tit: `Criar AGENTS.md${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Injeta diretrizes arquiteturais reais da pasta em todos os agentes da equipe.', pane: 'pane-skills', acao: 'Ir para Skills' },
@@ -3682,9 +3682,16 @@ function abrirModalEditorSkill(skill = null) {
   skillEditId = skill ? skill.id : null;
   $('sk-modal-title').innerHTML = `${icone('book', 16)} ${skill ? 'Editar Skill' : 'Nova Skill de Vibe Coding'}`;
   $('sk-ed-titulo').value = skill?.titulo || '';
-  $('sk-ed-cat').value = skill?.categoria || 'Fluxo';
+  const selCat = $('sk-ed-cat');
+  const catVal = skill?.categoria || 'Fluxo';
+  if (selCat && ![...selCat.options].some(o => o.value === catVal)) {
+    const op = document.createElement('option');
+    op.value = catVal;
+    op.textContent = catVal;
+    selCat.append(op);
+  }
+  if (selCat) selCat.value = catVal;
   $('sk-ed-desc').value = skill?.descricao || '';
-  $('sk-ed-cor').value = skill?.cor || '#3b82f6';
   $('sk-ed-global').checked = Boolean(skill?.global);
   $('sk-ed-conteudo').value = skill?.conteudo || '';
   $('modal-skill-editor').style.display = 'grid';
@@ -3700,9 +3707,9 @@ $('btn-sk-ed-salvar')?.addEventListener('click', () => {
   if (!titulo) { $('sk-ed-titulo').focus(); return; }
   const dados = {
     titulo,
-    categoria: $('sk-ed-cat').value.trim() || 'Geral',
+    categoria: $('sk-ed-cat')?.value?.trim() || 'Geral',
     descricao: $('sk-ed-desc').value.trim() || 'Instrução personalizada para agentes.',
-    cor: $('sk-ed-cor').value || '#3b82f6',
+    cor: '#71717a',
     global: $('sk-ed-global').checked,
     conteudo: $('sk-ed-conteudo').value.trim()
   };
@@ -4313,14 +4320,21 @@ function renderizarResultadoBuscaSessoes(termo, resultados) {
 $('btn-buscar-sessoes')?.addEventListener('click', dispararBuscaSessoes);
 $('inp-busca-sessoes')?.addEventListener('keydown', e => { if (e.key === 'Enter') dispararBuscaSessoes(); });
 
-// Atalhos (Pesquisável)
+// Atalhos (Pesquisável — adapta ⌘/⌥ no macOS vs Ctrl/Alt no Windows e Linux)
+const EH_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+const MOD_KEY = EH_MAC ? '⌘' : 'Ctrl';
+const ALT_KEY = EH_MAC ? '⌥' : 'Alt';
+if ($('t')) $('t').placeholder = `Descreva a tarefa para o Diretor Geral (${MOD_KEY}+Enter envia)`;
+document.querySelectorAll('[data-mod-key]').forEach(el => { el.textContent = MOD_KEY; });
+if ($('voz-ptt-kbd')) $('voz-ptt-kbd').textContent = `${ALT_KEY} Espaço`;
+
 const LISTA_ATALHOS = [
-  { keys: ['⌘', 'K'], desc: 'Abrir Command Palette (projetos, telas, terminal e atalhos)', cat: 'Global' },
-  { keys: ['⌘', 'Enter'], desc: 'Enviar pedido na Sala do Diretor Geral', cat: 'Cidade' },
+  { keys: [MOD_KEY, 'K'], desc: 'Abrir Command Palette (projetos, telas, terminal e atalhos)', cat: 'Global' },
+  { keys: [MOD_KEY, 'Enter'], desc: 'Enviar pedido na Sala do Diretor Geral', cat: 'Cidade' },
   { keys: ['/'], desc: 'Focar o campo de novo pedido no edifício ativo', cat: 'Cidade' },
   { keys: ['P'], desc: 'Alternar visão panorâmica de todos os edifícios da cidade', cat: 'Cidade' },
   { keys: ['1', '–', '6'], desc: 'Voar diretamente para o Lote 1 a 6 da cidade', cat: 'Cidade' },
-  { keys: ['⌘', 'F'], desc: 'Pesquisar configurações (quando em Settings)', cat: 'Configurações' },
+  { keys: [MOD_KEY, 'F'], desc: 'Pesquisar configurações (quando em Settings)', cat: 'Configurações' },
   { keys: ['Esc'], desc: 'Fechar popover, modal ou voltar das Configurações para a Cidade', cat: 'Global' },
   { keys: ['Scroll'], desc: 'Zoom progressivo no mapa urbano (abre/fecha telhados)', cat: 'Mapa' },
   { keys: ['Arrastar'], desc: 'Mover câmera livremente entre os quarteirões da cidade', cat: 'Mapa' }
@@ -4613,6 +4627,10 @@ function renderizarCamposModalIntegracao() {
 
   const phTok = st.temToken ? '•••••••••••• (salvo localmente — digite para substituir)' : 'Cole o token aqui';
 
+  const extIco = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M6 3h7v7M13 3 5 11"/></svg>';
+  const linkCriar = (url, label = 'Criar um') => `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#d4d4d8;text-decoration:none;font-size:11.5px;display:inline-flex;align-items:center;gap:4px">${label} ${extIco}</a>`;
+  const escoposHint = (texto) => `<div style="font-size:11.5px;color:var(--cfg-muted);margin-top:4px"><strong style="color:#a1a1aa;font-weight:500">Escopos necessários:</strong> ${texto}</div>`;
+
   if ((prov.id === 'github' || prov.id === 'gitlab') && integModalMetodo === 'cli') {
     const cliNome = prov.id === 'github' ? 'gh' : 'glab';
     fields.innerHTML = `
@@ -4628,20 +4646,21 @@ function renderizarCamposModalIntegracao() {
   } else if (prov.id === 'github') {
     fields.innerHTML = `
       <div class="cfg-field">
-        <label>Personal Access Token (PAT)</label>
+        <label style="display:flex;justify-content:space-between;align-items:center"><span>Personal Access Token (PAT)</span>${linkCriar('https://github.com/settings/tokens')}</label>
         <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+        ${escoposHint('repo, read:user')}
       </div>
-      <div style="font-size:11.5px;color:var(--cfg-muted)">Gere em GitHub → Settings → Developer settings → Personal access tokens (escopo repo).</div>
     `;
   } else if (prov.id === 'gitlab') {
     fields.innerHTML = `
       <div class="cfg-field">
-        <label>Host GitLab</label>
+        <label>URL base / Host GitLab</label>
         <input class="cfg-input mono-in" id="integ-in-host" value="${esc(st.host || 'gitlab.com')}" placeholder="gitlab.com">
       </div>
       <div class="cfg-field">
-        <label>Personal Access Token</label>
+        <label style="display:flex;justify-content:space-between;align-items:center"><span>Personal Access Token</span>${linkCriar('https://gitlab.com/-/user_settings/personal_access_tokens')}</label>
         <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+        ${escoposHint('api, read_user, read_repository')}
       </div>
     `;
   } else if (prov.id === 'bitbucket' && integModalMetodo === 'email-token') {
@@ -4651,33 +4670,37 @@ function renderizarCamposModalIntegracao() {
         <input type="email" class="cfg-input" id="integ-in-email" value="${esc(st.email || '')}" placeholder="voce@empresa.com">
       </div>
       <div class="cfg-field">
-        <label>Token de API (App Password / API Token)</label>
+        <label style="display:flex;justify-content:space-between;align-items:center"><span>Token de API (App Password / API Token)</span>${linkCriar('https://id.atlassian.com/manage-profile/security/api-tokens')}</label>
         <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+        ${escoposHint('repository:read, pullrequest:write')}
       </div>
     `;
   } else if (prov.id === 'bitbucket') {
     fields.innerHTML = `
       <div class="cfg-field">
-        <label>Token de acesso (Workspace / Repository Access Token)</label>
+        <label style="display:flex;justify-content:space-between;align-items:center"><span>Token de acesso (Workspace / Repository)</span>${linkCriar('https://bitbucket.org/account/settings/app-passwords/')}</label>
         <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+        ${escoposHint('repository:read, pullrequest:write')}
       </div>
     `;
   } else if (prov.id === 'azure') {
     fields.innerHTML = `
       <div class="cfg-field">
-        <label>Organização (dev.azure.com/&lt;org&gt;)</label>
+        <label>Organização / URL base (dev.azure.com/&lt;org&gt;)</label>
         <input class="cfg-input mono-in" id="integ-in-org" value="${esc(st.org || '')}" placeholder="minha-organizacao">
       </div>
       <div class="cfg-field">
-        <label>Personal Access Token (PAT)</label>
+        <label style="display:flex;justify-content:space-between;align-items:center"><span>Personal Access Token (PAT)</span>${linkCriar('https://dev.azure.com/_usersSettings/tokens')}</label>
         <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+        ${escoposHint('Code (Read & Write), Work Items (Read)')}
       </div>
     `;
   } else if (prov.id === 'linear') {
     fields.innerHTML = `
       <div class="cfg-field">
-        <label>Chave de API Linear</label>
+        <label style="display:flex;justify-content:space-between;align-items:center"><span>Chave de API Linear</span>${linkCriar('https://linear.app/settings/api')}</label>
         <input type="password" autocomplete="off" class="cfg-input mono-in" id="integ-in-token" placeholder="${esc(phTok)}">
+        ${escoposHint('read, write (Issues e Projetos)')}
       </div>
     `;
   }
@@ -5979,6 +6002,13 @@ $('ativ-toggle').onclick = () => {
   p.classList.toggle('minimizado');
   $('ativ-seta').innerHTML = icone(p.classList.contains('minimizado') ? 'chevronUp' : 'chevronDown', 14);
 };
+$('btn-ativ-limpar')?.addEventListener('click', e => {
+  e.stopPropagation();
+  const p = projetoAtivo();
+  if (p) p.logs = [];
+  if ($('log')) $('log').innerHTML = '';
+  if ($('ativ-count-lbl')) $('ativ-count-lbl').textContent = '';
+});
 $('box-prec').onclick = () => {
   const pComRev = projetos.find(x => x.revisaoAtiva);
   if (pComRev) {
