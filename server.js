@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v0.8.0';
+const VERSAO = 'v0.9.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -60,18 +60,19 @@ const DIRETRIZES_SETOR = {
   prompt: 'Diretrizes Técnicas do Setor (Prompt & Escopo): Converta objetivos em especificações acionáveis listando arquivos impactados e critérios de aceite.'
 };
 
+const MOTORES_SISTEMA_BLOQUEADOS = new Set(['git', 'gh', 'node', 'code', 'cursor', 'zed']);
+
 const CATALOGO_CLIS = [
-  { id: 'claude', nome: 'Claude Code', comando: 'claude', categoria: 'agente-cli', presetArgs: ['-p', '--permission-mode', 'acceptEdits'], descricao: 'Anthropic Claude Code headless' },
-  { id: 'codex', nome: 'OpenAI Codex', comando: 'codex', categoria: 'agente-cli', presetArgs: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], descricao: 'OpenAI Codex CLI não-interativo' },
-  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
-  { id: 'aider', nome: 'Aider', comando: 'aider', categoria: 'agente-cli', presetArgs: ['--yes-always', '--no-pretty', '--message'], descricao: 'Aider pair programming CLI' },
-  { id: 'ollama', nome: 'Ollama', comando: 'ollama', categoria: 'runtime', presetArgs: ['list'], descricao: 'Runtime local de modelos abertos' },
-  { id: 'git', nome: 'Git', comando: 'git', categoria: 'scm', presetArgs: ['worktree', 'list'], descricao: 'Controle de versão e isolamento por worktrees' },
-  { id: 'gh', nome: 'GitHub CLI', comando: 'gh', categoria: 'scm', presetArgs: ['pr', 'status'], descricao: 'Automação de PRs e repositórios' },
-  { id: 'code', nome: 'VS Code', comando: 'code', categoria: 'editor', presetArgs: ['.'], descricao: 'Visual Studio Code CLI' },
-  { id: 'cursor', nome: 'Cursor', comando: 'cursor', categoria: 'editor', presetArgs: ['.'], descricao: 'Cursor AI Editor CLI' },
-  { id: 'zed', nome: 'Zed', comando: 'zed', categoria: 'editor', presetArgs: ['.'], descricao: 'Zed Editor de alta performance' },
-  { id: 'node', nome: 'Node.js', comando: 'node', categoria: 'runtime', presetArgs: ['--test'], descricao: 'Runtime JavaScript' }
+  { id: 'claude', nome: 'Claude Code', comando: 'claude', categoria: 'agente-cli', installCmd: 'npm i -g @anthropic-ai/claude-code', presetArgs: ['-p', '--permission-mode', 'acceptEdits'], descricao: 'Anthropic Claude Code headless' },
+  { id: 'codex', nome: 'OpenAI Codex', comando: 'codex', categoria: 'agente-cli', installCmd: 'npm i -g @openai/codex', presetArgs: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], descricao: 'OpenAI Codex CLI não-interativo' },
+  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', installCmd: 'npm i -g @google/gemini-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
+  { id: 'aider', nome: 'Aider', comando: 'aider', categoria: 'agente-cli', installCmd: 'pip install aider-chat', presetArgs: ['--yes-always', '--no-pretty', '--message'], descricao: 'Aider pair programming CLI' },
+  { id: 'ollama', nome: 'Ollama', comando: 'ollama', categoria: 'agente-cli', installCmd: 'brew install ollama', presetArgs: ['run', 'qwen2.5-coder:7b'], descricao: 'Runtime local de modelos abertos' },
+  { id: 'git', nome: 'Git', comando: 'git', categoria: 'sistema', presetArgs: [], descricao: 'Controle de versão e isolamento por worktrees' },
+  { id: 'gh', nome: 'GitHub CLI', comando: 'gh', categoria: 'sistema', presetArgs: [], descricao: 'Automação de PRs e repositórios' },
+  { id: 'node', nome: 'Node.js', comando: 'node', categoria: 'sistema', presetArgs: [], descricao: 'Runtime JavaScript local' },
+  { id: 'code', nome: 'VS Code', comando: 'code', categoria: 'sistema', presetArgs: [], descricao: 'Visual Studio Code CLI' },
+  { id: 'cursor', nome: 'Cursor', comando: 'cursor', categoria: 'sistema', presetArgs: [], descricao: 'Cursor AI Editor CLI' }
 ];
 
 // ============================================================================
@@ -385,6 +386,32 @@ function normalizarMcps(raw) {
   return out;
 }
 
+const DEFAULTS_SEGURANCA = {
+  restringirPastaProjeto: true,
+  bloquearDestrutivos: true,
+  padroesBloqueados: ['rm -rf /', 'rm -rf ~', 'git push --force', 'git push -f', 'drop database', 'drop table', 'mkfs', ':(){'],
+  aprovarComandosTerminal: false
+};
+function normalizarSeguranca(raw = {}) {
+  const m = { ...DEFAULTS_SEGURANCA, ...(raw && typeof raw === 'object' ? raw : {}) };
+  const padroes = Array.isArray(m.padroesBloqueados)
+    ? m.padroesBloqueados.map(s => String(s || '').trim()).filter(Boolean).slice(0, 40)
+    : [...DEFAULTS_SEGURANCA.padroesBloqueados];
+  return {
+    restringirPastaProjeto: m.restringirPastaProjeto !== false,
+    bloquearDestrutivos: m.bloquearDestrutivos !== false,
+    padroesBloqueados: padroes,
+    aprovarComandosTerminal: Boolean(m.aprovarComandosTerminal)
+  };
+}
+const seg = () => normalizarSeguranca(cfg.seguranca);
+
+function verificarComandoDestrutivo(textoCmd) {
+  if (!seg().bloquearDestrutivos) return '';
+  const low = String(textoCmd || '').toLowerCase();
+  return seg().padroesBloqueados.find(p => low.includes(p.toLowerCase())) || '';
+}
+
 const cmdsRapidos = () => Array.isArray(cfg.comandosRapidos) ? cfg.comandosRapidos : [];
 const skillsLista = () => (cfg.skills = normalizarSkills(cfg.skills));
 const mcpsLista = () => (cfg.mcps = normalizarMcps(cfg.mcps));
@@ -498,9 +525,14 @@ function carregarEstadoProjeto(rt) {
 }
 
 function sincronizarCidade() {
-  // 1. Contas globais da cidade
+  // 1. Contas globais da cidade (nunca permite git/gh/node como motor de IA)
   const idsContas = new Set();
   for (const c of (cfg.contas || [])) {
+    if (c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())) {
+      c.comando = 'codex';
+      c.args = [...DEFAULTS_PERFIS_CLI.codex.args];
+      c.modelo = 'codex-cli';
+    }
     idsContas.add(c.id);
     const ant = CONTAS[c.id];
     CONTAS[c.id] = { temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0, ...c, tokensUsados: ant ? ant.tokensUsados : 0 };
@@ -676,15 +708,39 @@ function expandirDirHome(p) {
   if (p.startsWith('$HOME/')) return path.join(HOME_DIR, p.slice(6));
   return p;
 }
+function listarBinsNvm() {
+  if (!HOME_DIR || process.platform === 'win32') return [];
+  const nvmDir = path.join(HOME_DIR, '.nvm', 'versions', 'node');
+  try {
+    if (!fs.existsSync(nvmDir)) return [];
+    return fs.readdirSync(nvmDir)
+      .sort().reverse()
+      .map(v => path.join(nvmDir, v, 'bin'))
+      .filter(d => fs.existsSync(d));
+  } catch { return []; }
+}
 function obterDiretoriosPath() {
   const extras = String(amb().extraPathCli || '').split(path.delimiter).map(s => expandirDirHome(s.trim())).filter(Boolean);
-  const fixos = [
-    '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin',
-    HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
-    HOME_DIR ? path.join(HOME_DIR, '.bun', 'bin') : '',
-    HOME_DIR ? path.join(HOME_DIR, '.cargo', 'bin') : '',
-    HOME_DIR ? path.join(HOME_DIR, '.npm-global', 'bin') : ''
-  ].filter(Boolean);
+  const ehWin = process.platform === 'win32';
+  const fixos = ehWin
+    ? [
+        process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '',
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.cargo', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.bun', 'bin') : ''
+      ].filter(Boolean)
+    : [
+        '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin',
+        HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.npm-global', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.volta', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.asdf', 'shims') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.bun', 'bin') : '',
+        HOME_DIR ? path.join(HOME_DIR, '.cargo', 'bin') : '',
+        ...listarBinsNvm()
+      ].filter(Boolean);
   const atuais = String(process.env.PATH || '').split(path.delimiter).map(s => s.trim()).filter(Boolean);
   return [...new Set([...extras, ...fixos, ...atuais])];
 }
@@ -693,6 +749,7 @@ const montarEnvCli = () => ({ ...process.env, PATH: obterDiretoriosPath().join(p
 function ehExecutavel(arq) {
   try {
     if (!arq || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) return false;
+    if (process.platform === 'win32') return true;
     fs.accessSync(arq, fs.constants.X_OK);
     return true;
   } catch { return false; }
@@ -702,9 +759,12 @@ function procurarBinarioNoSistema(comando) {
   if (!limpo) return '';
   if (path.isAbsolute(limpo)) return ehExecutavel(limpo) ? limpo : '';
   if (/[/\\]/.test(limpo)) return '';
+  const sufixos = process.platform === 'win32' ? ['', '.cmd', '.exe', '.bat'] : [''];
   for (const dir of obterDiretoriosPath()) {
-    const c = path.join(dir, limpo);
-    if (ehExecutavel(c)) return c;
+    for (const suf of sufixos) {
+      const c = path.join(dir, limpo + suf);
+      if (ehExecutavel(c)) return c;
+    }
   }
   return '';
 }
@@ -725,6 +785,7 @@ async function escanearClisSistema() {
     const instalado = Boolean(caminho);
     return {
       id: item.id, nome: item.nome, comando: cmdAlvo, categoria: item.categoria,
+      installCmd: item.installCmd || '',
       instalado, caminho, versao: instalado ? await extrairVersaoBinario(caminho) : '',
       presetArgs: Array.isArray(pf?.args) ? [...pf.args] : [...item.presetArgs],
       descricao: pf?.descricao || item.descricao
@@ -836,6 +897,7 @@ function serializarProjeto(rt) {
     comandoPosEntrega: rt.comandoPosEntrega || '',
     checkpointGit: rt.checkpointGit,
     gitInicializado: fs.existsSync(path.join(rt.WD, '.git')),
+    gitInfo: rt.gitInfo || { inicializado: fs.existsSync(path.join(rt.WD, '.git')), branch: '', alterados: [], commits: [] },
     worktrees: rt.worktreesCache || [],
     instrucoesDetectadas: listarInstrucoesProjeto(rt),
     artefatosRecentes: listarArtefatosProjeto(rt),
@@ -875,7 +937,8 @@ const snap = () => {
       sistema: sis(),
       comandosRapidos: cmdsRapidos(),
       skills: skillsLista(),
-      mcps: mcpsLista()
+      mcps: mcpsLista(),
+      seguranca: seg()
     },
     estatisticas,
     ipLan: obterIpLan(),
@@ -1081,6 +1144,11 @@ const ad = {
   cli(a, p, sig, ef, cwdAlvo) {
     return new Promise((ok, no) => {
       if (sig?.aborted) return no(sig.reason ?? new Cancelado());
+      if (MOTORES_SISTEMA_BLOQUEADOS.has(String(ef.comando || '').trim())) {
+        return no(new Error(`"${ef.comando}" é ferramenta de sistema e não pode ser usada como motor de IA`));
+      }
+      const bloq = verificarComandoDestrutivo(`${ef.comando} ${(ef.args || []).join(' ')}`);
+      if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (padrão: "${bloq}")`));
       const bin = procurarBinarioNoSistema(ef.comando) || ef.comando;
       const promptFull = ef.promptSistema ? `${ef.promptSistema}\n\n${p}` : p;
       const envCli = montarEnvCli();
@@ -1111,6 +1179,28 @@ const ad = {
 // ============================================================================
 
 const sh = (cwd, c, args) => new Promise(r => execFile(c, args, { cwd, shell: false, env: montarEnvCli() }, (e, o) => r(e ? '' : o)));
+
+async function atualizarGitInfoProjeto(rt) {
+  const init = fs.existsSync(path.join(rt.WD, '.git'));
+  if (!init) {
+    rt.gitInfo = { inicializado: false, branch: '', alterados: [], commits: [] };
+    return rt.gitInfo;
+  }
+  const branch = (await sh(rt.WD, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() || 'main';
+  const stRaw = await sh(rt.WD, 'git', ['status', '--short']);
+  const alterados = stRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 30);
+  const logRaw = await sh(rt.WD, 'git', ['log', '-n', '8', '--pretty=format:%h|%s|%cr']);
+  const commits = logRaw.split(/\r?\n/).filter(Boolean).map(l => {
+    const [hash, msg, tempo] = l.split('|');
+    return { hash: hash || '', msg: msg || '', tempo: tempo || '' };
+  });
+  rt.gitInfo = { inicializado: true, branch, alterados, commits };
+  return rt.gitInfo;
+}
+
+async function atualizarGitInfoCidade() {
+  await Promise.all([...PROJETOS.values()].map(rt => atualizarGitInfoProjeto(rt)));
+}
 
 async function rodaNoProjeto(rt, a, p, descCurta, parentSig) {
   const limEf = limiteEfetivo(a);
@@ -1543,7 +1633,13 @@ wss.on('connection', ws => {
         if (Array.isArray(nc.comandosRapidos)) cfg.comandosRapidos = nc.comandosRapidos.slice(0, 40);
         if (Array.isArray(nc.skills)) cfg.skills = normalizarSkills(nc.skills);
         if (Array.isArray(nc.mcps)) cfg.mcps = normalizarMcps(nc.mcps);
-        cfg.contas = nc.contas;
+        if (nc.seguranca && typeof nc.seguranca === 'object') cfg.seguranca = normalizarSeguranca(nc.seguranca);
+        cfg.contas = (nc.contas || []).map(c => {
+          if (c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())) {
+            return { ...c, comando: 'codex', args: [...DEFAULTS_PERFIS_CLI.codex.args] };
+          }
+          return c;
+        });
 
         if (nc.projetoEditadoId && Array.isArray(nc.agentes)) {
           const pAlvo = cfg.projetos.find(p => p.id === nc.projetoEditadoId);
@@ -1617,8 +1713,28 @@ wss.on('connection', ws => {
       const rt = localizarProjeto(d.projetoId);
       if (!rt) return;
       await sh(rt.WD, 'git', ['init']);
+      await atualizarGitInfoProjeto(rt);
       registrarAtividade(rt, `Repositório Git inicializado em ${rt.pasta}`, 'sistema', 'ok');
       snap();
+    } else if (d.t === 'atualizarGit') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      await atualizarGitInfoProjeto(rt);
+      snap();
+    } else if (d.t === 'reverterCheckpoint') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      const gi = await atualizarGitInfoProjeto(rt);
+      if (!gi.inicializado || gi.commits.length < 2) {
+        ws.send(JSON.stringify({ t: 'resultadoGit', ok: false, detalhe: 'É necessário ter ao menos 2 commits no repositório para reverter o último checkpoint.' }));
+        return;
+      }
+      const alvo = gi.commits[0];
+      await sh(rt.WD, 'git', ['reset', '--hard', 'HEAD~1']);
+      await atualizarGitInfoProjeto(rt);
+      registrarAtividade(rt, `Checkpoint ${alvo.hash} ("${alvo.msg}") revertido com segurança`, 'sistema', 'warn');
+      snap();
+      ws.send(JSON.stringify({ t: 'resultadoGit', ok: true, detalhe: `Checkpoint ${alvo.hash} revertido com sucesso.` }));
     } else if (d.t === 'resetarContadores') {
       Object.values(CONTAS).forEach(c => { c.tokensUsados = 0; });
       for (const rt of PROJETOS.values()) {
@@ -1670,5 +1786,5 @@ wss.on('connection', ws => {
   });
 });
 
-escanearClisSistema().then(() => snap());
+Promise.all([escanearClisSistema(), atualizarGitInfoCidade()]).then(() => snap());
 srv.listen(porta, '127.0.0.1', () => console.log(`MinkAyni City ${VERSAO} em http://127.0.0.1:${porta}`));

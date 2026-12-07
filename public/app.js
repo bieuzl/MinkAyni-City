@@ -445,8 +445,11 @@ function conecta() {
     } else if (m.t === 'arquivo') {
       $('arqs-path-head').textContent = m.caminho;
       $('arqs-conteudo').textContent = m.conteudo || '(arquivo vazio)';
-      $('cfg-viewer-path').textContent = m.caminho;
-      $('cfg-viewer-pre').textContent = m.conteudo || '(arquivo vazio)';
+      if ($('cfg-viewer-path')) $('cfg-viewer-path').textContent = m.caminho;
+      if ($('cfg-viewer-pre')) $('cfg-viewer-pre').textContent = m.conteudo || '(arquivo vazio)';
+      if ($('cfg-viewer-md')) $('cfg-viewer-md').innerHTML = renderizarMarkdownSeguro(m.conteudo || '(arquivo vazio)');
+    } else if (m.t === 'resultadoGit') {
+      atualizarIndicadorSave(m.detalhe || (m.ok ? 'Git atualizado' : 'Erro Git'), m.ok ? 'salvo' : 'erro');
     } else if (m.t === 'configSalva') {
       if (m.ok) {
         atualizarIndicadorSave('Salvo', 'salvo');
@@ -911,6 +914,7 @@ function inicializarRascunhoConfig() {
     comandosRapidos: structuredClone(configServidor.comandosRapidos || []),
     skills: structuredClone(configServidor.skills || []),
     mcps: structuredClone(configServidor.mcps || []),
+    seguranca: structuredClone(configServidor.seguranca || { restringirPastaProjeto: true, bloquearDestrutivos: true, padroesBloqueados: ['rm -rf /', 'git push --force', 'drop database'], aprovarComandosTerminal: false }),
     contas: Object.values(contas).map(({ tokensUsados, chaveDefinida, ...c }) => structuredClone(c)),
     agentes: (p?.agentes || []).map(a => ({
       id: a.id,
@@ -1097,6 +1101,8 @@ function renderizarTudoConfig() {
   renderizarBibliotecaSkills();
   renderizarSkillsDetectadas();
   renderizarMcps();
+  renderizarPipelineOrquestracao();
+  renderizarSegurancaPadroes();
   renderizarArtefatosPills();
   renderizarGitStatusEWorktrees();
   renderizarComandosRapidosConfig();
@@ -1127,9 +1133,11 @@ function preencherCamposFixos() {
   $('sim-carros').checked = s.mostrarCarros !== false;
   $('sim-vel').value = s.velocidadeBonecos ?? 1;
   $('sim-vol').value = s.volumeSom ?? 50;
-  $('sim-dmin').value = s.demoMinMs ?? 1500;
-  $('sim-dmax').value = s.demoMaxMs ?? 2700;
-  $('sim-dtok').value = s.demoTokensBase ?? 180;
+
+  const sg = rascunho.seguranca || {};
+  if ($('seg-restringir-pasta')) $('seg-restringir-pasta').checked = sg.restringirPastaProjeto !== false;
+  if ($('seg-bloquear-destr')) $('seg-bloquear-destr').checked = sg.bloquearDestrutivos !== false;
+  if ($('seg-aprovar-term')) $('seg-aprovar-term').checked = Boolean(sg.aprovarComandosTerminal);
 
   $('ws-pasta').value = rascunho.pasta || './projeto';
   $('ws-pasta-desc').textContent = `Edifício selecionado (${projetoAtivo()?.nome || ''}): ${rascunho.pasta}`;
@@ -1151,8 +1159,6 @@ function preencherCamposFixos() {
   $('orq-cooldown-padrao').value = Number(o.cooldownMinPadrao ?? 5);
   $('orq-auto-429').checked = o.descansoAutoRateLimit !== false;
   sincronizarUiRitmoGlobal();
-  $('orq-cansado').value = o.limiarCansado ?? 50;
-  $('orq-exausto').value = o.limiarExausto ?? 20;
 
   $('flx-agentesmd').checked = fl.injetarAgentesMd !== false;
   $('flx-skillssetor').checked = fl.injetarSkillsSetor !== false;
@@ -1200,9 +1206,11 @@ function coletarCamposFixosNoRascunho() {
   s.mostrarCarros = $('sim-carros').checked;
   s.velocidadeBonecos = Number($('sim-vel').value) || 1;
   s.volumeSom = Number($('sim-vol').value);
-  s.demoMinMs = Number($('sim-dmin').value) || 1500;
-  s.demoMaxMs = Number($('sim-dmax').value) || 2700;
-  s.demoTokensBase = Number($('sim-dtok').value) || 180;
+
+  const sg = (rascunho.seguranca ||= {});
+  if ($('seg-restringir-pasta')) sg.restringirPastaProjeto = $('seg-restringir-pasta').checked;
+  if ($('seg-bloquear-destr')) sg.bloquearDestrutivos = $('seg-bloquear-destr').checked;
+  if ($('seg-aprovar-term')) sg.aprovarComandosTerminal = $('seg-aprovar-term').checked;
 
   rascunho.pasta = $('ws-pasta').value.trim() || './projeto';
   rascunho.permitirEscritaApi = $('ws-escrita').checked;
@@ -1222,8 +1230,6 @@ function coletarCamposFixosNoRascunho() {
   o.tetoTokensPadrao = Math.max(0, Number($('orq-teto-padrao')?.value) || 0);
   o.cooldownMinPadrao = Math.max(1, Number($('orq-cooldown-padrao')?.value) || 5);
   o.descansoAutoRateLimit = $('orq-auto-429')?.checked !== false;
-  o.limiarCansado = Number($('orq-cansado').value) || 50;
-  o.limiarExausto = Number($('orq-exausto').value) || 20;
 
   fl.injetarAgentesMd = $('flx-agentesmd').checked;
   fl.injetarSkillsSetor = $('flx-skillssetor').checked;
@@ -1249,7 +1255,8 @@ function coletarCamposFixosNoRascunho() {
   'conf-parar', 'conf-descartar', 'conf-limpar', 'conf-excluir', 'conf-reset',
   'sim-plaquetas', 'sim-baloes', 'sim-carros', 'sim-vel', 'sim-vol', 'sim-dmin', 'sim-dmax', 'sim-dtok',
   'ws-pasta', 'ws-escrita', 'ws-git', 'ws-prefixo',
-  'orq-prompter', 'orq-revisao', 'orq-qa', 'orq-fallback', 'orq-ctxarqs', 'orq-ctxkb', 'orq-bfestado', 'orq-bfgit', 'orq-commits', 'orq-timeout', 'orq-teto-padrao', 'orq-cooldown-padrao', 'orq-auto-429', 'orq-cansado', 'orq-exausto',
+  'orq-prompter', 'orq-revisao', 'orq-qa', 'orq-fallback', 'orq-ctxarqs', 'orq-ctxkb', 'orq-bfestado', 'orq-bfgit', 'orq-commits', 'orq-timeout', 'orq-teto-padrao', 'orq-cooldown-padrao', 'orq-auto-429',
+  'seg-restringir-pasta', 'seg-bloquear-destr', 'seg-aprovar-term',
   'flx-agentesmd', 'flx-skillssetor', 'flx-artefatos', 'flx-verif', 'flx-cmdpos',
   'ntf-ativas', 'ntf-concluir', 'ntf-aprovacao', 'ntf-bastao', 'ntf-som',
   'apr-fonte-log', 'apr-sb-uso', 'apr-sb-manter', 'apr-sb-clis', 'apr-sb-recursos',
@@ -1298,71 +1305,85 @@ $('orq-cooldown-presets')?.addEventListener('click', e => {
 });
 
 function renderizarClisDetectadas() {
-  const grp = $('cli-detectadas-group');
-  if (!grp) return;
-  grp.innerHTML = '';
-  const instalados = clisDetectadas.filter(c => c.instalado);
-  const disponiveis = clisDetectadas.filter(c => !c.instalado);
+  const grpIa = $('cli-ia-group'), grpSys = $('cli-sys-group');
+  if (!grpIa || !grpSys) return;
+  grpIa.innerHTML = '';
+  grpSys.innerHTML = '';
+
+  const clisIa = clisDetectadas.filter(c => c.categoria === 'agente-cli');
+  const clisSys = clisDetectadas.filter(c => c.categoria !== 'agente-cli');
   const cmdContaA = contas.A?.adapter === 'cli' ? contas.A?.comando : '';
 
-  const renderGrupo = (titulo, lista, ehInst) => {
-    const hdr = document.createElement('div');
-    hdr.className = 'term-sess-head';
-    hdr.innerHTML = `
-      <span><b style="color:var(--cfg-tx)">${esc(titulo)}</b> <span class="cli-count-pill">${lista.length} ${ehInst ? 'detectado(s)' : 'disponível(is)'}</span></span>
-      ${ehInst ? `<button class="sb-btn" type="button" data-cli-refresh>${icone('refresh', 12)} Atualizar</button>` : ''}
-    `;
-    const bRef = hdr.querySelector('[data-cli-refresh]');
-    if (bRef) bRef.onclick = () => enviar({ t: 'escanearClis' });
-    grp.append(hdr);
-
-    if (!lista.length) {
-      const emp = document.createElement('div');
-      emp.className = 'cfg-row';
-      emp.innerHTML = `<div class="cfg-row-desc">${ehInst ? 'Nenhuma CLI instalada detectada no PATH.' : 'Todas as CLIs do catálogo já estão instaladas.'}</div>`;
-      grp.append(emp);
-      return;
-    }
-
-    for (const item of lista) {
-      const r = document.createElement('div');
-      r.className = 'cfg-row';
-      const argsTxt = Array.isArray(item.presetArgs) && item.presetArgs.length ? ' ' + item.presetArgs.join(' ') : '';
-      const ehPadrao = Boolean(cmdContaA && cmdContaA === item.comando);
-      r.innerHTML = `
-        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
-          <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(255,255,255,0.08);display:grid;place-items:center;color:${ehInst ? '#f4f4f5' : '#6e6e75'};flex-shrink:0">${icone('terminal', 14)}</span>
-          <div style="min-width:0">
-            <div class="cfg-row-title">
-              <span>${esc(item.nome)}</span>
-              ${ehPadrao ? '<span class="cli-padrao-tag">Padrão</span>' : ''}
-            </div>
-            <div class="cfg-row-desc mono" style="font-size:11px">${esc(item.comando + argsTxt)}${item.versao ? ' · ' + esc(item.versao) : ''}</div>
+  for (const item of clisIa) {
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    const ehPadrao = Boolean(cmdContaA && cmdContaA === item.comando);
+    const sub = item.instalado
+      ? `${item.caminho}${item.versao ? ' · ' + item.versao : ''}`
+      : (item.installCmd ? `Não encontrado no PATH · Instale com: ${item.installCmd}` : 'Não encontrado no PATH');
+    r.innerHTML = `
+      <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
+        <span style="width:28px;height:28px;border-radius:7px;background:#19191d;border:1px solid rgba(255,255,255,0.08);display:grid;place-items:center;color:${item.instalado ? '#34d399' : '#6e6e75'};flex-shrink:0">${icone('terminal', 14)}</span>
+        <div style="min-width:0">
+          <div class="cfg-row-title">
+            <span>${esc(item.nome)}</span>
+            <span class="st-tag ${item.instalado ? 'ok' : ''}">${item.instalado ? 'Instalado' : 'Ausente'}</span>
+            ${ehPadrao ? '<span class="cli-padrao-tag">Em uso na Conta A</span>' : ''}
           </div>
+          <div class="cfg-row-desc mono" style="font-size:11px">${esc(sub)}</div>
         </div>
-        <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:8px">
-          <div class="cli-mode-pill" aria-hidden="true"><span>Chat</span><span class="ativo">CLI</span></div>
-          ${ehInst ? `<button class="cfg-btn" type="button" data-cli-usar="${esc(item.comando)}" style="padding:4px 9px;font-size:11.5px">${ehPadrao ? 'Ativo' : 'Usar'}</button>` : '<span class="badge-beta">Ausente</span>'}
-          <label class="pill-switch"><input type="checkbox" ${ehInst ? 'checked' : ''} disabled><i></i></label>
-          <span style="color:var(--cfg-muted)">${icone('chevronRight', 13)}</span>
-        </div>
-      `;
-      const bUsar = r.querySelector('[data-cli-usar]');
-      if (bUsar) bUsar.onclick = () => {
-        if (!rascunho?.contas?.length) return;
+      </div>
+      <div class="cfg-row-ctrl" style="display:flex;align-items:center;gap:6px">
+        ${item.instalado
+          ? `<button class="cfg-btn" type="button" data-cli-usar="${esc(item.comando)}" style="padding:4px 9px;font-size:11.5px">${ehPadrao ? 'Ativo' : 'Usar na Conta A'}</button>`
+          : (item.installCmd ? `<button class="cfg-btn" type="button" data-cli-copiar="${esc(item.installCmd)}" style="padding:4px 9px;font-size:11.5px">${icone('copy', 12)} Copiar instalação</button>` : '')}
+      </div>
+    `;
+    const bUsar = r.querySelector('[data-cli-usar]');
+    if (bUsar) bUsar.onclick = () => {
+      if (!rascunho?.contas?.length) return;
+      if (item.id === 'ollama') {
+        rascunho.contas[0].adapter = 'ollama';
+        rascunho.contas[0].modelo = 'qwen2.5-coder:7b';
+        rascunho.contas[0].url = 'http://localhost:11434';
+      } else {
         rascunho.contas[0].adapter = 'cli';
         rascunho.contas[0].comando = item.comando;
         rascunho.contas[0].args = Array.isArray(item.presetArgs) ? [...item.presetArgs] : ['-p'];
-        renderizarConfigContas();
-        renderizarClisDetectadas();
-        marcarAlteracaoConfig();
-      };
-      grp.append(r);
-    }
-  };
+        rascunho.contas[0].modelo = `${item.comando}-cli`;
+      }
+      renderizarConfigContas();
+      renderizarClisDetectadas();
+      marcarAlteracaoConfig();
+    };
+    const bCop = r.querySelector('[data-cli-copiar]');
+    if (bCop) bCop.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(bCop.dataset.cliCopiar);
+        bCop.innerHTML = `${icone('check', 12)} Copiado`;
+        setTimeout(() => { bCop.innerHTML = `${icone('copy', 12)} Copiar instalação`; }, 1500);
+      } catch {}
+    };
+    grpIa.append(r);
+  }
 
-  renderGrupo('Instalado', instalados, true);
-  renderGrupo('Disponível para instalar', disponiveis, false);
+  for (const item of clisSys) {
+    const r = document.createElement('div');
+    r.className = 'cfg-row';
+    r.innerHTML = `
+      <div class="cfg-row-info">
+        <div class="cfg-row-title">
+          <span>${esc(item.nome)}</span>
+          <code class="mono" style="font-size:11px;color:var(--cfg-muted)">${esc(item.comando)}</code>
+        </div>
+        <div class="cfg-row-desc mono" style="font-size:11px">${esc(item.instalado ? `${item.caminho}${item.versao ? ' · ' + item.versao : ''}` : 'Não detectado no PATH')}</div>
+      </div>
+      <div class="cfg-row-ctrl">
+        <span class="st-tag ${item.instalado ? 'ok' : ''}">${item.instalado ? 'Disponível' : 'Ausente'}</span>
+      </div>
+    `;
+    grpSys.append(r);
+  }
 }
 
 function renderizarPerfisCli() {
@@ -1421,32 +1442,47 @@ $('sb-btn-refresh').onclick = () => enviar({ t: 'escanearClis' });
 $('btn-abrir-editor')?.addEventListener('click', () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: $('amb-editor').value }));
 $('sb-btn-term').onclick = () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: 'terminal' });
 
+let contaExpandidaId = '';
+
 function renderizarConfigContas() {
   const cont = $('cfg-lista-contas');
+  if (!cont || !rascunho) return;
+  if ($('cli-contas-qtd')) $('cli-contas-qtd').textContent = String(rascunho.contas.length);
   cont.innerHTML = '';
+  const todosAgCidade = projetos.flatMap(p => p.agentes || []);
+
   rascunho.contas.forEach((c, idx) => {
     const grp = document.createElement('div');
     grp.className = 'cfg-group';
-    grp.style.marginBottom = '14px';
-    const argsStr = Array.isArray(c.args) ? c.args.join(' ') : '-p';
-    const chaveVivo = contas[c.id]?.chaveDefinida;
+    grp.style.marginBottom = '10px';
+    const argsStr = Array.isArray(c.args) ? c.args.join(' ') : '';
+    const aberta = contaExpandidaId === c.id;
+    const ehCli = c.adapter === 'cli';
+    const ehApi = c.adapter === 'gemini' || c.adapter === 'openai';
+    const ehOllama = c.adapter === 'ollama';
+    const emUso = todosAgCidade.filter(a => a.conta === c.id).length;
 
     grp.innerHTML = `
       <div class="cfg-row">
-        <div class="cfg-row-info">
-          <div class="cfg-row-title">
-            <span class="badge-conta" style="background:${esc(c.cor || '#e07a38')}">${esc(c.id)}</span>
-            <span>${esc(c.nome)}</span>
-            <span class="st-tag ${chaveVivo ? 'ok' : ''}">${chaveVivo ? 'Variável presente' : 'Sem chave no ambiente'}</span>
+        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
+          <span class="badge-conta" style="background:${esc(c.cor || '#e07a38')}">${esc(c.id)}</span>
+          <div style="min-width:0">
+            <div class="cfg-row-title">
+              <span>${esc(c.nome)}</span>
+              <span class="badge-beta">${esc((c.adapter || 'demo').toUpperCase())}</span>
+              <span style="font-size:11px;color:var(--cfg-muted)">${emUso} agente(s)</span>
+            </div>
+            <div class="cfg-row-desc mono" data-teste-res="${esc(c.id)}">${esc(ehCli ? `${c.comando || 'codex'} ${argsStr}` : (c.modelo || 'padrao'))}</div>
           </div>
-          <div class="cfg-row-desc" data-teste-res="${esc(c.id)}">Adaptador: ${(c.adapter || 'demo').toUpperCase()} · ${esc(c.modelo || '')}</div>
         </div>
-        <div class="cfg-row-ctrl">
-          <button class="cfg-btn" type="button" data-act="testar">${icone('plug', 13)} Testar conexão</button>
-          ${rascunho.contas.length > 1 ? `<button class="cfg-btn cfg-btn-danger" type="button" data-act="remover">${icone('trash', 13)}</button>` : ''}
+        <div class="cfg-row-ctrl" style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="cfg-btn" type="button" data-act="testar" style="padding:4px 9px;font-size:11.5px">${icone('plug', 12)} Testar</button>
+          <button class="cfg-btn" type="button" data-act="toggle" style="padding:4px 9px;font-size:11.5px">${aberta ? 'Fechar' : 'Configurar'}</button>
+          ${rascunho.contas.length > 1 ? `<button class="cfg-btn ghost-danger" type="button" data-act="remover" ${emUso > 0 ? 'disabled title="Reatribua os agentes desta conta antes de remover"' : 'title="Remover conta"'} style="padding:4px 8px">${icone('trash', 12)}</button>` : ''}
         </div>
       </div>
-      <div class="cfg-row stack">
+      ${aberta ? `
+      <div class="cfg-row stack" style="background:#0c0c0e">
         <div class="cfg-grid-4">
           <div class="cfg-field"><label>Sigla</label><input class="cfg-input mono-in" data-k="id" maxlength="2" value="${esc(c.id)}"></div>
           <div class="cfg-field"><label>Nome</label><input class="cfg-input" data-k="nome" value="${esc(c.nome || '')}"></div>
@@ -1454,58 +1490,70 @@ function renderizarConfigContas() {
           <div class="cfg-field">
             <label>Adaptador</label>
             <select class="cfg-select" data-k="adapter">
-              <option value="demo" ${c.adapter === 'demo' ? 'selected' : ''}>demo (Simulado)</option>
-              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>cli (Binário no Terminal)</option>
-              <option value="gemini" ${c.adapter === 'gemini' ? 'selected' : ''}>gemini (Google Gemini API)</option>
-              <option value="openai" ${c.adapter === 'openai' ? 'selected' : ''}>openai (OpenAI / OpenRouter / Groq)</option>
-              <option value="ollama" ${c.adapter === 'ollama' ? 'selected' : ''}>ollama (Modelo Local HTTP)</option>
+              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>CLI Local (Terminal)</option>
+              <option value="gemini" ${c.adapter === 'gemini' ? 'selected' : ''}>API HTTP · Google Gemini</option>
+              <option value="openai" ${c.adapter === 'openai' ? 'selected' : ''}>API HTTP · OpenAI / OpenRouter</option>
+              <option value="ollama" ${c.adapter === 'ollama' ? 'selected' : ''}>Ollama Local</option>
+              <option value="demo" ${c.adapter === 'demo' ? 'selected' : ''}>Demo (Simulado)</option>
             </select>
           </div>
         </div>
-        <div class="cfg-grid-4">
+        <div class="cfg-grid-3">
           <div class="cfg-field"><label>Modelo</label><input class="cfg-input mono-in" data-k="modelo" value="${esc(c.modelo || '')}"></div>
-          <div class="cfg-field"><label>Variável da API Key</label><input class="cfg-input mono-in" data-k="chaveEnv" value="${esc(c.chaveEnv || '')}"></div>
-          <div class="cfg-field"><label>Base URL</label><input class="cfg-input mono-in" data-k="url" value="${esc(c.url || '')}"></div>
-          <div class="cfg-field"><label>Teto de tokens</label><input type="number" class="cfg-input mono-in" min="0" step="1000" data-k="orcamentoTokens" value="${Number(c.orcamentoTokens || 0)}"></div>
-        </div>
-        <div class="cfg-grid-4">
-          <div class="cfg-field"><label>Executável CLI</label><input class="cfg-input mono-in" data-k="comando" value="${esc(c.comando || 'gemini')}"></div>
-          <div class="cfg-field"><label>Flags CLI</label><input class="cfg-input mono-in" data-k="args" value="${esc(argsStr)}"></div>
           <div class="cfg-field"><label>Temperatura</label><input type="number" class="cfg-input mono-in" step="0.1" min="0" max="1.5" data-k="temperatura" value="${Number(c.temperatura ?? 0.3)}"></div>
           <div class="cfg-field"><label>Max Output Tokens</label><input type="number" class="cfg-input mono-in" step="256" min="256" max="65536" data-k="maxTokens" value="${Number(c.maxTokens ?? 8192)}"></div>
         </div>
-      </div>
+        ${ehCli ? `
+        <div class="ag-grid-2">
+          <div class="cfg-field">
+            <label>Executável CLI de IA</label>
+            <select class="cfg-select mono-in" data-k="comando">
+              ${['claude', 'codex', 'gemini', 'aider'].map(bin => `<option value="${bin}" ${c.comando === bin ? 'selected' : ''}>${bin}</option>`).join('')}
+            </select>
+          </div>
+          <div class="cfg-field"><label>Flags não-interativas</label><input class="cfg-input mono-in" data-k="args" value="${esc(argsStr)}"></div>
+        </div>` : ''}
+        ${(ehApi || ehOllama) ? `
+        <div class="ag-grid-2">
+          ${ehApi ? `<div class="cfg-field"><label>Variável da API Key (env)</label><input class="cfg-input mono-in" data-k="chaveEnv" value="${esc(c.chaveEnv || '')}"></div>` : '<div></div>'}
+          <div class="cfg-field"><label>Base URL</label><input class="cfg-input mono-in" data-k="url" value="${esc(c.url || '')}"></div>
+        </div>` : ''}
+      </div>` : ''}
     `;
 
+    grp.querySelector('[data-act="toggle"]').onclick = () => {
+      contaExpandidaId = aberta ? '' : c.id;
+      renderizarConfigContas();
+    };
+    grp.querySelector('[data-act="testar"]').onclick = () => {
+      const sp = grp.querySelector(`[data-teste-res="${c.id}"]`);
+      if (sp) sp.textContent = 'Testando conexão real…';
+      enviar({ t: 'testarConta', conta: c });
+    };
     grp.querySelectorAll('[data-k]').forEach(inp => {
       inp.onchange = () => {
         const k = inp.dataset.k;
         if (k === 'args') c.args = inp.value.trim() ? inp.value.trim().split(/\s+/) : [];
         else if (['orcamentoTokens', 'temperatura', 'maxTokens'].includes(k)) c[k] = Number(inp.value);
         else c[k] = inp.value;
+        if (k === 'id') contaExpandidaId = c.id;
         c.subtitulo = `${c.nome} · ${(c.adapter || 'demo').toUpperCase()} (${c.modelo})`;
         renderizarConfigContas();
         renderizarConfigAgentes();
-        renderizarPerfisCli();
         marcarAlteracaoConfig();
       };
     });
-    grp.querySelector('[data-act="testar"]').onclick = () => {
-      const sp = grp.querySelector(`[data-teste-res="${c.id}"]`);
-      if (sp) sp.textContent = 'Testando conexão…';
-      enviar({ t: 'testarConta', conta: c });
-    };
     const btnRem = grp.querySelector('[data-act="remover"]');
-    if (btnRem) btnRem.onclick = async () => {
+    if (btnRem && emUso === 0) btnRem.onclick = async () => {
       if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
         if (!(await pedirConfirmacao('Remover conta', `Deseja remover ${c.nome}?`))) return;
       }
       rascunho.contas.splice(idx, 1);
+      if (contaExpandidaId === c.id) contaExpandidaId = '';
       renderizarConfigContas(); renderizarConfigAgentes(); marcarAlteracaoConfig();
     };
     cont.append(grp);
   });
-  renderizarContasAtivasNoCli();
 }
 
 const CORES_CONTAS_IA = ['#06b6d4', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#ec4899', '#eab308', '#ef4444'];
@@ -2720,28 +2768,88 @@ function abrirModalSkillsDoAgente(a) {
   $('modal-ag-skills').style.display = 'grid';
 }
 
+function renderizarPipelineOrquestracao() {
+  const bar = $('orq-pipeline-diagram');
+  if (!bar || !rascunho) return;
+  const o = rascunho.orquestracao || {}, fl = rascunho.fluxos || {};
+  const etapas = [
+    { nome: 'Prompt', ativa: o.usarPrompter !== false },
+    { nome: 'Aprovação', ativa: o.revisaoPadrao !== false },
+    { nome: 'Codificação', ativa: true },
+    { nome: 'QA', ativa: o.usarQA !== false },
+    { nome: 'Validação', ativa: Boolean(fl.verificacaoPosEntrega) }
+  ];
+  bar.innerHTML = etapas.map((et, i) =>
+    `${i > 0 ? '<span class="orq-pipe-arrow">→</span>' : ''}<span class="orq-pipe-step ${et.ativa ? '' : 'off'}"><i class="ag-chip-dot" style="background:${et.ativa ? '#34d399' : '#52525b'}"></i>${et.nome}</span>`
+  ).join('');
+}
+
+['orq-prompter', 'orq-revisao', 'orq-qa', 'flx-verif'].forEach(id => {
+  $(id)?.addEventListener('change', () => { coletarCamposFixosNoRascunho(); renderizarPipelineOrquestracao(); });
+});
+
 function renderizarRegrasRoteamento() {
   const grp = $('orq-regras-lista');
+  if (!grp || !rascunho) return;
   grp.innerHTML = '';
+  const modoRegex = Boolean($('orq-modo-regex')?.checked);
   const regras = rascunho.orquestracao.regrasRoteamento || (rascunho.orquestracao.regrasRoteamento = []);
+  const nomesSala = { frontend: 'Frontend / UI', dados: 'Dados / API', devops: 'Infra / Sec', entrega: 'Releases', core: 'Engenharia Core' };
   const todasSalas = ['frontend', 'dados', 'devops', 'entrega', 'core'];
+
   regras.forEach((reg, idx) => {
     const r = document.createElement('div');
     r.className = 'cfg-row';
-    const opts = todasSalas.map(sid => `<option value="${sid}" ${reg.sala === sid ? 'selected' : ''}>${sid}</option>`).join('');
-    r.innerHTML = `
-      <div style="display:flex;gap:10px;flex:1;align-items:center;flex-wrap:wrap">
-        <select class="cfg-select" data-rk="sala" style="width:170px">${opts}</select>
-        <input class="cfg-input mono-in" data-rk="palavras" style="flex:1;min-width:180px" value="${esc(reg.palavras || '')}">
-      </div>
-      <div class="cfg-row-ctrl"><button class="cfg-btn cfg-btn-danger" type="button">${icone('trash', 13)}</button></div>
-    `;
+    const opts = todasSalas.map(sid => `<option value="${sid}" ${reg.sala === sid ? 'selected' : ''}>${nomesSala[sid] || sid}</option>`).join('');
+
+    if (modoRegex) {
+      r.innerHTML = `
+        <div style="display:flex;gap:10px;flex:1;align-items:center;flex-wrap:wrap">
+          <select class="cfg-select" data-rk="sala" style="width:165px">${opts}</select>
+          <input class="cfg-input mono-in" data-rk="palavras" style="flex:1;min-width:180px" value="${esc(reg.palavras || '')}">
+        </div>
+        <div class="cfg-row-ctrl"><button class="cfg-btn ghost-danger" type="button" data-del-regra>${icone('trash', 13)}</button></div>
+      `;
+      r.querySelector('[data-rk="palavras"]').onchange = e => { reg.palavras = e.target.value; marcarAlteracaoConfig(); };
+    } else {
+      const chips = String(reg.palavras || '').split('|').map(s => s.trim()).filter(Boolean);
+      r.innerHTML = `
+        <div style="display:flex;gap:10px;flex:1;align-items:center;flex-wrap:wrap">
+          <select class="cfg-select" data-rk="sala" style="width:165px">${opts}</select>
+          <div class="kw-chips-box" data-kw-box>
+            ${chips.map((kw, ki) => `<span class="skill-chip" style="padding:2px 7px;font-size:11px"><span>${esc(kw)}</span><button type="button" data-rm-kw="${ki}">${icone('close', 10)}</button></span>`).join('')}
+            <input type="text" data-add-kw placeholder="+ palavra-chave (Enter)">
+          </div>
+        </div>
+        <div class="cfg-row-ctrl"><button class="cfg-btn ghost-danger" type="button" data-del-regra>${icone('trash', 13)}</button></div>
+      `;
+      r.querySelectorAll('[data-rm-kw]').forEach(btn => {
+        btn.onclick = () => {
+          chips.splice(Number(btn.dataset.rmKw), 1);
+          reg.palavras = chips.join('|');
+          renderizarRegrasRoteamento();
+          marcarAlteracaoConfig();
+        };
+      });
+      const inpKw = r.querySelector('[data-add-kw]');
+      inpKw.onkeydown = e => {
+        if (e.key !== 'Enter' && e.key !== ',') return;
+        e.preventDefault();
+        const v = inpKw.value.trim().replace(/[|,]/g, '');
+        if (!v) return;
+        if (!chips.includes(v)) chips.push(v);
+        reg.palavras = chips.join('|');
+        renderizarRegrasRoteamento();
+        marcarAlteracaoConfig();
+      };
+    }
+
     r.querySelector('[data-rk="sala"]').onchange = e => { reg.sala = e.target.value; marcarAlteracaoConfig(); };
-    r.querySelector('[data-rk="palavras"]').onchange = e => { reg.palavras = e.target.value; marcarAlteracaoConfig(); };
-    r.querySelector('button').onclick = () => { regras.splice(idx, 1); renderizarRegrasRoteamento(); marcarAlteracaoConfig(); };
+    r.querySelector('[data-del-regra]').onclick = () => { regras.splice(idx, 1); renderizarRegrasRoteamento(); marcarAlteracaoConfig(); };
     grp.append(r);
   });
 }
+$('orq-modo-regex')?.addEventListener('change', renderizarRegrasRoteamento);
 $('btn-nova-regra').onclick = () => {
   (rascunho.orquestracao.regrasRoteamento ||= []).push({ sala: 'core', palavras: 'algoritmo|servico' });
   renderizarRegrasRoteamento(); marcarAlteracaoConfig();
@@ -2774,42 +2882,205 @@ function renderizarSkillsDetectadas() {
 }
 $('btn-criar-agentesmd').onclick = () => enviar({ t: 'criarAgentesMd', projetoId: projetoAtivoId });
 
-function renderizarArtefatosPills() {
+function renderizarMarkdownSeguro(md) {
+  let s = esc(String(md || ''));
+  // Blocos de código cercados ```
+  s = s.replace(/```[\w-]*\n([\s\S]*?)```/g, (_, code) => `<pre><code>${code}</code></pre>`);
+  // Inline code
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  // Headings
+  s = s.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+  s = s.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+  s = s.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+  // Bold
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  // Lists & paragraphs
+  const linhas = s.split('\n');
+  let out = '', emLista = false;
+  for (const l of linhas) {
+    if (/^\s*[-*] /.test(l)) {
+      if (!emLista) { out += '<ul>'; emLista = true; }
+      out += `<li>${l.replace(/^\s*[-*] /, '')}</li>`;
+    } else {
+      if (emLista) { out += '</ul>'; emLista = false; }
+      if (/^<(h[1-3]|pre)/.test(l) || !l.trim()) out += l + '\n';
+      else out += `<p>${l}</p>`;
+    }
+  }
+  if (emLista) out += '</ul>';
+  return out || '<p style="color:var(--cfg-muted)">(vazio)</p>';
+}
+
+let entregaSelChave = '';
+
+function renderizarArtefatosPills(itensBusca = null) {
   const cont = $('cfg-artefatos-pills');
   if (!cont) return;
   cont.innerHTML = '';
+  const q = ($('inp-busca-sessoes')?.value || '').toLowerCase().trim();
   const p = projetoAtivo();
-  const arqs = p?.arquivos || [], arts = p?.artefatosRecentes || [];
-  if (!arts.length && !arqs.length) {
-    cont.innerHTML = `<span style="color:var(--cfg-sub);font-size:12px">Nenhum arquivo ou artefato em ${esc(p?.nome || 'projeto')} ainda.</span>`;
+
+  const lista = [];
+  if (Array.isArray(itensBusca)) {
+    for (const r of itensBusca) {
+      lista.push({
+        chave: `${r.origem}:${r.projetoId}:${r.titulo}`,
+        tipo: r.origem,
+        titulo: r.titulo,
+        sub: `${r.projetoNome} · ${r.trecho}`,
+        onClick: () => {
+          if (r.origem === 'Artefato') enviar({ t: 'lerArtefato', projetoId: r.projetoId, nome: r.titulo });
+          else {
+            if ($('cfg-viewer-path')) $('cfg-viewer-path').textContent = `${r.projetoNome} · ${r.titulo}`;
+            if ($('cfg-viewer-md')) $('cfg-viewer-md').innerHTML = renderizarMarkdownSeguro(`### ${r.titulo}\n\n${r.trecho}`);
+          }
+        }
+      });
+    }
+  } else {
+    (p?.artefatosRecentes || []).forEach(art => {
+      if (q && !art.nome.toLowerCase().includes(q)) return;
+      lista.push({
+        chave: `art:${art.nome}`,
+        tipo: 'Artefato',
+        titulo: art.nome,
+        sub: `${p?.nome || ''} · entrega salva`,
+        onClick: () => enviar({ t: 'lerArtefato', projetoId: projetoAtivoId, nome: art.nome })
+      });
+    });
+    (p?.arquivos || []).forEach(arq => {
+      if (q && !arq.toLowerCase().includes(q)) return;
+      lista.push({
+        chave: `arq:${arq}`,
+        tipo: 'Arquivo',
+        titulo: arq,
+        sub: `${p?.pasta || ''}`,
+        onClick: () => enviar({ t: 'lerArquivo', projetoId: projetoAtivoId, caminho: arq })
+      });
+    });
+    (p?.logs || []).slice(-15).reverse().forEach((l, li) => {
+      if (q && !`${l.nome} ${l.msg}`.toLowerCase().includes(q)) return;
+      lista.push({
+        chave: `log:${li}:${l.h}`,
+        tipo: 'Log',
+        titulo: `${l.nome || 'Sistema'} · ${l.h || ''}`,
+        sub: l.msg || '',
+        onClick: () => {
+          if ($('cfg-viewer-path')) $('cfg-viewer-path').textContent = `${p?.nome || ''} · Log ${l.h || ''}`;
+          if ($('cfg-viewer-md')) $('cfg-viewer-md').innerHTML = renderizarMarkdownSeguro(`### ${l.nome || 'Sistema'} (${l.salaNome || 'Cidade'})\n\n${l.msg || ''}`);
+        }
+      });
+    });
+  }
+
+  if (!lista.length) {
+    cont.innerHTML = `<div style="padding:18px 10px;color:var(--cfg-muted);font-size:12px">Nenhuma entrega, arquivo ou log encontrado.</div>`;
     return;
   }
-  arqs.forEach(arq => {
+
+  for (const it of lista) {
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'viewer-pill';
-    b.innerHTML = `${icone('fileCode', 12)} <span>${esc(arq)}</span>`;
-    b.onclick = () => enviar({ t: 'lerArquivo', projetoId: projetoAtivoId, caminho: arq });
+    b.type = 'button';
+    b.className = 'ent-item' + (entregaSelChave === it.chave ? ' ativo' : '');
+    b.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <b>${esc(it.titulo)}</b>
+        <span class="badge-beta">${esc(it.tipo)}</span>
+      </div>
+      <small>${esc(it.sub)}</small>
+    `;
+    b.onclick = () => {
+      entregaSelChave = it.chave;
+      cont.querySelectorAll('.ent-item').forEach(x => x.classList.remove('ativo'));
+      b.classList.add('ativo');
+      it.onClick();
+    };
     cont.append(b);
-  });
-  arts.forEach(art => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'viewer-pill';
-    b.innerHTML = `${icone('layers', 12)} <span>${esc(art.nome)}</span>`;
-    b.onclick = () => enviar({ t: 'lerArtefato', projetoId: projetoAtivoId, nome: art.nome });
-    cont.append(b);
-  });
+  }
 }
+
+$('inp-busca-sessoes')?.addEventListener('input', () => renderizarArtefatosPills());
 
 function renderizarGitStatusEWorktrees() {
   const p = projetoAtivo();
-  const gitOk = Boolean(p?.gitInicializado);
-  $('git-status-badge').className = 'st-tag ' + (gitOk ? 'ok' : 'warn');
-  $('git-status-badge').textContent = gitOk ? 'Repositório ativo' : 'Sem .git';
-  $('git-status-desc').textContent = `${p?.nome || 'Projeto'} (${p?.pasta || ''})`;
-  $('btn-git-init').style.display = gitOk ? 'none' : 'inline-flex';
+  const gi = p?.gitInfo || { inicializado: Boolean(p?.gitInicializado), branch: '', alterados: [], commits: [] };
+  const gitOk = Boolean(gi.inicializado);
+  if ($('git-status-badge')) {
+    $('git-status-badge').className = 'st-tag ' + (gitOk ? 'ok' : 'warn');
+    $('git-status-badge').textContent = gitOk ? `${gi.alterados.length} alterado(s)` : 'Sem .git';
+  }
+  if ($('git-branch-badge')) {
+    $('git-branch-badge').style.display = gitOk ? 'inline-flex' : 'none';
+    $('git-branch-badge').textContent = gi.branch || 'main';
+  }
+  if ($('git-status-desc')) {
+    $('git-status-desc').textContent = gitOk
+      ? `${p?.nome || 'Projeto'} (${p?.pasta || ''}) · ${gi.alterados.length ? gi.alterados.slice(0, 3).join(', ') : 'Árvore de trabalho limpa'}`
+      : `${p?.nome || 'Projeto'} (${p?.pasta || ''}) · Nenhum repositório Git inicializado`;
+  }
+  if ($('btn-git-init')) $('btn-git-init').style.display = gitOk ? 'none' : 'inline-flex';
+  if ($('btn-git-reverter')) $('btn-git-reverter').disabled = !gitOk || (gi.commits || []).length < 2;
+
+  const listCommits = $('git-commits-list');
+  if (listCommits) {
+    const commits = gi.commits || [];
+    listCommits.innerHTML = commits.length
+      ? commits.map((c, i) => `
+        <div class="git-commit-row">
+          <div style="display:flex;align-items:center;gap:9px;min-width:0">
+            <code class="mono" style="color:${i === 0 ? '#34d399' : 'var(--cfg-sub)'}">${esc(c.hash)}</code>
+            <span style="color:var(--cfg-tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.msg)}</span>
+            ${i === 0 ? '<span class="badge-beta">HEAD</span>' : ''}
+          </div>
+          <span style="color:var(--cfg-muted);font-size:11px;white-space:nowrap">${esc(c.tempo)}</span>
+        </div>`).join('')
+      : '<div class="cfg-row"><div class="cfg-row-desc">Nenhum checkpoint commitado neste edifício ainda.</div></div>';
+  }
+
   const grp = $('git-worktrees-group');
-  grp.innerHTML = `<div class="cfg-row"><div class="cfg-row-info"><div class="cfg-row-desc">${(p?.worktrees || []).length ? `${p.worktrees.length} worktree(s) ativa(s)` : 'Nenhuma worktree extra ativa.'}</div></div></div>`;
+  if (grp) grp.innerHTML = `<div class="cfg-row"><div class="cfg-row-info"><div class="cfg-row-desc">${(p?.worktrees || []).length ? `${p.worktrees.length} worktree(s) ativa(s)` : 'Nenhuma worktree extra ativa.'}</div></div></div>`;
 }
+
+$('btn-git-refresh')?.addEventListener('click', () => enviar({ t: 'atualizarGit', projetoId: projetoAtivoId }));
+$('btn-git-reverter')?.addEventListener('click', async () => {
+  const p = projetoAtivo();
+  const head = p?.gitInfo?.commits?.[0];
+  const ok = await pedirConfirmacao(
+    'Reverter último checkpoint',
+    `Deseja reverter o commit ${head?.hash || 'HEAD'} ("${head?.msg || ''}") em "${p?.nome || ''}"? Esta ação executa git reset --hard HEAD~1.`
+  );
+  if (ok) enviar({ t: 'reverterCheckpoint', projetoId: projetoAtivoId });
+});
+
+function renderizarSegurancaPadroes() {
+  const box = $('seg-padroes-chips');
+  if (!box || !rascunho) return;
+  const lista = ((rascunho.seguranca ||= {}).padroesBloqueados ||= ['rm -rf /', 'git push --force', 'drop database']);
+  box.innerHTML = '';
+  lista.forEach((pad, idx) => {
+    const sp = document.createElement('span');
+    sp.className = 'skill-chip mono';
+    sp.innerHTML = `<span>${esc(pad)}</span><button type="button" title="Remover padrão">${icone('close', 11)}</button>`;
+    sp.querySelector('button').onclick = () => {
+      lista.splice(idx, 1);
+      renderizarSegurancaPadroes();
+      marcarAlteracaoConfig();
+    };
+    box.append(sp);
+  });
+}
+
+$('btn-seg-add-padrao')?.addEventListener('click', () => {
+  const inp = $('seg-novo-padrao');
+  const val = inp?.value.trim();
+  if (!val || !rascunho) return;
+  const lista = ((rascunho.seguranca ||= {}).padroesBloqueados ||= []);
+  if (!lista.includes(val)) lista.push(val);
+  inp.value = '';
+  renderizarSegurancaPadroes();
+  marcarAlteracaoConfig();
+});
+$('seg-novo-padrao')?.addEventListener('keydown', e => { if (e.key === 'Enter') $('btn-seg-add-padrao')?.click(); });
 $('btn-git-init').onclick = () => enviar({ t: 'gitInit', projetoId: projetoAtivoId });
 
 $('btn-reset-energia').onclick = async () => {
@@ -2996,6 +3267,8 @@ function dispararBuscaSessoes() {
 }
 
 function renderizarResultadoBuscaSessoes(termo, resultados) {
+  renderizarArtefatosPills(resultados);
+  return;
   const box = $('res-busca-sessoes');
   if (!box) return;
   if (!resultados.length) {

@@ -27,7 +27,7 @@
         <div class="brand-title">MinkAyni</div>
         <div class="brand-sub">
           <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v0.8.0</span>
+          <span id="ver" class="mono">v0.9.0</span>
         </div>
       </div>
     </div>
@@ -339,61 +339,49 @@
               </div>
             </div>
 
-            <!-- PANE 2: MOTORES IA (Unifica Contas & Chaves + CLIs Locais + Proteção & Cota) -->
+            <!-- PANE 2: MOTORES IA (2 sub-abas limpas: Contas e Motores | Limites e Proteção) -->
             <div class="cfg-pane" id="pane-motores" data-titulo="Motores IA">
               <div class="cfg-pane-banner-busca">Motores IA</div>
               <div class="cfg-page-head">
                 <div>
                   <h2>Motores IA</h2>
-                  <p>Gerencie contas e provedores (Multi-IA), CLIs headless locais e a política global de proteção de cota.</p>
+                  <p>Conecte 1, 2, 3, 4 ou mais contas de IA, inspecione CLIs instaladas e defina a política global de proteção de cota.</p>
                 </div>
-                <button class="cfg-btn-primary" id="btn-nova-conta" type="button"><span data-ico="plus" data-sz="13"></span> Adicionar IA</button>
+                <button class="cfg-btn-primary" id="btn-nova-conta" type="button"><span data-ico="plus" data-sz="13"></span> Adicionar conta</button>
               </div>
 
               <div class="cfg-subtabs" data-subtabs="motores">
-                <button type="button" class="cfg-subtab ativa" data-sub="sub-mot-contas">Contas & Chaves</button>
-                <button type="button" class="cfg-subtab" data-sub="sub-mot-clis">CLIs Locais</button>
-                <button type="button" class="cfg-subtab" data-sub="sub-mot-cota">Proteção & Cota</button>
+                <button type="button" class="cfg-subtab ativa" data-sub="sub-mot-contas">Contas e Motores</button>
+                <button type="button" class="cfg-subtab" data-sub="sub-mot-cota">Limites e Proteção</button>
               </div>
 
-              <!-- Sub-aba 1: Contas & Chaves -->
+              <!-- Sub-aba 1: Contas e Motores -->
               <div class="cfg-subpane ativa" id="sub-mot-contas">
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Contas de Provedores e Chaves de API</h3></div>
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Contas de IA configuradas (<span id="cli-contas-qtd">2</span>)</h3></div>
                   <div id="cfg-lista-contas"></div>
                 </div>
-              </div>
-
-              <!-- Sub-aba 2: CLIs Locais -->
-              <div class="cfg-subpane" id="sub-mot-clis">
-                <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head">
-                    <h3 class="cfg-sec-title">Contas & Motores Ativos (<span id="cli-contas-qtd">2</span>)</h3>
-                    <button class="cfg-btn" id="btn-cli-nova-conta" type="button"><span data-ico="plus" data-sz="13"></span> Nova conta</button>
-                  </div>
-                  <div class="cfg-group" id="cli-contas-ativas-group"></div>
-                </div>
 
                 <div class="cfg-sec-wrap">
                   <div class="cfg-sec-head">
-                    <h3 class="cfg-sec-title">Binários detectados no sistema</h3>
-                    <button class="cfg-btn" id="btn-rescan-clis" type="button"><span data-ico="refresh" data-sz="13"></span> Reescanear</button>
+                    <h3 class="cfg-sec-title">CLIs de IA</h3>
+                    <button class="cfg-btn" id="btn-rescan-clis" type="button"><span data-ico="refresh" data-sz="13"></span> Re-escanear</button>
                   </div>
-                  <div class="cfg-group" id="cli-detectadas-group"></div>
+                  <div class="cfg-group" id="cli-ia-group"></div>
                 </div>
 
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Perfis Headless não-interativos</h3></div>
-                  <div class="cfg-group" id="cli-perfis-group"></div>
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Ambiente do Sistema (informativo)</h3></div>
+                  <div class="cfg-group" id="cli-sys-group"></div>
                 </div>
 
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Resolução de PATH</h3></div>
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Resolução de PATH (macOS / Linux / Windows)</h3></div>
                   <div class="cfg-group">
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">Diretórios extras no PATH das CLIs</div>
-                        <div class="cfg-row-desc">Caminhos separados por dois-pontos usados para localizar binários locais.</div>
+                        <div class="cfg-row-title">Diretórios extras no PATH</div>
+                        <div class="cfg-row-desc">Caminhos extras (separados por : no macOS/Linux ou ; no Windows) somados à busca automática.</div>
                       </div>
                       <div class="cfg-row-ctrl">
                         <input class="cfg-input mono-in" id="amb-extrapath" style="width:270px" placeholder="/opt/homebrew/bin:/usr/local/bin">
@@ -403,15 +391,15 @@
                 </div>
               </div>
 
-              <!-- Sub-aba 3: Proteção & Cota (antigo Ritmo & Descanso) -->
+              <!-- Sub-aba 2: Limites e Proteção (sem Copa Gourmet nem Simulador Demo) -->
               <div class="cfg-subpane" id="sub-mot-cota">
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Proteção Global de Cota & Descanso (Herdada pelos Agentes)</h3></div>
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Política Global Herdada pelos Agentes</h3></div>
                   <div class="cfg-group">
                     <div class="cfg-row stack">
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;flex-wrap:wrap">
                         <div class="cfg-row-info">
-                          <div class="cfg-row-title">Teto de energia padrão por ciclo (tok)</div>
+                          <div class="cfg-row-title">Teto de tokens por ciclo (padrão)</div>
                           <div class="cfg-row-desc">Teto de segurança para evitar loops infinitos ou gasto excessivo de tokens por ciclo. 0 = sem teto.</div>
                         </div>
                         <div class="ag-suffix-wrap" style="width:180px">
@@ -446,7 +434,7 @@
                     <div class="cfg-row">
                       <div class="cfg-row-info">
                         <div class="cfg-row-title">Descanso automático em rate limit / cota (429)</div>
-                        <div class="cfg-row-desc">Ao receber limite da API ou CLI, o agente entra em cooldown no Dormitório e sinaliza troca no bastão.</div>
+                        <div class="cfg-row-desc">Ao receber limite da API ou CLI, o agente entra em cooldown no Dormitório e sinaliza passagem de bastão.</div>
                       </div>
                       <div class="cfg-row-ctrl">
                         <label class="pill-switch"><input type="checkbox" id="orq-auto-429" checked><i></i></label>
@@ -456,29 +444,8 @@
                 </div>
 
                 <div class="cfg-sec-wrap">
-                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Copa, Simulador Demo & Manutenção</h3></div>
+                  <div class="cfg-sec-head"><h3 class="cfg-sec-title">Retenção de Logs & Sessão</h3></div>
                   <div class="cfg-group">
-                    <div class="cfg-row">
-                      <div class="cfg-row-info">
-                        <div class="cfg-row-title">Limiar de pausa na Copa (%) e exaustão crítica (%)</div>
-                        <div class="cfg-row-desc">Percentuais visuais quando um teto de ciclo está ativo.</div>
-                      </div>
-                      <div class="cfg-row-ctrl" style="display:flex;gap:8px">
-                        <input type="number" class="cfg-input num" min="15" max="90" id="orq-cansado" title="Copa (%)">
-                        <input type="number" class="cfg-input num" min="5" max="60" id="orq-exausto" title="Exausto (%)">
-                      </div>
-                    </div>
-                    <div class="cfg-row">
-                      <div class="cfg-row-info">
-                        <div class="cfg-row-title">Parâmetros do simulador Demo (min ms / max ms / tokens)</div>
-                        <div class="cfg-row-desc">Usado apenas em contas configuradas no adaptador demo.</div>
-                      </div>
-                      <div class="cfg-row-ctrl" style="display:flex;gap:6px">
-                        <input type="number" class="cfg-input num" id="sim-dmin" title="Mínimo (ms)">
-                        <input type="number" class="cfg-input num" id="sim-dmax" title="Máximo (ms)">
-                        <input type="number" class="cfg-input num" id="sim-dtok" title="Tokens base">
-                      </div>
-                    </div>
                     <div class="cfg-row">
                       <div class="cfg-row-info">
                         <div class="cfg-row-title">Limpeza automática de logs antigos (minutos)</div>
@@ -490,11 +457,11 @@
                     </div>
                     <div class="cfg-row">
                       <div class="cfg-row-info">
-                        <div class="cfg-row-title">Ações de manutenção do estado local</div>
-                        <div class="cfg-row-desc">Acorda agentes em cooldown ou reinicia a memória estado.md do edifício atual.</div>
+                        <div class="cfg-row-title">Contadores da sessão & memória local</div>
+                        <div class="cfg-row-desc">Zera tokens acumulados da sessão e acorda agentes em cooldown ou reinicia estado.md.</div>
                       </div>
                       <div class="cfg-row-ctrl" style="display:flex;gap:8px">
-                        <button class="cfg-btn" id="btn-reset-energia" type="button">Acordar agentes</button>
+                        <button class="cfg-btn" id="btn-reset-energia" type="button">Resetar contadores da sessão</button>
                         <button class="cfg-btn ghost-danger" id="btn-limpar-estado" type="button">Limpar estado.md</button>
                       </div>
                     </div>
@@ -509,9 +476,12 @@
               <div class="cfg-page-head">
                 <div>
                   <h2>Orquestração</h2>
-                  <p>Pipeline do Diretor Geral, passagem de bastão, roteamento por setor e verificação automática pós-entrega.</p>
+                  <p>Pipeline do Diretor Geral, passagem de bastão, validação pós-entrega e roteamento por palavras-chave.</p>
                 </div>
               </div>
+
+              <!-- Mini-diagrama horizontal ao vivo das etapas ativas -->
+              <div class="orq-pipe-bar" id="orq-pipeline-diagram" aria-label="Etapas ativas do pipeline"></div>
 
               <div class="cfg-sec-wrap">
                 <div class="cfg-sec-head"><h3 class="cfg-sec-title">Estágios do pipeline</h3></div>
@@ -597,8 +567,13 @@
 
               <div class="cfg-sec-wrap">
                 <div class="cfg-sec-head">
-                  <h3 class="cfg-sec-title">Regras de roteamento automático por setor (Regex)</h3>
-                  <button class="cfg-btn" id="btn-nova-regra" type="button"><span data-ico="plus" data-sz="13"></span> Nova regra</button>
+                  <h3 class="cfg-sec-title">Regras de roteamento por setor</h3>
+                  <div style="display:flex;align-items:center;gap:10px">
+                    <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--cfg-sub);cursor:pointer">
+                      Modo Regex <span class="pill-switch"><input type="checkbox" id="orq-modo-regex"><i></i></span>
+                    </label>
+                    <button class="cfg-btn" id="btn-nova-regra" type="button"><span data-ico="plus" data-sz="13"></span> Nova regra</button>
+                  </div>
                 </div>
                 <div class="cfg-group" id="orq-regras-lista"></div>
               </div>
@@ -768,57 +743,47 @@
               <input type="hidden" id="ws-pasta">
             </div>
 
-            <!-- PANE 7: ENTREGAS (Unifica Cofre de Entregas + Busca Full-Text de Sessões) -->
+            <!-- PANE 7: ENTREGAS (Busca ao vivo + Split Viewer Markdown) -->
             <div class="cfg-pane" id="pane-artefatos" data-titulo="Entregas">
               <div class="cfg-pane-banner-busca">Entregas</div>
               <div class="cfg-page-head">
                 <div>
                   <h2>Entregas</h2>
-                  <p>Pesquise em logs e artefatos de toda a cidade e inspecione entregas salvas em .minkayni/artefatos.</p>
+                  <p>Busque em artefatos e logs de toda a cidade e leia entregas formatadas em Markdown.</p>
                 </div>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--cfg-sub)">
+                  Arquivar em .minkayni/artefatos
+                  <span class="pill-switch"><input type="checkbox" id="flx-artefatos"><i></i></span>
+                </label>
               </div>
 
-              <div class="cfg-sec-wrap">
-                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Busca em Sessões, Logs e Artefatos</h3></div>
-                <div class="cfg-group">
-                  <div class="cfg-row stack">
-                    <div style="display:flex;gap:8px;width:100%">
-                      <input class="cfg-input" id="inp-busca-sessoes" style="flex:1" placeholder="Buscar por termo em logs e artefatos de todos os projetos…">
-                      <button class="cfg-btn-primary" id="btn-buscar-sessoes" type="button"><span data-ico="search" data-sz="13"></span> Pesquisar</button>
-                    </div>
-                    <div id="res-busca-sessoes" style="display:flex;flex-direction:column;gap:6px;width:100%"></div>
-                  </div>
-                </div>
+              <div style="display:flex;gap:8px;margin-bottom:14px">
+                <input class="cfg-input" id="inp-busca-sessoes" style="flex:1" placeholder="Filtrar artefatos, arquivos e logs em tempo real…">
+                <button class="cfg-btn-primary" id="btn-buscar-sessoes" type="button"><span data-ico="search" data-sz="13"></span> Buscar na cidade</button>
               </div>
 
-              <div class="cfg-sec-wrap">
-                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Persistência & Visualizador de Entregas</h3></div>
-                <div class="cfg-group">
-                  <div class="cfg-row">
-                    <div class="cfg-row-info">
-                      <div class="cfg-row-title">Arquivar histórico completo em .minkayni/artefatos</div>
-                      <div class="cfg-row-desc">Grava um relatório Markdown datado com a saída integral de cada agente codador.</div>
-                    </div>
-                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="flx-artefatos"><i></i></label></div>
-                  </div>
-                  <div class="cfg-row stack">
-                    <div class="viewer-pills" id="cfg-artefatos-pills"></div>
-                    <div class="code-viewer-box">
-                      <div class="code-viewer-head"><span id="cfg-viewer-path">Selecione um artefato ou arquivo acima</span></div>
-                      <pre class="code-viewer-pre" id="cfg-viewer-pre">Nenhum item selecionado.</pre>
-                    </div>
-                  </div>
+              <div class="ent-split">
+                <div class="ent-list" id="cfg-artefatos-pills"></div>
+                <div class="code-viewer-box" style="display:flex;flex-direction:column">
+                  <div class="code-viewer-head"><span id="cfg-viewer-path">Selecione uma entrega ou arquivo à esquerda</span></div>
+                  <div class="md-render" id="cfg-viewer-md"><p style="color:var(--cfg-muted)">Nenhum item selecionado.</p></div>
                 </div>
               </div>
+              <div id="res-busca-sessoes" style="display:none"></div>
+              <pre id="cfg-viewer-pre" style="display:none"></pre>
             </div>
 
-            <!-- PANE 8: GIT -->
+            <!-- PANE 8: GIT (Status real + Histórico de Checkpoints + Reverter) -->
             <div class="cfg-pane" id="pane-git" data-titulo="Git">
               <div class="cfg-pane-banner-busca">Git</div>
               <div class="cfg-page-head">
                 <div>
                   <h2>Git</h2>
-                  <p>Repositório do edifício ativo, checkpoints automáticos e contexto de diffs no repasse de bastão.</p>
+                  <p>Status real do repositório do edifício ativo, checkpoints automáticos e reversão segura.</p>
+                </div>
+                <div style="display:flex;gap:8px">
+                  <button class="cfg-btn" id="btn-git-refresh" type="button"><span data-ico="refresh" data-sz="13"></span> Atualizar</button>
+                  <button class="cfg-btn ghost-danger" id="btn-git-reverter" type="button" title="Desfaz o último commit de checkpoint com git reset --hard HEAD~1">Reverter último checkpoint</button>
                 </div>
               </div>
 
@@ -827,12 +792,15 @@
                 <div class="cfg-group">
                   <div class="cfg-row">
                     <div class="cfg-row-info">
-                      <div class="cfg-row-title">Estado do repositório Git</div>
+                      <div class="cfg-row-title">
+                        <span>Estado do repositório</span>
+                        <span class="st-tag mono" id="git-branch-badge" style="display:none">main</span>
+                      </div>
                       <div class="cfg-row-desc" id="git-status-desc">Verificando…</div>
                     </div>
                     <div class="cfg-row-ctrl">
                       <span class="st-tag" id="git-status-badge">Verificando</span>
-                      <button class="cfg-btn" id="btn-git-init" type="button"><span data-ico="gitBranch" data-sz="13"></span> Inicializar Git</button>
+                      <button class="cfg-btn-primary" id="btn-git-init" type="button"><span data-ico="gitBranch" data-sz="13"></span> Inicializar Git</button>
                     </div>
                   </div>
                   <div class="cfg-row">
@@ -867,23 +835,58 @@
               </div>
 
               <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Histórico dos últimos checkpoints</h3></div>
+                <div class="cfg-group" id="git-commits-list"></div>
+              </div>
+
+              <div class="cfg-sec-wrap">
                 <div class="cfg-sec-head"><h3 class="cfg-sec-title">Worktrees registradas</h3></div>
                 <div class="cfg-group" id="git-worktrees-group"></div>
               </div>
             </div>
 
-            <!-- PANE 9: SEGURANÇA -->
+            <!-- PANE 9: SEGURANÇA (Controles práticos para app desktop local) -->
             <div class="cfg-pane" id="pane-sandbox" data-titulo="Segurança">
               <div class="cfg-pane-banner-busca">Segurança</div>
               <div class="cfg-page-head">
                 <div>
                   <h2>Segurança</h2>
-                  <p>Fronteiras de execução local, escrita em workspace, isolamento sem shell e proteção de origem.</p>
+                  <p>Fronteiras de escrita, bloqueio automático de comandos destrutivos e isolamento local.</p>
                 </div>
               </div>
 
               <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Políticas de Proteção Local</h3></div>
                 <div class="cfg-group">
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Restringir escrita estritamente à pasta do projeto</div>
+                      <div class="cfg-row-desc">Bloqueia path traversal (../ ou caminhos absolutos fora do workspace do edifício).</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="seg-restringir-pasta" checked><i></i></label></div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Bloquear comandos destrutivos automaticamente</div>
+                      <div class="cfg-row-desc">Interrompe antes de executar qualquer comando que contenha um dos padrões bloqueados abaixo.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="seg-bloquear-destr" checked><i></i></label></div>
+                  </div>
+                  <div class="cfg-row stack">
+                    <div class="cfg-row-title" style="font-size:12px">Padrões bloqueados</div>
+                    <div class="skill-chips-wrap" id="seg-padroes-chips"></div>
+                    <div style="display:flex;gap:8px;width:100%">
+                      <input class="cfg-input mono-in" id="seg-novo-padrao" style="flex:1" placeholder="Adicionar padrão bloqueado (ex.: rm -rf /, git push --force, drop database)…">
+                      <button class="cfg-btn" id="btn-seg-add-padrao" type="button"><span data-ico="plus" data-sz="12"></span> Adicionar</button>
+                    </div>
+                  </div>
+                  <div class="cfg-row">
+                    <div class="cfg-row-info">
+                      <div class="cfg-row-title">Solicitar aprovação antes de executar comandos no terminal</div>
+                      <div class="cfg-row-desc">Exige confirmação explícita antes de rodar comandos manuais ou scripts pós-entrega.</div>
+                    </div>
+                    <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="seg-aprovar-term"><i></i></label></div>
+                  </div>
                   <div class="cfg-row">
                     <div class="cfg-row-info">
                       <div class="cfg-row-title">Escrita automática de arquivos por provedores HTTP</div>
@@ -891,6 +894,12 @@
                     </div>
                     <div class="cfg-row-ctrl"><label class="pill-switch"><input type="checkbox" id="ws-escrita"><i></i></label></div>
                   </div>
+                </div>
+              </div>
+
+              <div class="cfg-sec-wrap">
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Garantias Permanentes do Servidor</h3></div>
+                <div class="cfg-group">
                   <div class="cfg-row">
                     <div class="cfg-row-info">
                       <div class="cfg-row-title">Isolamento de processos CLI sem interpretador shell</div>
