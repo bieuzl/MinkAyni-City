@@ -22,7 +22,7 @@ const entornoUrbano = criarCanvasEntornoUrbano();
 const ag = {};
 const alphaTelhado = {}; // projId -> 0..1
 let projetos = [], projetoAtivoId = '', modoVisaoCidade = false;
-let contas = {}, clisDetectadas = [];
+let contas = {}, clisDetectadas = [], iaConectada = false;
 let configServidor = { orquestracao: {}, simulacao: {}, ambiente: {}, confirmacoes: {}, fluxos: {}, perfisCli: {}, notificacoes: {}, aparencia: {}, sistema: {}, comandosRapidos: [] };
 let estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
 let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
@@ -353,7 +353,8 @@ function conecta() {
     const m = JSON.parse(e.data);
     if (m.t === 'snap') {
       const primeiraVez = projetos.length === 0;
-      $('ver').textContent = m.versao || 'v0.6.0';
+      $('ver').textContent = m.versao || 'v1.1.0';
+      iaConectada = Boolean(m.iaConectada);
       projetos = m.projetos || [];
       if (!projetoAtivoId || !projetos.some(p => p.id === projetoAtivoId)) {
         projetoAtivoId = projetos[0]?.id || '';
@@ -372,6 +373,8 @@ function conecta() {
           $('rev').checked = Boolean(configServidor.orquestracao.revisaoPadrao);
         }
         focarPredio(projetoAtivoId, false);
+      } else if (!projetos.length) {
+        mostrarVisaoPanoramicaCidade(false);
       }
 
       sincronizarSeletorProjetosTopbar();
@@ -491,6 +494,29 @@ function conecta() {
       renderizarResultadoBuscaSessoes(m.termo || '', m.itens || []);
     } else if (m.t === 'projetoAtualizado') {
       atualizarIndicadorSave(m.ok ? 'Projeto atualizado' : ('Erro: ' + (m.erro || '')), m.ok ? 'salvo' : 'erro');
+    } else if (m.t === 'avisoSistema') {
+      atualizarIndicadorSave(m.mensagem || 'Ação bloqueada', 'erro');
+      if (m.tipo === 'sem-ia') {
+        pedirConfirmacao('Nenhuma IA conectada', m.mensagem + '\n\nDeseja abrir Motores IA agora?').then(ok => {
+          if (ok) alternarSuperficie('config', 'pane-motores');
+        });
+      } else if (m.tipo === 'sem-projeto') {
+        pedirConfirmacao('Nenhum projeto ativo', m.mensagem + '\n\nDeseja abrir Projetos agora?').then(ok => {
+          if (ok) alternarSuperficie('config', 'pane-projetos');
+        });
+      } else if (m.tipo === 'sem-agentes') {
+        pedirConfirmacao('Equipe vazia', m.mensagem + '\n\nDeseja abrir Equipes agora?').then(ok => {
+          if (ok) alternarSuperficie('config', 'pane-equipe');
+        });
+      }
+    } else if (m.t === 'estadoResetado') {
+      if (m.ok) {
+        rascunho = null;
+        if ($('aba-config').classList.contains('aberta')) inicializarRascunhoConfig();
+        atualizarIndicadorSave('Estado limpo restaurado', 'salvo');
+      } else {
+        atualizarIndicadorSave('Erro ao resetar: ' + (m.erro || ''), 'erro');
+      }
     }
   };
 }
@@ -501,6 +527,13 @@ function conecta() {
 function sincronizarSeletorProjetosTopbar() {
   const sel = $('sel-projeto-hud');
   sel.innerHTML = '';
+  if (!projetos.length) {
+    const op = document.createElement('option');
+    op.value = '';
+    op.textContent = 'Nenhum projeto (6 lotes livres)';
+    sel.append(op);
+    return;
+  }
   for (const p of projetos) {
     const op = document.createElement('option');
     op.value = p.id;
@@ -511,15 +544,24 @@ function sincronizarSeletorProjetosTopbar() {
   }
 }
 
-$('sel-projeto-hud').onchange = e => focarPredio(e.target.value, true);
+$('sel-projeto-hud').onchange = e => { if (e.target.value) focarPredio(e.target.value, true); };
 $('btn-visao-cidade').onclick = () => {
-  if (modoVisaoCidade) focarPredio(projetoAtivoId, true);
+  if (modoVisaoCidade && projetoAtivoId) focarPredio(projetoAtivoId, true);
   else mostrarVisaoPanoramicaCidade(true);
 };
 
 function sincronizarContextoProjetoUI() {
   const p = projetoAtivo();
-  if (!p) return;
+  if (!p) {
+    $('painel-esq-titulo').textContent = 'Cidade vazia';
+    $('cmd-titulo-txt').textContent = 'Nenhum projeto ativo · Diretor Geral';
+    const selSala = $('sala-alvo');
+    if (selSala) selSala.innerHTML = '<option value="auto">Sem projeto ativo</option>';
+    renderizarFiltrosChips();
+    renderizarSidebar();
+    renderizarLogs();
+    return;
+  }
   $('painel-esq-titulo').textContent = p.nome;
   $('cmd-titulo-txt').textContent = `${p.nome} · Diretor Geral`;
 
@@ -559,27 +601,31 @@ function atualizarTopbarCidade() {
 function abrirModalConstruirLote(loteIdx) {
   loteConstrucaoIdx = loteIdx;
   const lt = LOTES_CIDADE[loteIdx] || LOTES_CIDADE[0];
-  $('lote-end-sub').textContent = `${lt.endereco} (Lote ${loteIdx + 1}) · Configure o novo edifício e sua equipe dedicada.`;
+  $('lote-end-sub').textContent = `${lt.endereco} (Lote ${loteIdx + 1}) · Aponte para uma pasta local existente no seu computador.`;
   $('lote-nome').value = '';
-  $('lote-pasta').value = `./projetos/lote-${loteIdx + 1}`;
+  $('lote-pasta').value = '';
   $('lote-erro').textContent = '';
+  if ($('lote-equipe-inicial')) $('lote-equipe-inicial').value = 'vazia';
 
   const selConta = $('lote-conta');
   selConta.innerHTML = '';
-  for (const c of Object.values(contas)) {
+  const listaC = Object.values(contas);
+  if (!listaC.length) {
     const op = document.createElement('option');
-    op.value = c.id;
-    op.textContent = `${c.id} — ${c.nome} (${(c.adapter || 'demo').toUpperCase()})`;
+    op.value = '';
+    op.textContent = 'Nenhuma IA conectada';
     selConta.append(op);
+  } else {
+    for (const c of listaC) {
+      const op = document.createElement('option');
+      op.value = c.id;
+      op.textContent = `${c.id} — ${c.nome} (${(c.adapter || 'cli').toUpperCase()})`;
+      selConta.append(op);
+    }
   }
   $('modal-lote').style.display = 'grid';
   $('lote-nome').focus();
 }
-
-$('lote-nome').oninput = e => {
-  const slug = e.target.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  if (slug) $('lote-pasta').value = `./projetos/${slug}`;
-};
 
 document.querySelectorAll('#lote-portes-grid .porte-card').forEach(btn => {
   btn.onclick = () => {
@@ -590,13 +636,17 @@ document.querySelectorAll('#lote-portes-grid .porte-card').forEach(btn => {
 
 $('btn-confirmar-lote').onclick = () => {
   const nome = $('lote-nome').value.trim();
+  const pasta = $('lote-pasta').value.trim();
   if (!nome) { $('lote-erro').textContent = 'Informe o nome do projeto'; return; }
+  if (!pasta) { $('lote-erro').textContent = 'Informe o caminho de uma pasta local existente'; return; }
+  $('lote-erro').textContent = '';
   enviar({
     t: 'criarProjetoLote',
     lote: loteConstrucaoIdx,
     nome,
-    pasta: $('lote-pasta').value.trim(),
+    pasta,
     porte: porteEscolhido,
+    equipeInicial: $('lote-equipe-inicial')?.value || 'vazia',
     contaPadrao: $('lote-conta').value
   });
 };
@@ -605,11 +655,17 @@ function renderizarContasTopbar() {
   const bar = $('contas-bar');
   if (!bar) return;
   const lista = Object.values(contas);
-  const dots = lista.slice(0, 6).map(c => `<i style="background:${esc(c.cor || '#e07a38')}"></i>`).join('');
+  const prontas = lista.filter(c => c.pronta);
+  const dots = prontas.length
+    ? prontas.slice(0, 6).map(c => `<i style="background:${esc(c.cor || '#34d399')}"></i>`).join('')
+    : '<i style="background:#f59e0b"></i>';
+  const lbl = prontas.length
+    ? `${prontas.length} ${prontas.length === 1 ? 'IA conectada' : 'IAs conectadas'}`
+    : 'Sem IA conectada';
   bar.innerHTML = `
-    <button class="ias-summary-pill" id="btn-topbar-ias" type="button" title="Ver, alternar ou adicionar contas de IA">
+    <button class="ias-summary-pill" id="btn-topbar-ias" type="button" title="Ver ou conectar contas de IA">
       <span class="ias-dots">${dots}</span>
-      <span>${lista.length} ${lista.length === 1 ? 'IA ativa' : 'IAs ativas'}</span>
+      <span>${lbl}</span>
       ${icone('chevronDown', 12)}
     </button>
   `;
@@ -630,12 +686,16 @@ function renderizarPopoverTopbarIas() {
   if (!body) return;
   const lista = Object.values(contas);
   if (cnt) cnt.textContent = `${lista.length} ${lista.length === 1 ? 'IA' : 'IAs'}`;
+  if (!lista.length) {
+    body.innerHTML = '<div style="padding:14px 12px;font-size:12px;color:var(--cfg-muted);text-align:center">Nenhuma IA conectada ainda.</div>';
+    return;
+  }
   body.innerHTML = lista.map(c => `
     <div class="topbar-ias-item">
       <div style="display:flex;align-items:center;gap:9px;min-width:0">
         <span class="badge-conta" style="background:${esc(c.cor || '#64748b')}">${esc(c.id)}</span>
         <div style="min-width:0">
-          <div style="font-size:12.5px;font-weight:600;color:#fafafa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nome)} <span class="badge-beta">${esc((c.adapter || 'demo').toUpperCase())}</span></div>
+          <div style="font-size:12.5px;font-weight:600;color:#fafafa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nome)} <span class="badge-beta">${esc((c.adapter || 'cli').toUpperCase())}</span></div>
           <div class="mono" style="font-size:10.5px;color:var(--cfg-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.modelo || c.comando || 'padrao')} · ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok</div>
         </div>
       </div>
@@ -810,7 +870,12 @@ function renderizarLogs() {
   const el = $('log');
   el.innerHTML = '';
   const p = projetoAtivo();
-  (p?.logs || []).forEach(m => adicionarLinhaLog(m, false));
+  const lista = p?.logs || [];
+  if (!lista.length) {
+    el.innerHTML = '<div style="padding:18px 12px;text-align:center;font-size:12px;color:var(--mt)">Nenhuma atividade registrada ainda.</div>';
+    return;
+  }
+  lista.forEach(m => adicionarLinhaLog(m, false));
   el.scrollTop = el.scrollHeight;
 }
 
@@ -976,7 +1041,7 @@ function renderizarLotesCidadeSettings() {
         <div class="cfg-row-ctrl" style="display:flex;gap:6px">
           <button class="cfg-btn" type="button" data-editar-prj="${esc(p.id)}">Editar</button>
           <button class="cfg-btn" type="button" data-ir="${esc(p.id)}">Visitar</button>
-          ${projetos.length > 1 ? `<button class="cfg-btn ghost-danger" type="button" data-demolir="${esc(p.id)}" title="Demolir edifício">${icone('trash', 13)}</button>` : ''}
+          <button class="cfg-btn ghost-danger" type="button" data-demolir="${esc(p.id)}" title="Desvincular edifício">${icone('trash', 13)}</button>
         </div>
       `;
       r.querySelector('[data-editar-prj]').onclick = () => abrirEditorInlineProjeto(p.id);
@@ -1007,16 +1072,21 @@ function renderizarLotesCidadeSettings() {
 
 function atualizarStatusBarConfig() {
   const listaContas = Object.values(contas);
-  const resumoContas = listaContas.length > 2
-    ? `${listaContas.length} IAs · ${listaContas.map(c => `${c.id} ${(c.tokensUsados || 0).toLocaleString('pt-BR')}`).join(' · ')} tok`
-    : listaContas.map(c => `${c.nome} ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok`).join(' · ');
-  if ($('sb-uso-contas')) $('sb-uso-contas').textContent = `Usado · ${resumoContas || '0 tok'}`;
-  const algumaReal = Object.values(contas).some(c => c.adapter && c.adapter !== 'demo');
-  if ($('sb-aviso-modo')) $('sb-aviso-modo').textContent = algumaReal ? 'Provedor real conectado' : 'Modo simulado · conecte uma CLI ou API';
+  const resumoContas = !listaContas.length
+    ? 'Sem IA conectada'
+    : listaContas.length > 2
+      ? `Usado · ${listaContas.length} IAs · ${listaContas.map(c => `${c.id} ${(c.tokensUsados || 0).toLocaleString('pt-BR')}`).join(' · ')} tok`
+      : `Usado · ${listaContas.map(c => `${c.nome} ${(c.tokensUsados || 0).toLocaleString('pt-BR')} tok`).join(' · ')}`;
+  if ($('sb-uso-contas')) $('sb-uso-contas').textContent = resumoContas;
+  if ($('sb-aviso-modo')) {
+    $('sb-aviso-modo').innerHTML = iaConectada
+      ? '<i class="sb-dot-ok" id="sb-ia-dot"></i> IA conectada'
+      : '<i class="sb-dot-warn" id="sb-ia-dot"></i> Sem IA conectada';
+  }
   const clisAg = clisDetectadas.filter(c => c.categoria === 'agente-cli');
-  if ($('nav-cli-count')) $('nav-cli-count').textContent = `${clisAg.filter(c => c.instalado).length}/${clisAg.length || 4}`;
+  if ($('nav-cli-count')) $('nav-cli-count').textContent = `${clisAg.filter(c => c.instalado).length}/${clisAg.length || 5}`;
   if ($('sb-clis-lbl')) $('sb-clis-lbl').textContent = `${clisDetectadas.filter(c => c.instalado).length} CLIs`;
-  if ($('sb-agentes-lbl')) $('sb-agentes-lbl').textContent = `${projetos.length} prédios · ${Object.keys(ag).length} agentes`;
+  if ($('sb-agentes-lbl')) $('sb-agentes-lbl').textContent = `${projetos.length} ${projetos.length === 1 ? 'prédio' : 'prédios'} · ${Object.keys(ag).length} ${Object.keys(ag).length === 1 ? 'agente' : 'agentes'}`;
   const modoManter = configServidor.sistema?.manterAtivo || 'agente';
   const lblManter = { ativado: 'Ativado', agente: 'Agente', desativado: 'Desativado' }[modoManter] || 'Agente';
   if ($('sb-manter-lbl')) $('sb-manter-lbl').textContent = lblManter;
@@ -1028,19 +1098,16 @@ function atualizarStatusBarConfig() {
 
 function renderizarChecklist() {
   const p = projetoAtivo();
-  const temCliOuApi = Object.values(contas).some(c => c.adapter !== 'demo') || clisDetectadas.some(c => c.categoria === 'agente-cli' && c.instalado);
-  const temAgentesMd = (p?.instrucoesDetectadas || []).some(i => (i.arquivo === 'AGENTS.md' || i.arquivo === 'CLAUDE.md') && i.existe);
-  const multiPredios = projetos.length >= 2;
-  const jaEntregou = projetos.some(pr => (pr.logs || []).some(l => l.tipo === 'ok'));
-  const notifOk = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+  const temAgentesMd = Boolean(p && (p.instrucoesDetectadas || []).some(i => (i.arquivo === 'AGENTS.md' || i.arquivo === 'CLAUDE.md') && i.existe));
+  const temProjeto = projetos.length >= 1;
+  const jaEntregou = Boolean((estatisticas.tarefasConcluidas || 0) > 0);
 
   const itens = [
-    { cat: 'PREPARAÇÃO', ok: temCliOuApi, tit: 'Conectar um Motor CLI ou chave de API', desc: 'Ative Claude Code, Codex, Gemini CLI, Ollama ou uma chave de API real para codar diretamente nos edifícios.', pane: 'pane-clis', acao: 'Abrir Motores CLI' },
-    { cat: 'PREPARAÇÃO', ok: Boolean(p?.gitInicializado), tit: `Inicializar Git em ${p?.nome || 'edifício'}`, desc: 'Habilita checkpoints automáticos após entregas e envia git diff + histórico no repasse de Bastão.', pane: 'pane-git', acao: 'Abrir Linha do Tempo Git' },
-    { cat: 'PREPARAÇÃO', ok: notifOk, tit: 'Ativar avisos e timbre sonoro', desc: 'Receba avisos imediatos quando o Diretor Geral aguardar aprovação ou concluir uma entrega.', pane: 'pane-notificacoes', acao: 'Abrir Avisos & Timbres', extraNotif: true },
-    { cat: 'MARCOS DA CIDADE', ok: multiPredios, tit: 'Operar múltiplos edifícios na Cidade', desc: `${projetos.length} edifícios ativos simultaneamente em lotes independentes da malha urbana.`, pane: 'pane-workspaces', acao: 'Gerenciar Lotes & Estações' },
-    { cat: 'MARCOS DA CIDADE', ok: temAgentesMd, tit: `Criar AGENTS.md em ${p?.nome || 'edifício'}`, desc: 'Injeta diretrizes arquiteturais da pasta em todos os codadores e revisores do prédio.', pane: 'pane-skills', acao: 'Abrir Skills & Vibe Coding' },
-    { cat: 'MARCOS DA CIDADE', ok: jaEntregou, tit: 'Concluir primeira entrega na Cidade', desc: 'Envie um pedido na Sala do Diretor Geral e acompanhe o fluxo até a entrega final.', pane: null, acao: 'Ir à Cidade' }
+    { cat: 'PREPARAÇÃO', ok: Boolean(iaConectada), tit: 'Conectar primeiro motor de IA real', desc: 'Conecte uma CLI local instalada (Claude, Codex, Gemini, Aider), chave de API ou Ollama em Motores IA.', pane: 'pane-motores', acao: 'Abrir Motores IA' },
+    { cat: 'PREPARAÇÃO', ok: temProjeto, tit: 'Fundar primeiro projeto local', desc: temProjeto ? `${projetos.length} projeto(s) vinculado(s) a pastas reais no disco.` : 'Escolha um dos 6 lotes disponíveis e aponte para uma pasta local existente no seu computador.', pane: 'pane-projetos', acao: 'Abrir Projetos' },
+    { cat: 'PREPARAÇÃO', ok: Boolean(p?.gitInicializado), tit: `Inicializar Git${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Habilita checkpoints reais, histórico de commits e reversão segura no repositório do projeto.', pane: 'pane-git', acao: 'Abrir Git' },
+    { cat: 'MARCOS DA CIDADE', ok: temAgentesMd, tit: `Criar AGENTS.md${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Injeta diretrizes arquiteturais reais da pasta em todos os agentes da equipe.', pane: 'pane-skills', acao: 'Abrir Skills' },
+    { cat: 'MARCOS DA CIDADE', ok: jaEntregou, tit: 'Concluir primeira entrega real', desc: 'Envie um pedido real ao Diretor Geral na tela Cidade e acompanhe a execução até a entrega.', pane: null, acao: 'Ir à Cidade' }
   ];
 
   const concluidos = itens.filter(i => i.ok).length;
@@ -1467,6 +1534,24 @@ function renderizarConfigContas() {
   cont.innerHTML = '';
   const todosAgCidade = projetos.flatMap(p => p.agentes || []);
 
+  if (!rascunho.contas.length) {
+    const clisInst = clisDetectadas.filter(c => c.categoria === 'agente-cli' && c.instalado);
+    const dicaCli = clisInst.length
+      ? `Detectamos ${clisInst.map(c => c.nome).join(', ')} instalado(s) nesta máquina.`
+      : 'Conecte uma CLI local (Claude Code, Codex, Gemini CLI, Aider), uma chave de API ou Ollama.';
+    cont.innerHTML = `
+      <div class="cfg-group">
+        <div class="cfg-row" style="justify-content:center;flex-direction:column;text-align:center;padding:28px 20px;gap:10px">
+          <div style="font-size:14px;font-weight:600;color:#fafafa">Nenhuma IA conectada ainda</div>
+          <div style="font-size:12.5px;color:var(--cfg-sub);max-width:460px">${esc(dicaCli)}</div>
+          <button class="cfg-btn-primary" type="button" id="btn-conectar-primeira-ia" style="margin-top:4px">${icone('plus', 13)} Conectar primeira IA</button>
+        </div>
+      </div>
+    `;
+    cont.querySelector('#btn-conectar-primeira-ia')?.addEventListener('click', () => criarNovaContaIA());
+    return;
+  }
+
   rascunho.contas.forEach((c, idx) => {
     const grp = document.createElement('div');
     grp.className = 'cfg-group';
@@ -1485,7 +1570,7 @@ function renderizarConfigContas() {
           <div style="min-width:0">
             <div class="cfg-row-title">
               <span>${esc(c.nome)}</span>
-              <span class="badge-beta">${esc((c.adapter || 'demo').toUpperCase())}</span>
+              <span class="badge-beta">${esc((c.adapter || 'cli').toUpperCase())}</span>
               <span style="font-size:11px;color:var(--cfg-muted)">${emUso} agente(s)</span>
             </div>
             <div class="cfg-row-desc mono" data-teste-res="${esc(c.id)}">${esc(ehCli ? `${c.comando || 'codex'} ${argsStr}` : (c.modelo || 'padrao'))}</div>
@@ -1494,7 +1579,7 @@ function renderizarConfigContas() {
         <div class="cfg-row-ctrl" style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="cfg-btn" type="button" data-act="testar" style="padding:4px 9px;font-size:11.5px">${icone('plug', 12)} Testar</button>
           <button class="cfg-btn" type="button" data-act="toggle" style="padding:4px 9px;font-size:11.5px">${aberta ? 'Fechar' : 'Configurar'}</button>
-          ${rascunho.contas.length > 1 ? `<button class="cfg-btn ghost-danger" type="button" data-act="remover" ${emUso > 0 ? 'disabled title="Reatribua os agentes desta conta antes de remover"' : 'title="Remover conta"'} style="padding:4px 8px">${icone('trash', 12)}</button>` : ''}
+          <button class="cfg-btn ghost-danger" type="button" data-act="remover" ${emUso > 0 ? 'disabled title="Reatribua os agentes desta conta antes de remover"' : 'title="Remover conta"'} style="padding:4px 8px">${icone('trash', 12)}</button>
         </div>
       </div>
       ${aberta ? `
@@ -1510,7 +1595,6 @@ function renderizarConfigContas() {
               <option value="gemini" ${c.adapter === 'gemini' ? 'selected' : ''}>API HTTP · Google Gemini</option>
               <option value="openai" ${c.adapter === 'openai' ? 'selected' : ''}>API HTTP · OpenAI / OpenRouter</option>
               <option value="ollama" ${c.adapter === 'ollama' ? 'selected' : ''}>Ollama Local</option>
-              <option value="demo" ${c.adapter === 'demo' ? 'selected' : ''}>Demo (Simulado)</option>
             </select>
           </div>
         </div>
@@ -1553,7 +1637,7 @@ function renderizarConfigContas() {
         else if (['orcamentoTokens', 'temperatura', 'maxTokens'].includes(k)) c[k] = Number(inp.value);
         else c[k] = inp.value;
         if (k === 'id') contaExpandidaId = c.id;
-        c.subtitulo = `${c.nome} · ${(c.adapter || 'demo').toUpperCase()} (${c.modelo})`;
+        c.subtitulo = `${c.nome} · ${(c.adapter || 'cli').toUpperCase()} (${c.modelo})`;
         renderizarConfigContas();
         renderizarConfigAgentes();
         marcarAlteracaoConfig();
@@ -1579,14 +1663,16 @@ function criarNovaContaIA() {
   if (!rascunho) return;
   const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !rascunho.contas.some(c => c.id === l)) || ('X' + rascunho.contas.length);
   const cor = CORES_CONTAS_IA[rascunho.contas.length % CORES_CONTAS_IA.length];
-  const cliDisp = clisDetectadas.find(c => c.categoria === 'agente-cli' && c.instalado);
+  const cliDisp = clisDetectadas.find(c => c.categoria === 'agente-cli' && c.instalado && c.comando !== 'ollama');
+  const ollamaInst = clisDetectadas.find(c => c.comando === 'ollama' && c.instalado);
+  const adapterPadrao = cliDisp ? 'cli' : (ollamaInst ? 'ollama' : 'gemini');
   rascunho.contas.push({
     id: idNovo,
-    nome: `Conta ${idNovo}`,
-    subtitulo: cliDisp ? `Conta ${idNovo} · CLI (${cliDisp.comando})` : `Conta ${idNovo} · DEMO`,
+    nome: cliDisp ? `${cliDisp.nome}` : `Conta ${idNovo}`,
+    subtitulo: cliDisp ? `${cliDisp.nome} · CLI (${cliDisp.comando})` : `Conta ${idNovo} · ${adapterPadrao.toUpperCase()}`,
     cor,
-    adapter: cliDisp ? 'cli' : 'demo',
-    modelo: cliDisp ? `${cliDisp.comando}-cli` : 'gemini-2.5-flash',
+    adapter: adapterPadrao,
+    modelo: cliDisp ? `${cliDisp.comando}-cli` : (ollamaInst ? 'qwen2.5-coder:7b' : 'gemini-2.5-flash'),
     chaveEnv: 'GEMINI_API_KEY',
     url: 'http://localhost:11434',
     comando: cliDisp?.comando || 'claude',
@@ -1595,6 +1681,7 @@ function criarNovaContaIA() {
     maxTokens: 8192,
     orcamentoTokens: 0
   });
+  contaExpandidaId = idNovo;
   renderizarConfigContas();
   renderizarContasAtivasNoCli();
   renderizarConfigAgentes();
@@ -1619,7 +1706,7 @@ function renderizarContasAtivasNoCli() {
         <div style="min-width:0">
           <div class="cfg-row-title">
             <span>${esc(c.nome)}</span>
-            <span class="badge-beta">${esc((c.adapter || 'demo').toUpperCase())}</span>
+            <span class="badge-beta">${esc((c.adapter || 'cli').toUpperCase())}</span>
             <span style="font-size:11px;color:var(--cfg-muted)">${emUso} agente(s)</span>
           </div>
           <div class="cfg-row-desc mono">${esc(c.adapter === 'cli' ? `${c.comando || 'cli'} ${(c.args || []).join(' ')}` : (c.modelo || 'padrao'))}</div>
@@ -1812,13 +1899,17 @@ function renderizarConfigAgentes() {
   const editor = $('cfg-ag-editor');
   const a = rascunho.agentes[agEditIdx];
   if (!editor) return;
+  if (!projetos.length) {
+    editor.innerHTML = `<div style="padding:48px 24px;text-align:center;color:var(--cfg-muted)">Nenhum projeto fundado ainda. Crie um projeto na aba <b>Projetos</b> apontando para uma pasta local real.</div>`;
+    return;
+  }
   if (!a) {
-    editor.innerHTML = `<div style="padding:40px;text-align:center;color:var(--cfg-muted)">Selecione um integrante à esquerda ou crie um novo agente.</div>`;
+    editor.innerHTML = `<div style="padding:48px 24px;text-align:center;color:var(--cfg-muted)">Nenhum agente neste projeto ainda. Clique em <b>+ Novo agente</b> na barra lateral para montar sua equipe.</div>`;
     return;
   }
 
   const ehLider = a.papel === 'lider';
-  const podeExcluir = !ehLider && rascunho.agentes.length > 2;
+  const podeExcluir = !ehLider;
   const salasTrab = salasAtivas().filter(s => s.tipo === 'trabalho');
   if (ehLider) a.sala = 'presidencia';
   else if (a.sala === 'presidencia' || !salasTrab.some(s => s.id === a.sala)) a.sala = salasTrab[0]?.id || 'core';
@@ -1826,7 +1917,9 @@ function renderizarConfigAgentes() {
   const contaAtual = rascunho.contas.find(c => c.id === a.conta) || rascunho.contas[0];
   if ($('ag-mob-atual-lbl')) $('ag-mob-atual-lbl').textContent = `${a.nome} · ${projetoAtivo()?.nome || ''}`;
 
-  const opcoesContas = rascunho.contas.map(c => `<option value="${esc(c.id)}" ${a.conta === c.id ? 'selected' : ''}>${esc(c.id)} — ${esc(c.nome)} (${esc((c.adapter || 'demo').toUpperCase())})</option>`).join('');
+  const opcoesContas = rascunho.contas.length
+    ? rascunho.contas.map(c => `<option value="${esc(c.id)}" ${a.conta === c.id ? 'selected' : ''}>${esc(c.id)} — ${esc(c.nome)} (${esc((c.adapter || 'cli').toUpperCase())})</option>`).join('')
+    : '<option value="">Nenhuma IA conectada</option>';
   const opcoesSalas = ehLider
     ? `<option value="presidencia" selected>Sala do Diretor Geral (Exclusiva)</option>`
     : salasTrab.map(s => `<option value="${esc(s.id)}" ${a.sala === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('');
@@ -2528,7 +2621,7 @@ function abrirModalNovoAgente() {
   }
   if (selConta) {
     selConta.innerHTML = rascunho.contas
-      .map(c => `<option value="${esc(c.id)}">${esc(c.id)} — ${esc(c.nome)} (${esc((c.adapter || 'demo').toUpperCase())})</option>`).join('');
+      .map(c => `<option value="${esc(c.id)}">${esc(c.id)} — ${esc(c.nome)} (${esc((c.adapter || 'cli').toUpperCase())})</option>`).join('');
   }
   if ($('na-busca-preset')) $('na-busca-preset').value = '';
   if ($('na-auto-objetivo')) $('na-auto-objetivo').value = '';
@@ -3386,7 +3479,7 @@ function renderizarEstatisticas() {
         <div class="cfg-row-title">
           <span class="badge-sm" style="background:${esc(c.cor || '#64748b')}">${esc(c.id)}</span>
           <span>${esc(c.nome)}</span>
-          <span class="st-tag">${esc(c.adapter || 'demo')}</span>
+          <span class="st-tag">${esc(c.adapter || 'cli')}</span>
         </div>
         <div class="cfg-row-desc mono">${esc(c.modelo || 'padrao')}</div>
       </div>
@@ -3729,8 +3822,10 @@ function renderizarPopoverUso() {
   const contasHtml = lista.map(c => {
     const orc = Number(c.orcamentoTokens || 0);
     const pct = orc > 0 ? Math.min(100, Math.round(((c.tokensUsados || 0) / orc) * 100)) : 0;
-    const statusLbl = c.adapter === 'demo' ? 'Demo' : (c.chaveDefinida === false && ['gemini', 'openai'].includes(c.adapter) ? 'Sem chave' : 'Pronto');
-    const statusCls = statusLbl === 'Pronto' ? 'ok' : (statusLbl === 'Sem chave' ? 'warn' : '');
+    const statusLbl = c.pronta
+      ? 'Pronto'
+      : (c.adapter === 'cli' ? 'CLI ausente' : (c.chaveDefinida === false && ['gemini', 'openai'].includes(c.adapter) ? 'Sem chave' : 'Incompleto'));
+    const statusCls = statusLbl === 'Pronto' ? 'ok' : 'warn';
     return `
       <div class="pop-acc-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px">
@@ -3750,7 +3845,7 @@ function renderizarPopoverUso() {
         ` : ''}
       </div>
     `;
-  }).join('') || '<div style="font-size:12px;color:var(--cfg-muted)">Nenhuma conta cadastrada.</div>';
+  }).join('') || '<div style="font-size:12px;color:var(--cfg-muted);text-align:center;padding:10px 4px">Conecte uma IA para acompanhar o uso.</div>';
 
   body.innerHTML = kpisHtml + contasHtml;
 }
@@ -4645,9 +4740,19 @@ $('filtros-bar').onclick = e => {
   renderizarSidebar();
 };
 
-const enviarPedido = () => {
+const enviarPedido = async () => {
   const texto = $('t').value.trim();
   if (!texto) return;
+  if (!projetoAtivo()) {
+    const ir = await pedirConfirmacao('Nenhum projeto fundado', 'Você ainda não fundou nenhum projeto local. Deseja abrir a tela Projetos para apontar para uma pasta real do seu computador?');
+    if (ir) alternarSuperficie('config', 'pane-projetos');
+    return;
+  }
+  if (!iaConectada) {
+    const ir = await pedirConfirmacao('Nenhuma IA conectada', 'Conecte pelo menos uma IA real (CLI local, chave de API ou Ollama) antes de enviar pedidos ao Diretor Geral.\n\nDeseja abrir Motores IA agora?');
+    if (ir) alternarSuperficie('config', 'pane-motores');
+    return;
+  }
   enviar({
     t: 'comando',
     projetoId: projetoAtivoId,
@@ -4662,6 +4767,14 @@ const enviarPedido = () => {
 };
 $('env').onclick = enviarPedido;
 $('t').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) enviarPedido(); };
+
+$('btn-resetar-estado-limpo')?.addEventListener('click', async () => {
+  const ok = await pedirConfirmacao(
+    'Resetar para estado limpo',
+    'Esta ação limpa todos os projetos, agentes e contas salvos no config.json local (os arquivos reais das suas pastas no disco não serão alterados). Continuar?'
+  );
+  if (ok) enviar({ t: 'resetarEstadoLimpo' });
+});
 
 $('par').onclick = async () => {
   const p = projetoAtivo();

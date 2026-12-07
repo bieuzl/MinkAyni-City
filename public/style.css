@@ -2070,6 +2070,14 @@ textarea:focus-visible,
   display: inline-block; width: 6px; height: 6px; border-radius: 50%;
   background: #34d399; margin-left: 3px;
 }
+.sb-dot-warn {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: #f59e0b; margin-right: 5px;
+}
+.sb-dot-ok {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: #34d399; margin-right: 5px;
+}
 
 /* Cabeçalho Hero das Páginas de Configuração (Fiel aos frames f01/f04/f05) */
 .cfg-page-head {

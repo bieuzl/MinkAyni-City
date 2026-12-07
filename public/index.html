@@ -27,7 +27,7 @@
         <div class="brand-title">MinkAyni</div>
         <div class="brand-sub">
           <span id="st-pill" class="pill-conn off"><i></i> <span id="st-txt">Conectando</span></span>
-          <span id="ver" class="mono">v1.0.0</span>
+          <span id="ver" class="mono">v1.1.0</span>
         </div>
       </div>
     </div>
@@ -50,8 +50,8 @@
     </div>
 
     <div class="kpis" aria-label="Indicadores da cidade">
-      <div class="kpi"><b id="k-salas">3</b><span>prédios</span></div>
-      <div class="kpi"><b id="k-agentes">28</b><span>agentes</span></div>
+      <div class="kpi"><b id="k-salas">0</b><span>prédios</span></div>
+      <div class="kpi"><b id="k-agentes">0</b><span>agentes</span></div>
       <div class="kpi" id="box-trab"><b id="k-trab">0</b><span>trabalhando</span></div>
       <div class="kpi"><b id="k-dorm">0</b><span>dormindo</span></div>
       <div class="kpi" id="box-prec" title="Clique para ir ao prédio com aprovação pendente"><b id="k-prec">0</b><span>precisam de você</span></div>
@@ -1140,6 +1140,15 @@
                         </label>
                       </div>
                     </div>
+                    <div class="cfg-row">
+                      <div class="cfg-row-info">
+                        <div class="cfg-row-title">Resetar para estado limpo</div>
+                        <div class="cfg-row-desc">Remove todos os projetos, agentes e contas salvos no <code>config.json</code> local, reiniciando a cidade vazia com 0 prédios e 0 IAs.</div>
+                      </div>
+                      <div class="cfg-row-ctrl">
+                        <button class="cfg-btn ghost-danger" id="btn-resetar-estado-limpo" type="button"><span data-ico="trash" data-sz="13"></span> Resetar para estado limpo</button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1232,16 +1241,16 @@
     <footer id="cfg-statusbar">
       <div class="sb-side">
         <button class="sb-btn" id="sb-btn-uso" type="button" title="Ver uso detalhado das contas">
-          <span id="sb-uso-contas">Usado · Conta A 0 tok</span>
+          <span id="sb-uso-contas">Sem IA conectada</span>
         </button>
         <span class="sb-sep" id="sb-sep-uso"></span>
-        <span class="sb-item" id="sb-aviso-modo">Modo simulado ativo</span>
+        <span class="sb-item" id="sb-aviso-modo"><i class="sb-dot-warn" id="sb-ia-dot"></i> Sem IA conectada</span>
         <button class="sb-btn" id="sb-btn-refresh" type="button" title="Reescanear CLIs instaladas">
           <span data-ico="refresh" data-sz="12"></span>
         </button>
       </div>
       <div class="sb-side">
-        <span class="sb-item"><span data-ico="users" data-sz="12"></span> <span id="sb-agentes-lbl">14 agentes</span></span>
+        <span class="sb-item"><span data-ico="users" data-sz="12"></span> <span id="sb-agentes-lbl">0 prédios · 0 agentes</span></span>
         <span class="sb-sep" id="sb-sep-manter"></span>
         <button class="sb-btn" id="sb-btn-manter" type="button" title="Modo Manter Ativo (Keep-Awake)">
           <span data-ico="zap" data-sz="12"></span> <span id="sb-manter-lbl">Agente</span><i class="sb-dot-on" id="sb-manter-dot"></i>
@@ -1642,35 +1651,44 @@
       <div class="cfg-grid-2" style="margin-bottom:12px">
         <div class="cfg-field">
           <label>Nome do Projeto / Edifício</label>
-          <input class="cfg-input" id="lote-nome" placeholder="Ex.: Sabor Local App">
+          <input class="cfg-input" id="lote-nome" placeholder="Ex.: Meu App Web">
         </div>
         <div class="cfg-field">
-          <label>Pasta do Projeto (dentro do workspace)</label>
-          <input class="cfg-input mono-in" id="lote-pasta" placeholder="./projetos/sabor-local">
+          <label>Pasta local existente no computador</label>
+          <input class="cfg-input mono-in" id="lote-pasta" placeholder="/Users/voce/projetos/meu-app">
         </div>
       </div>
 
       <div class="cfg-field">
-        <label>Porte Arquitetônico e Equipe Gerada</label>
+        <label>Porte Arquitetônico do Edifício</label>
         <div class="portes-grid" id="lote-portes-grid">
           <button type="button" class="porte-card" data-porte="estudio">
             <b>Estúdio Compacto</b>
-            <small>4 ambientes (2×2) · 5 agentes exclusivos (Diretor, Prompter, 2 Devs, 1 QA)</small>
+            <small>4 ambientes (2×2) · ideal para projetos enxutos</small>
           </button>
           <button type="button" class="porte-card ativo" data-porte="agencia">
             <b>Agência Média</b>
-            <small>6 setores (2×3) · 9 agentes exclusivos com UI, Backend e QA</small>
+            <small>6 setores (2×3) · salas de UI, Backend, Core e QA</small>
           </button>
           <button type="button" class="porte-card" data-porte="sede">
             <b>Sede Corporativa</b>
-            <small>10 setores completos (2×5) · 14 agentes especializados</small>
+            <small>10 setores completos (2×5) · estrutura completa</small>
           </button>
         </div>
       </div>
 
-      <div class="cfg-field" style="max-width:240px;margin-bottom:14px">
-        <label>Conta Principal do Edifício</label>
-        <select class="cfg-select" id="lote-conta"></select>
+      <div class="cfg-grid-2" style="margin-bottom:14px">
+        <div class="cfg-field">
+          <label>Equipe inicial</label>
+          <select class="cfg-select" id="lote-equipe-inicial">
+            <option value="vazia" selected>Equipe em branco (criar agentes um a um)</option>
+            <option value="estrutura">Aplicar estrutura inicial de equipe</option>
+          </select>
+        </div>
+        <div class="cfg-field">
+          <label>Conta Principal (opcional)</label>
+          <select class="cfg-select" id="lote-conta"></select>
+        </div>
       </div>
 
       <div style="display:flex;justify-content:flex-end;gap:8px;align-items:center">

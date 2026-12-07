@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 
-const VERSAO = 'v1.0.0';
+const VERSAO = 'v1.1.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const CFG_PATH = path.join(ROOT, 'config.json');
@@ -208,24 +208,79 @@ function normalizarPerfisCli(raw = {}) {
   return base;
 }
 
-let cfg = JSON.parse(fs.readFileSync(CFG_PATH, 'utf8'));
+function criarConfigLimpa() {
+  return {
+    porta: 4760,
+    checkpointGit: false,
+    prefixoCommit: 'minkayni: ',
+    permitirEscritaApi: true,
+    orquestracao: {
+      tetoTokensPadrao: 0,
+      cooldownMinPadrao: 5,
+      descansoAutoRateLimit: true,
+      usarPrompter: true,
+      revisaoPadrao: true,
+      usarQA: true,
+      fallbackEntreSalas: true,
+      incluirEstadoBriefing: true,
+      incluirGitBriefing: true,
+      commitsBriefing: 5,
+      incluirArquivosContexto: true,
+      limiteContextoKb: 24,
+      timeoutExecucaoSeg: 180,
+      limiarCansado: 50,
+      limiarExausto: 20,
+      regrasRoteamento: [
+        { sala: 'frontend', palavras: 'tela|ui|ux|css|layout|botao|botão|visual|pagina|página|front|design|card|modal' },
+        { sala: 'dados', palavras: 'api|banco|sql|dados|schema|json|endpoint|rota|auth|tabela' },
+        { sala: 'devops', palavras: 'docker|ci|cd|infra|seguranca|segurança|servidor|nginx|cloud|monitor|log' },
+        { sala: 'entrega', palavras: 'deploy|release|git|pr|doc|readme|entrega|build|pacote' }
+      ]
+    },
+    simulacao: {
+      velocidadeBonecos: 1,
+      mostrarPlaquetas: true,
+      mostrarBaloes: true,
+      mostrarCarros: true,
+      volumeSom: 50
+    },
+    ambiente: { ...DEFAULTS_AMBIENTE },
+    confirmacoes: { ...DEFAULTS_CONFIRMACOES },
+    fluxos: { ...DEFAULTS_FLUXOS },
+    perfisCli: normalizarPerfisCli({}),
+    notificacoes: { ativadas: true, tarefaConcluida: true, precisaAprovacao: true, passagemBastao: true, som: 'triunfo', suprimirEmFoco: false },
+    aparencia: { tamanhoFonteLog: 12, mostrarUsoBarra: true, mostrarClisBarra: true, mostrarRecursosBarra: true, mostrarPortasBarra: true },
+    sistema: { manterAtivo: 'agente', mobileModo: 'lan', mobileManterTerminal: true, vozAtivada: false, vozIdioma: 'pt-BR', botsAtivados: false, automacoesBeta: false },
+    comandosRapidos: [],
+    mcps: [],
+    contas: [],
+    projetos: []
+  };
+}
+
+let cfg;
+if (fs.existsSync(CFG_PATH)) {
+  try {
+    cfg = JSON.parse(fs.readFileSync(CFG_PATH, 'utf8'));
+  } catch {
+    cfg = criarConfigLimpa();
+  }
+} else {
+  cfg = criarConfigLimpa();
+  fs.writeFileSync(CFG_PATH, JSON.stringify(cfg, null, 2));
+}
 cfg.ambiente = normalizarAmbiente(cfg.ambiente);
 cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
 cfg.fluxos = normalizarFluxos(cfg.fluxos);
 cfg.perfisCli = normalizarPerfisCli(cfg.perfisCli);
-
-// Migração automática caso config.json antigo não tenha array "projetos"
-if (!Array.isArray(cfg.projetos) || !cfg.projetos.length) {
-  cfg.projetos = [{
-    id: 'sede-principal',
-    lote: 0,
-    nome: 'Sede MinkAyni',
-    pasta: cfg.pasta || './projeto',
-    porte: 'sede',
-    checkpointGit: Boolean(cfg.checkpointGit),
-    salas: cfg.salas,
-    agentes: cfg.agentes
-  }];
+if (!Array.isArray(cfg.projetos)) cfg.projetos = [];
+if (!Array.isArray(cfg.contas)) cfg.contas = [];
+// Remove qualquer conta legada do antigo adaptador "demo"
+cfg.contas = cfg.contas.filter(c => c && c.adapter && c.adapter !== 'demo');
+if (cfg.simulacao) {
+  delete cfg.simulacao.demoMinMs;
+  delete cfg.simulacao.demoMaxMs;
+  delete cfg.simulacao.demoTokensBase;
 }
 
 const orq = () => ({ tetoTokensPadrao: 0, cooldownMinPadrao: 5, descansoAutoRateLimit: true, ...(cfg.orquestracao || {}) });
@@ -518,9 +573,42 @@ function extrairCooldownMinDeErro(texto) {
   return null;
 }
 
-function resolverPastaSegura(pastaRel) {
-  const tent = path.resolve(ROOT, String(pastaRel || './projeto'));
-  return tent.startsWith(WORKSPACE_ROOT) ? tent : path.resolve(ROOT, './projeto');
+function resolverPastaReal(pastaBruta) {
+  const txt = String(pastaBruta || '').trim();
+  if (!txt) return '';
+  const exp = txt.startsWith('~/') ? path.join(HOME_DIR, txt.slice(2))
+    : txt.startsWith('$HOME/') ? path.join(HOME_DIR, txt.slice(6))
+    : txt;
+  return path.resolve(ROOT, exp);
+}
+
+function validarPastaExistente(pastaBruta) {
+  const abs = resolverPastaReal(pastaBruta);
+  if (!abs) throw new Error('Informe o caminho de uma pasta local existente no computador.');
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+    throw new Error(`Pasta não encontrada no disco: ${abs}`);
+  }
+  return abs;
+}
+
+function contaEstaPronta(c) {
+  if (!c || !c.adapter || c.adapter === 'demo') return false;
+  if (c.adapter === 'cli') {
+    const cmd = String(c.comando || '').trim();
+    if (!cmd || MOTORES_SISTEMA_BLOQUEADOS.has(cmd)) return false;
+    return Boolean(procurarBinarioNoSistema(cmd));
+  }
+  if (c.adapter === 'gemini' || c.adapter === 'openai') {
+    return Boolean(c.chaveEnv && process.env[c.chaveEnv]);
+  }
+  if (c.adapter === 'ollama') {
+    return Boolean(c.url && c.modelo);
+  }
+  return false;
+}
+
+function algumaIaConectada() {
+  return Object.values(CONTAS).some(contaEstaPronta);
 }
 
 function normalizarSalaNoProjeto(a, salasMap) {
@@ -548,18 +636,15 @@ function sincronizarCidade() {
   // 1. Contas globais da cidade (nunca permite git/gh/node como motor de IA)
   const idsContas = new Set();
   for (const c of (cfg.contas || [])) {
+    if (!c || !c.adapter || c.adapter === 'demo') continue;
     if (c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())) {
-      c.comando = 'codex';
-      c.args = [...DEFAULTS_PERFIS_CLI.codex.args];
-      c.modelo = 'codex-cli';
+      continue;
     }
     idsContas.add(c.id);
     const ant = CONTAS[c.id];
     CONTAS[c.id] = { temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0, ...c, tokensUsados: ant ? ant.tokensUsados : 0 };
   }
   for (const id of Object.keys(CONTAS)) if (!idsContas.has(id)) delete CONTAS[id];
-  const idsContasArr = Object.keys(CONTAS);
-  const contaA = idsContasArr[0] || 'A', contaB = idsContasArr[1] || contaA;
 
   // 2. Edifícios / Projetos independentes em cada lote (0..5)
   const lotesOcupados = new Set();
@@ -578,20 +663,21 @@ function sincronizarCidade() {
     const porte = PORTES_VALIDOS.has(pCfg.porte) ? pCfg.porte : 'sede';
     pCfg.porte = porte;
     pCfg.nome = String(pCfg.nome || `Projeto ${lote + 1}`).slice(0, 60);
-    pCfg.pasta = String(pCfg.pasta || `./projetos/${id}`).slice(0, 140);
+    pCfg.pasta = String(pCfg.pasta || '').trim().slice(0, 260);
 
     const salasArr = gerarSalasPorPorte(porte);
     pCfg.salas = salasArr;
-    if (!Array.isArray(pCfg.agentes) || !pCfg.agentes.some(a => a.papel === 'lider')) {
-      pCfg.agentes = gerarEquipePorPorte(porte, id, contaA, contaB);
-    }
+    if (!Array.isArray(pCfg.agentes)) pCfg.agentes = [];
 
-    const WD = resolverPastaSegura(pCfg.pasta);
-    const HB = path.join(WD, '.minkayni');
-    const ARQ_ESTADO = path.join(HB, 'estado.md');
-    const ARQ_ARTEFATOS = path.join(HB, 'artefatos');
-    const DIR_WORKTREES = path.join(HB, 'worktrees');
-    fs.mkdirSync(ARQ_ARTEFATOS, { recursive: true });
+    const WD = resolverPastaReal(pCfg.pasta);
+    const pastaValida = Boolean(WD && fs.existsSync(WD) && fs.statSync(WD).isDirectory());
+    const HB = WD ? path.join(WD, '.minkayni') : '';
+    const ARQ_ESTADO = HB ? path.join(HB, 'estado.md') : '';
+    const ARQ_ARTEFATOS = HB ? path.join(HB, 'artefatos') : '';
+    const DIR_WORKTREES = HB ? path.join(HB, 'worktrees') : '';
+    if (pastaValida && ARQ_ARTEFATOS) {
+      try { fs.mkdirSync(ARQ_ARTEFATOS, { recursive: true }); } catch {}
+    }
 
     let rt = PROJETOS.get(id);
     const mudouPasta = !rt || rt.WD !== WD;
@@ -616,6 +702,7 @@ function sincronizarCidade() {
     rt.nome = pCfg.nome;
     rt.cor = pCfg.cor || ['#eab308', '#3b82f6', '#10b981', '#f97316', '#ec4899', '#8b5cf6'][lote % 6];
     rt.pasta = pCfg.pasta;
+    rt.pastaValida = pastaValida;
     rt.porte = porte;
     rt.comandoSetup = String(pCfg.comandoSetup || '').slice(0, 200);
     rt.comandoPosEntrega = String(pCfg.comandoPosEntrega || '').slice(0, 200);
@@ -937,12 +1024,19 @@ function serializarProjeto(rt) {
 const snap = () => {
   const projs = [...PROJETOS.values()].sort((a, b) => a.lote - b.lote).map(serializarProjeto);
   const primeiro = projs[0] || {};
+  const contasSnap = Object.values(CONTAS).map(c => ({
+    ...c,
+    chaveDefinida: c.chaveEnv ? Boolean(process.env[c.chaveEnv]) : true,
+    pronta: contaEstaPronta(c)
+  }));
+  const iaConectada = contasSnap.some(c => c.pronta);
   send({
     t: 'snap',
     versao: VERSAO,
+    iaConectada,
     configCompleta: {
       porta: cfg.porta,
-      pasta: primeiro.pasta || './projeto',
+      pasta: primeiro.pasta || '',
       checkpointGit: Boolean(cfg.checkpointGit),
       prefixoCommit: cfg.prefixoCommit || 'minkayni: ',
       permitirEscritaApi: cfg.permitirEscritaApi !== false,
@@ -964,7 +1058,7 @@ const snap = () => {
     ipLan: obterIpLan(),
     hostname: os.hostname(),
     clisDetectadas,
-    contas: Object.values(CONTAS).map(c => ({ ...c, chaveDefinida: c.chaveEnv ? Boolean(process.env[c.chaveEnv]) : true })),
+    contas: contasSnap,
     projetos: projs,
     // Compatibilidade direta para painéis que leem o 1º projeto como fallback
     salas: primeiro.salas || [],
@@ -1015,8 +1109,8 @@ function dorme(rt, a, motivo = 'recolheu-se ao Dormitório para cooldown', coold
 function acorda(rt, a, manual = false) {
   a.usados = 0;
   a.acordaEm = null;
-  definirEstado(a, 'ocioso', 'idle', 'Energia 100% · aguardando instruções');
-  registrarAtividade(rt, `${a.nome} ${manual ? 'foi acordado manualmente' : 'acordou com 100% de energia'}`, a.id, 'ok');
+  definirEstado(a, 'ocioso', 'idle', 'Aguardando instruções');
+  if (manual) registrarAtividade(rt, `${a.nome} foi acordado manualmente`, a.id, 'ok');
   snap();
 }
 
@@ -1053,15 +1147,8 @@ setInterval(() => {
 }, 1000);
 
 // ============================================================================
-// ADAPTADORES DE IA (DEMO, GEMINI, OPENAI-COMPAT, OLLAMA, CLI)
+// ADAPTADORES DE IA (GEMINI, OPENAI-COMPAT, OLLAMA, CLI) — 100% REAIS
 // ============================================================================
-
-const sleep = (ms, sig) => new Promise((ok, no) => {
-  if (sig?.aborted) return no(sig.reason ?? new Cancelado());
-  const onAbort = () => { clearTimeout(t); no(sig.reason ?? new Cancelado()); };
-  const t = setTimeout(() => { sig?.removeEventListener('abort', onAbort); ok(); }, ms);
-  sig?.addEventListener('abort', onAbort, { once: true });
-});
 
 const cfgEfetiva = a => {
   const c = CONTAS[a.conta] || Object.values(CONTAS)[0] || {};
@@ -1088,13 +1175,13 @@ const cfgEfetiva = a => {
   }
   const promptSis = partes.join('\n\n');
   return {
-    contaId: c.id || a.conta,
-    adapter: a.adapter || c.adapter || 'demo',
-    modelo: a.modelo || c.modelo || 'gemini-2.5-flash',
+    contaId: c.id || a.conta || '',
+    adapter: a.adapter || c.adapter || '',
+    modelo: a.modelo || c.modelo || '',
     chaveEnv: a.chaveEnv || c.chaveEnv || 'GEMINI_API_KEY',
     url: a.url || c.url || 'http://localhost:11434',
-    comando: a.comando || c.comando || 'gemini',
-    args: a.args || c.args || ['-p'],
+    comando: a.comando || c.comando || '',
+    args: a.args || c.args || [],
     temperatura: a.temperatura ?? c.temperatura ?? 0.3,
     maxTokens: a.maxTokens ?? c.maxTokens ?? 8192,
     promptSistema: promptSis,
@@ -1103,20 +1190,6 @@ const cfgEfetiva = a => {
 };
 
 const ad = {
-  async demo(a, p, sig) {
-    const minMs = Math.max(200, Number(sim().demoMinMs ?? 1500));
-    const maxMs = Math.max(minMs + 100, Number(sim().demoMaxMs ?? 2700));
-    const baseTok = Math.max(20, Number(sim().demoTokensBase ?? 180));
-    await sleep(minMs + Math.random() * (maxMs - minMs), sig);
-    const resumo = p.replace(/\s+/g, ' ').trim().slice(-110);
-    if (a.papel === 'engenheiro-de-prompt') {
-      return { texto: `Especificação refinada: "${resumo}". Estruture módulos limpos, acessíveis e testáveis.`, tokens: Math.round(baseTok * 0.8 + Math.random() * 80) };
-    }
-    if (a.papel === 'revisor') {
-      return { texto: `Inspeção aprovada por ${a.nome}: arquitetura íntegra, sem regressões detectadas.`, tokens: Math.round(baseTok * 0.65 + Math.random() * 60) };
-    }
-    return { texto: `[Entrega ${a.nome}] Implementação concluída para: ${resumo}`, tokens: Math.round(baseTok + Math.random() * 140) };
-  },
   async gemini(a, p, sig, ef) {
     const chave = process.env[ef.chaveEnv];
     if (!chave) throw new Error(`Variável ${ef.chaveEnv} ausente no ambiente`);
@@ -1249,7 +1322,8 @@ async function rodaNoProjeto(rt, a, p, descCurta, parentSig) {
   registrarAtividade(rt, descCurta, a.id, 'work');
   snap();
   try {
-    const fn = ad[ef.adapter] || ad.demo;
+    const fn = ad[ef.adapter];
+    if (!fn) throw new Error('Nenhuma IA real configurada para esta conta. Conecte um motor em Motores IA.');
     const r = await fn(a, p, ctrl.signal, ef, rt.WD);
     a.usados += r.tokens;
     if (contaObj) contaObj.tokensUsados += r.tokens;
@@ -1563,7 +1637,18 @@ wss.on('connection', ws => {
 
     if (d.t === 'comando' && String(d.texto || '').trim()) {
       const rt = localizarProjeto(d.projetoId);
-      if (!rt) return;
+      if (!rt) {
+        ws.send(JSON.stringify({ t: 'avisoSistema', tipo: 'sem-projeto', mensagem: 'Nenhum projeto ativo. Funde um projeto em um lote apontando para uma pasta local existente.' }));
+        return;
+      }
+      if (!Object.keys(CONTAS).length || !algumaIaConectada()) {
+        ws.send(JSON.stringify({ t: 'avisoSistema', tipo: 'sem-ia', mensagem: 'Nenhuma IA conectada. Configure uma CLI local, API Key ou Ollama em Motores IA antes de enviar pedidos.' }));
+        return;
+      }
+      if (!Object.keys(rt.A).length) {
+        ws.send(JSON.stringify({ t: 'avisoSistema', tipo: 'sem-agentes', mensagem: 'Este projeto ainda não possui agentes. Crie sua equipe em Equipes antes de enviar pedidos.' }));
+        return;
+      }
       const texto = String(d.texto).trim().slice(0, 4000);
       if (rt.rodando) registrarAtividade(rt, `Pedido na fila (${rt.fila.length + 1}): ${texto.slice(0, 60)}`, 'voce', 'info');
       rt.fila.push({
@@ -1601,35 +1686,34 @@ wss.on('connection', ws => {
       try {
         const lote = Math.max(0, Math.min(5, Math.floor(Number(d.lote ?? 0))));
         if ([...PROJETOS.values()].some(p => p.lote === lote)) throw new Error('Este lote já possui um edifício');
-        const nome = String(d.nome || `Projeto Lote ${lote + 1}`).trim().slice(0, 60);
+        const nome = String(d.nome || '').trim().slice(0, 60);
+        if (!nome) throw new Error('Informe um nome para o projeto');
         const slug = nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `lote-${lote + 1}`;
         const id = `${slug}-${Math.random().toString(36).slice(2, 5)}`;
         const porte = PORTES_VALIDOS.has(d.porte) ? d.porte : 'agencia';
-        const pastaBruta = String(d.pasta || `./projetos/${slug}`).trim();
-        const wdCheck = path.resolve(ROOT, pastaBruta);
-        if (!wdCheck.startsWith(WORKSPACE_ROOT)) throw new Error('A pasta deve estar dentro do workspace do MinkAyni');
-        const contaA = CONTAS[d.contaPadrao] ? d.contaPadrao : (Object.keys(CONTAS)[0] || 'A');
+        const pastaBruta = String(d.pasta || '').trim();
+        const wdValidado = validarPastaExistente(pastaBruta);
+        const contaA = CONTAS[d.contaPadrao] ? d.contaPadrao : (Object.keys(CONTAS)[0] || '');
         const contaB = Object.keys(CONTAS).find(k => k !== contaA) || contaA;
+        const agentesIniciais = d.equipeInicial === 'estrutura'
+          ? gerarEquipePorPorte(porte, id, contaA, contaB)
+          : [];
 
         cfg.projetos.push({
-          id, lote, nome, pasta: pastaBruta, porte, checkpointGit: false,
+          id, lote, nome, pasta: wdValidado, porte, checkpointGit: false,
           salas: gerarSalasPorPorte(porte),
-          agentes: gerarEquipePorPorte(porte, id, contaA, contaB)
+          agentes: agentesIniciais
         });
         sincronizarCidade();
         persistirConfigDisco();
         const novoRt = PROJETOS.get(id);
-        if (novoRt) registrarAtividade(novoRt, `Edifício "${nome}" (${porte.toUpperCase()}) inaugurado no Lote ${lote + 1}`, 'sistema', 'ok');
+        if (novoRt) await atualizarGitInfoProjeto(novoRt);
         snap();
         ws.send(JSON.stringify({ t: 'projetoCriado', ok: true, projetoId: id, lote }));
       } catch (err) {
         ws.send(JSON.stringify({ t: 'projetoCriado', ok: false, erro: err.message }));
       }
     } else if (d.t === 'removerProjeto' && d.projetoId) {
-      if (PROJETOS.size <= 1) {
-        ws.send(JSON.stringify({ t: 'configSalva', ok: false, erro: 'A cidade precisa manter ao menos 1 edifício ativo' }));
-        return;
-      }
       cfg.projetos = cfg.projetos.filter(p => p.id !== d.projetoId);
       sincronizarCidade();
       persistirConfigDisco();
@@ -1637,12 +1721,14 @@ wss.on('connection', ws => {
     } else if (d.t === 'salvarConfigCompleta' && d.cfg && typeof d.cfg === 'object') {
       try {
         const nc = d.cfg;
-        if (!Array.isArray(nc.contas) || !nc.contas.length) throw new Error('Mantenha ao menos 1 conta');
         cfg.checkpointGit = Boolean(nc.checkpointGit);
         cfg.prefixoCommit = String(nc.prefixoCommit || 'minkayni: ').slice(0, 40);
         cfg.permitirEscritaApi = nc.permitirEscritaApi !== false;
         cfg.orquestracao = { ...orq(), ...(nc.orquestracao || {}) };
-        cfg.simulacao = { ...sim(), ...(nc.simulacao || {}) };
+        if (nc.simulacao && typeof nc.simulacao === 'object') {
+          const { demoMinMs, demoMaxMs, demoTokensBase, ...visSim } = nc.simulacao;
+          cfg.simulacao = { ...sim(), ...visSim };
+        }
         cfg.ambiente = normalizarAmbiente({ ...amb(), ...(nc.ambiente || {}) });
         cfg.confirmacoes = normalizarConfirmacoes({ ...conf(), ...(nc.confirmacoes || {}) });
         cfg.fluxos = normalizarFluxos({ ...flux(), ...(nc.fluxos || {}) });
@@ -1654,17 +1740,16 @@ wss.on('connection', ws => {
         if (Array.isArray(nc.skills)) cfg.skills = normalizarSkills(nc.skills);
         if (Array.isArray(nc.mcps)) cfg.mcps = normalizarMcps(nc.mcps);
         if (nc.seguranca && typeof nc.seguranca === 'object') cfg.seguranca = normalizarSeguranca(nc.seguranca);
-        cfg.contas = (nc.contas || []).map(c => {
-          if (c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())) {
-            return { ...c, comando: 'codex', args: [...DEFAULTS_PERFIS_CLI.codex.args] };
-          }
-          return c;
-        });
+        cfg.contas = (Array.isArray(nc.contas) ? nc.contas : [])
+          .filter(c => c && c.adapter && c.adapter !== 'demo')
+          .filter(c => !(c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())));
 
         if (nc.projetoEditadoId && Array.isArray(nc.agentes)) {
           const pAlvo = cfg.projetos.find(p => p.id === nc.projetoEditadoId);
           if (pAlvo) {
-            if (nc.pasta) pAlvo.pasta = String(nc.pasta).slice(0, 140);
+            if (nc.pasta && nc.pasta.trim() && nc.pasta.trim() !== pAlvo.pasta) {
+              pAlvo.pasta = validarPastaExistente(nc.pasta);
+            }
             pAlvo.checkpointGit = Boolean(nc.checkpointGit);
             pAlvo.agentes = nc.agentes;
           }
@@ -1672,6 +1757,7 @@ wss.on('connection', ws => {
         sincronizarCidade();
         persistirConfigDisco();
         await escanearClisSistema();
+        await atualizarGitInfoCidade();
         snap();
         ws.send(JSON.stringify({ t: 'configSalva', ok: true }));
       } catch (err) {
@@ -1681,7 +1767,8 @@ wss.on('connection', ws => {
       const c = d.conta, ini = Date.now(), ctrl = new AbortController();
       const tmr = setTimeout(() => ctrl.abort(new Error('Timeout (15s)')), 15000);
       try {
-        const fn = ad[c.adapter] || ad.demo;
+        const fn = ad[c.adapter];
+        if (!fn) throw new Error('Adaptador inválido. Escolha CLI Local, Gemini, OpenAI ou Ollama.');
         const r = await fn({ nome: 'Teste', papel: 'codador' }, 'Responda apenas: CONECTADO', ctrl.signal, c, ROOT);
         clearTimeout(tmr);
         ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: r.texto.trim().slice(0, 140) }));
@@ -1782,7 +1869,7 @@ wss.on('connection', ws => {
       ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.minkayni/artefatos/${limpo}`, conteudo: fs.readFileSync(full, 'utf8').slice(0, 25000) }));
     } else if (d.t === 'executarTerminal' && typeof d.comando === 'string') {
       const rt = localizarProjeto(d.projetoId);
-      if (!rt) return;
+      const cwdExec = (rt && rt.pastaValida && rt.WD) ? rt.WD : ROOT;
       const sessaoId = String(d.sessaoId || 'console');
       const linha = d.comando.trim();
       if (!linha) return;
@@ -1795,8 +1882,9 @@ wss.on('connection', ws => {
       if (!tokens.length) return;
       const [cmdRaw, ...args] = tokens;
       const bin = procurarBinarioNoSistema(cmdRaw) || cmdRaw;
+      if (rt) registrarAtividade(rt, `Terminal: ${linha.slice(0, 90)}`, 'voce', 'info');
       try {
-        const proc = spawn(bin, args, { cwd: rt.WD, shell: false, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
+        const proc = spawn(bin, args, { cwd: cwdExec, shell: false, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
         filhos.add(proc);
         const tmr = setTimeout(() => { try { proc.kill(); } catch {} }, 30000);
         proc.stdout.on('data', chunk => {
@@ -1830,16 +1918,42 @@ wss.on('connection', ws => {
     } else if (d.t === 'atualizarProjeto' && d.projetoId) {
       const pCfg = cfg.projetos.find(p => p.id === d.projetoId);
       if (!pCfg) return;
-      if (typeof d.nome === 'string' && d.nome.trim()) pCfg.nome = d.nome.trim().slice(0, 60);
-      if (typeof d.cor === 'string' && /^#[0-9a-f]{6}$/i.test(d.cor)) pCfg.cor = d.cor;
-      if (typeof d.pasta === 'string' && d.pasta.trim()) pCfg.pasta = d.pasta.trim().slice(0, 140);
-      if (typeof d.comandoSetup === 'string') pCfg.comandoSetup = d.comandoSetup.trim().slice(0, 200);
-      if (typeof d.comandoPosEntrega === 'string') pCfg.comandoPosEntrega = d.comandoPosEntrega.trim().slice(0, 200);
-      if (typeof d.checkpointGit === 'boolean') pCfg.checkpointGit = d.checkpointGit;
-      sincronizarCidade();
-      persistirConfigDisco();
-      snap();
-      ws.send(JSON.stringify({ t: 'configSalva', ok: true }));
+      try {
+        if (typeof d.nome === 'string' && d.nome.trim()) pCfg.nome = d.nome.trim().slice(0, 60);
+        if (typeof d.cor === 'string' && /^#[0-9a-f]{6}$/i.test(d.cor)) pCfg.cor = d.cor;
+        if (typeof d.pasta === 'string' && d.pasta.trim()) pCfg.pasta = validarPastaExistente(d.pasta);
+        if (typeof d.comandoSetup === 'string') pCfg.comandoSetup = d.comandoSetup.trim().slice(0, 200);
+        if (typeof d.comandoPosEntrega === 'string') pCfg.comandoPosEntrega = d.comandoPosEntrega.trim().slice(0, 200);
+        if (typeof d.checkpointGit === 'boolean') pCfg.checkpointGit = d.checkpointGit;
+        sincronizarCidade();
+        persistirConfigDisco();
+        await atualizarGitInfoCidade();
+        snap();
+        ws.send(JSON.stringify({ t: 'configSalva', ok: true }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'configSalva', ok: false, erro: err.message }));
+      }
+    } else if (d.t === 'resetarEstadoLimpo') {
+      try {
+        for (const rt of PROJETOS.values()) {
+          rt.fila.length = 0;
+          rt.abortAtual?.abort(new Cancelado());
+          Object.values(rt.A).forEach(a => a.ctrl?.abort());
+        }
+        filhos.forEach(c => { try { c.kill(); } catch {} });
+        cfg = criarConfigLimpa();
+        estatisticas.tarefasConcluidas = 0;
+        estatisticas.tempoTotalMs = 0;
+        estatisticas.tokensTotais = 0;
+        estatisticas.trocasBastao = 0;
+        sincronizarCidade();
+        persistirConfigDisco();
+        await escanearClisSistema();
+        snap();
+        ws.send(JSON.stringify({ t: 'estadoResetado', ok: true }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'estadoResetado', ok: false, erro: err.message }));
+      }
     }
   });
 });
