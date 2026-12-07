@@ -2259,7 +2259,12 @@ const srv = http.createServer((q, r) => {
   if (!estaDentroDe(full, PUB_DIR) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
     r.writeHead(404); r.end(); return;
   }
-  r.writeHead(200, { 'content-type': MIMES[path.extname(full)] || 'application/octet-stream' });
+  r.writeHead(200, {
+    'content-type': MIMES[path.extname(full)] || 'application/octet-stream',
+    'cache-control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+    'pragma': 'no-cache',
+    'expires': '0'
+  });
   r.end(fs.readFileSync(full));
 });
 

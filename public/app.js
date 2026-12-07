@@ -5,8 +5,8 @@ import {
   obterGeometriaPredio, desenharJanelasAcesasFachada, desenharTerrenoDisponivel,
   desenharDetalhesDinamicosPredio, calcularRotaNoPredio, atribuirPosicoesAgentesCidade,
   desenharSpritePersonagem, gerarRetratoDataURL
-} from './world.js';
-import { icone, anelProgressoSVG, injetarIcones } from './icons.js';
+} from './world.js?v=1.7.0';
+import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=1.7.0';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
