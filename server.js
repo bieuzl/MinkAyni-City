@@ -1,0 +1,1598 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFile, spawn } from 'node:child_process';
+import { WebSocketServer } from 'ws';
+
+const VERSAO = 'v0.7.0';
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const WORKSPACE_ROOT = path.resolve(ROOT, '..');
+const CFG_PATH = path.join(ROOT, 'config.json');
+const PUB_DIR = path.join(ROOT, 'public');
+const HOME_DIR = process.env.HOME || os.homedir() || '';
+
+const DEFAULTS_AMBIENTE = {
+  editorPadrao: 'vscode',
+  isolamentoWorktree: 'compartilhado',
+  ocultarWorktreesExternas: false,
+  limpezaAutoMin: 0,
+  autoSalvarConfig: true,
+  abaInicial: 'campus',
+  extraPathCli: '/opt/homebrew/bin:/usr/local/bin'
+};
+
+const DEFAULTS_CONFIRMACOES = {
+  pararExecucaoAtiva: true,
+  limparEstadoProjeto: true,
+  excluirAgenteOuConta: true,
+  descartarPromptEditado: true,
+  resetarEnergiaGlobal: false
+};
+
+const DEFAULTS_FLUXOS = {
+  injetarAgentesMd: true,
+  injetarSkillsSetor: true,
+  verificacaoPosEntrega: false,
+  comandoPosEntrega: 'npm test',
+  salvarArtefatosHistorico: true
+};
+
+const DEFAULTS_PERFIS_CLI = {
+  claude: { comando: 'claude', args: ['-p', '--permission-mode', 'acceptEdits'], modoPermissao: 'acceptEdits', descricao: 'Anthropic Claude Code headless' },
+  codex: { comando: 'codex', args: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], modoPermissao: 'workspace-write', descricao: 'OpenAI Codex CLI não-interativo' },
+  gemini: { comando: 'gemini', args: ['-p', '--approval-mode', 'auto_edit'], modoPermissao: 'auto_edit', descricao: 'Google Gemini CLI headless' },
+  aider: { comando: 'aider', args: ['--yes-always', '--no-pretty', '--message'], modoPermissao: 'yes-always', descricao: 'Aider pair programming CLI' }
+};
+
+const EDITORES_VALIDOS = new Set(['vscode', 'cursor', 'zed', 'finder', 'terminal']);
+const ISOLAMENTOS_VALIDOS = new Set(['compartilhado', 'por-sala']);
+const PORTES_VALIDOS = new Set(['estudio', 'agencia', 'sede']);
+
+const DIRETRIZES_SETOR = {
+  core: 'Diretrizes Técnicas do Setor (Engenharia Core): Priorize arquitetura modular, contratos claros entre módulos e tratamento explícito de erros.',
+  frontend: 'Diretrizes Técnicas do Setor (Produto & UI): Construa interfaces semânticas, responsivas, acessíveis (WCAG AA) e com estados visuais bem definidos.',
+  dados: 'Diretrizes Técnicas do Setor (Arquitetura & Dados): Valide entradas nas fronteiras, preserve idempotência e proteja contra injeção e path traversal.',
+  qa: 'Diretrizes Técnicas do Setor (Qualidade & Verificação): Inspecione casos de borda, condições de corrida, vazamento de recursos e aderência ao pedido.',
+  devops: 'Diretrizes Técnicas do Setor (Infra & Segurança): Endureça execuções locais (127.0.0.1, shell: false) e mantenha automações reprodutíveis.',
+  entrega: 'Diretrizes Técnicas do Setor (Integração & Releases): Mantenha entregas coesas, changelogs objetivos e verificações limpas de build.',
+  prompt: 'Diretrizes Técnicas do Setor (Prompt & Escopo): Converta objetivos em especificações acionáveis listando arquivos impactados e critérios de aceite.'
+};
+
+const CATALOGO_CLIS = [
+  { id: 'claude', nome: 'Claude Code', comando: 'claude', categoria: 'agente-cli', presetArgs: ['-p', '--permission-mode', 'acceptEdits'], descricao: 'Anthropic Claude Code headless' },
+  { id: 'codex', nome: 'OpenAI Codex', comando: 'codex', categoria: 'agente-cli', presetArgs: ['exec', '--sandbox', 'workspace-write', '--ask-for-approval', 'never'], descricao: 'OpenAI Codex CLI não-interativo' },
+  { id: 'gemini', nome: 'Gemini CLI', comando: 'gemini', categoria: 'agente-cli', presetArgs: ['-p', '--approval-mode', 'auto_edit'], descricao: 'Google Gemini CLI headless' },
+  { id: 'aider', nome: 'Aider', comando: 'aider', categoria: 'agente-cli', presetArgs: ['--yes-always', '--no-pretty', '--message'], descricao: 'Aider pair programming CLI' },
+  { id: 'ollama', nome: 'Ollama', comando: 'ollama', categoria: 'runtime', presetArgs: ['list'], descricao: 'Runtime local de modelos abertos' },
+  { id: 'git', nome: 'Git', comando: 'git', categoria: 'scm', presetArgs: ['worktree', 'list'], descricao: 'Controle de versão e isolamento por worktrees' },
+  { id: 'gh', nome: 'GitHub CLI', comando: 'gh', categoria: 'scm', presetArgs: ['pr', 'status'], descricao: 'Automação de PRs e repositórios' },
+  { id: 'code', nome: 'VS Code', comando: 'code', categoria: 'editor', presetArgs: ['.'], descricao: 'Visual Studio Code CLI' },
+  { id: 'cursor', nome: 'Cursor', comando: 'cursor', categoria: 'editor', presetArgs: ['.'], descricao: 'Cursor AI Editor CLI' },
+  { id: 'zed', nome: 'Zed', comando: 'zed', categoria: 'editor', presetArgs: ['.'], descricao: 'Zed Editor de alta performance' },
+  { id: 'node', nome: 'Node.js', comando: 'node', categoria: 'runtime', presetArgs: ['--test'], descricao: 'Runtime JavaScript' }
+];
+
+// ============================================================================
+// GERADORES DE PLANTAS E EQUIPES EXCLUSIVAS POR PORTE (ESTÚDIO, AGÊNCIA, SEDE)
+// ============================================================================
+
+export function gerarSalasPorPorte(porte = 'sede') {
+  if (porte === 'estudio') {
+    return [
+      { id: 'copa', nome: 'Café & Copa', caminho: '/Comum/Copa', tipo: 'copa', linha: 0, col: 0 },
+      { id: 'presidencia', nome: 'Sala do Diretor Geral', caminho: '/Executivo/Presidência', tipo: 'exclusiva-lider', linha: 0, col: 1 },
+      { id: 'lounge', nome: 'Descanso & Lounge', caminho: '/Comum/Dormitório', tipo: 'dormitorio', linha: 1, col: 0 },
+      { id: 'core', nome: 'Estúdio Full-Stack & QA', caminho: '/Estúdio/Engenharia', tipo: 'trabalho', linha: 1, col: 1 }
+    ];
+  }
+  if (porte === 'agencia') {
+    return [
+      { id: 'copa', nome: 'Copa Gourmet', caminho: '/Comum/Copa', tipo: 'copa', linha: 0, col: 0 },
+      { id: 'presidencia', nome: 'Sala do Diretor Geral', caminho: '/Executivo/Presidência', tipo: 'exclusiva-lider', linha: 0, col: 1 },
+      { id: 'frontend', nome: 'Produto, Prompt & UI', caminho: '/Agência/Produto-UI', tipo: 'trabalho', linha: 0, col: 2 },
+      { id: 'lounge', nome: 'Lounge & Dormitório', caminho: '/Comum/Dormitório', tipo: 'dormitorio', linha: 1, col: 0 },
+      { id: 'core', nome: 'Engenharia & API', caminho: '/Agência/Engenharia', tipo: 'trabalho', linha: 1, col: 1 },
+      { id: 'qa', nome: 'Qualidade & Releases', caminho: '/Agência/Qualidade-QA', tipo: 'trabalho', linha: 1, col: 2 }
+    ];
+  }
+  return [
+    { id: 'copa', nome: 'Copa', caminho: '/Comum/Copa', tipo: 'copa', linha: 0, col: 0 },
+    { id: 'presidencia', nome: 'Sala do Diretor Geral', caminho: '/Executivo/Presidência', tipo: 'exclusiva-lider', linha: 0, col: 1 },
+    { id: 'prompt', nome: 'Prompt & Escopo', caminho: '/Escritório/Prompt-Escopo', tipo: 'trabalho', linha: 0, col: 2 },
+    { id: 'core', nome: 'Engenharia - Core', caminho: '/Escritório/Engenharia-Core', tipo: 'trabalho', linha: 0, col: 3 },
+    { id: 'frontend', nome: 'Produto - Interface & UI', caminho: '/Escritório/Produto-UI', tipo: 'trabalho', linha: 0, col: 4 },
+    { id: 'lounge', nome: 'Lounge & Dormitório', caminho: '/Comum/Dormitório', tipo: 'dormitorio', linha: 1, col: 0 },
+    { id: 'qa', nome: 'Qualidade & Verificação', caminho: '/Escritório/Qualidade-QA', tipo: 'trabalho', linha: 1, col: 1 },
+    { id: 'dados', nome: 'Arquitetura & Dados', caminho: '/Escritório/Dados-API', tipo: 'trabalho', linha: 1, col: 2 },
+    { id: 'entrega', nome: 'Integração & Releases', caminho: '/Escritório/Releases', tipo: 'trabalho', linha: 1, col: 3 },
+    { id: 'devops', nome: 'Infra & Segurança', caminho: '/Escritório/Infra-Sec', tipo: 'trabalho', linha: 1, col: 4 }
+  ];
+}
+
+export function gerarEquipePorPorte(porte = 'sede', prefixoId = 'p0', contaA = 'A', contaB = 'B') {
+  const pid = s => `${prefixoId}_${s}`;
+  if (porte === 'estudio') {
+    return [
+      { id: pid('lider'), nome: 'Diretor do Estúdio', papel: 'lider', sala: 'presidencia', conta: contaA, limite: 0, resetMin: 60, promptSistema: 'Coordene entregas enxutas e diretas neste estúdio.', visual: { pele: '#f1c29b', cabelo: '#2c221e', camisa: '#b45309', estilo: 3, acessorio: 'gravata' } },
+      { id: pid('pe'), nome: 'Líder de Escopo', papel: 'engenheiro-de-prompt', sala: 'core', conta: contaA, limite: 2200, resetMin: 2, promptSistema: 'Converta o pedido em um plano enxuto e acionável. Responda apenas com o prompt.', visual: { pele: '#e0ac82', cabelo: '#4a2e1b', camisa: '#7c3aed', estilo: 1, acessorio: 'oculos' } },
+      { id: pid('dev1'), nome: 'Dev Full-Stack I', papel: 'codador', sala: 'core', conta: contaA, limite: 900, resetMin: 1, promptSistema: 'Construa código completo, limpo e pragmático.', visual: { pele: '#c6865c', cabelo: '#181516', camisa: '#2563eb', estilo: 0, acessorio: 'headset' } },
+      { id: pid('dev2'), nome: 'Dev Full-Stack II', papel: 'codador', sala: 'core', conta: contaB, limite: 1800, resetMin: 1, promptSistema: 'Assuma o bastão mantendo simplicidade e velocidade.', visual: { pele: '#f6d2b8', cabelo: '#8c4a27', camisa: '#059669', estilo: 2, acessorio: 'oculos' } },
+      { id: pid('qa1'), nome: 'Inspetor QA', papel: 'revisor', sala: 'core', conta: contaB, limite: 2000, resetMin: 1, promptSistema: 'Valide casos de borda rapidamente.', visual: { pele: '#9c623e', cabelo: '#1a1718', camisa: '#0d9488', estilo: 1, acessorio: 'nenhum' } }
+    ];
+  }
+  if (porte === 'agencia') {
+    return [
+      { id: pid('lider'), nome: 'Diretor Executivo', papel: 'lider', sala: 'presidencia', conta: contaA, limite: 0, resetMin: 60, promptSistema: 'Coordene produto, engenharia e qualidade da agência.', visual: { pele: '#e0ac82', cabelo: '#1f1b18', camisa: '#1d4ed8', estilo: 0, acessorio: 'gravata' } },
+      { id: pid('pe'), nome: 'Estrategista de Prompt', papel: 'engenheiro-de-prompt', sala: 'frontend', conta: contaA, limite: 2400, resetMin: 2, promptSistema: 'Estruture especificações técnicas claras de produto e engenharia. Responda apenas com o prompt.', visual: { pele: '#f6d2b8', cabelo: '#6e3b23', camisa: '#9333ea', estilo: 2, acessorio: 'oculos' } },
+      { id: pid('ui1'), nome: 'Tech Designer UI', papel: 'codador', sala: 'frontend', conta: contaA, limite: 1400, resetMin: 1, promptSistema: 'Desenvolva interfaces refinadas, responsivas e acessíveis.', visual: { pele: '#f1c29b', cabelo: '#b4532a', camisa: '#db2777', estilo: 2, acessorio: 'oculos' } },
+      { id: pid('ui2'), nome: 'Eng. Frontend', papel: 'codador', sala: 'frontend', conta: contaB, limite: 1800, resetMin: 1, promptSistema: 'Implemente componentes modulares e interações fluidas.', visual: { pele: '#c6865c', cabelo: '#1a1718', camisa: '#0284c7', estilo: 1, acessorio: 'headset' } },
+      { id: pid('dev1'), nome: 'Eng. Backend Alfa', papel: 'codador', sala: 'core', conta: contaA, limite: 900, resetMin: 1, promptSistema: 'Implemente APIs, regras de negócio e persistência seguras.', visual: { pele: '#8d5534', cabelo: '#181516', camisa: '#2563eb', estilo: 0, acessorio: 'oculos' } },
+      { id: pid('dev2'), nome: 'Eng. Backend Beta', papel: 'codador', sala: 'core', conta: contaB, limite: 1800, resetMin: 1, promptSistema: 'Continue implementações backend preservando contratos e segurança.', visual: { pele: '#f1c29b', cabelo: '#5c3824', camisa: '#059669', estilo: 3, acessorio: 'bigode' } },
+      { id: pid('dev3'), nome: 'Integrador de Sistemas', papel: 'codador', sala: 'core', conta: contaA, limite: 1800, resetMin: 2, promptSistema: 'Una frontend, APIs e automações sem regressões.', visual: { pele: '#e0ac82', cabelo: '#2c221e', camisa: '#e11d48', estilo: 1, acessorio: 'headset' } },
+      { id: pid('qa1'), nome: 'Analista QA', papel: 'revisor', sala: 'qa', conta: contaA, limite: 2000, resetMin: 1, promptSistema: 'Verifique qualidade funcional, acessibilidade e segurança.', visual: { pele: '#f6d2b8', cabelo: '#d49b38', camisa: '#16a34a', estilo: 2, acessorio: 'oculos' } },
+      { id: pid('qa2'), nome: 'Guardião de Release', papel: 'revisor', sala: 'qa', conta: contaB, limite: 2000, resetMin: 1, promptSistema: 'Audite prontidão de entrega e casos extremos.', visual: { pele: '#9c623e', cabelo: '#1a1718', camisa: '#ea580c', estilo: 3, acessorio: 'headset' } }
+    ];
+  }
+  return [
+    { id: pid('lider'), nome: 'Diretor Geral', papel: 'lider', sala: 'presidencia', conta: contaA, limite: 0, resetMin: 60, promptSistema: 'Coordene os esquadrões mantendo foco estrito no objetivo principal do projeto.', visual: { pele: '#f1c29b', cabelo: '#2c221e', camisa: '#d97724', estilo: 0, acessorio: 'gravata' } },
+    { id: pid('pe'), nome: 'Arquiteto de Prompt', papel: 'engenheiro-de-prompt', sala: 'prompt', conta: contaA, limite: 2400, resetMin: 2, promptSistema: 'Reescreva o pedido como especificação técnica clara e acionável. Responda apenas com o prompt final.', visual: { pele: '#e0ac82', cabelo: '#4a2e1b', camisa: '#7c4dff', estilo: 1, acessorio: 'oculos' } },
+    { id: pid('pauta'), nome: 'Curador de Escopo', papel: 'engenheiro-de-prompt', sala: 'prompt', conta: contaB, limite: 2400, resetMin: 2, promptSistema: 'Transforme o pedido em requisitos claros e critérios de aceite concisos. Responda apenas com o prompt.', visual: { pele: '#f6d2b8', cabelo: '#8c4a27', camisa: '#3b82f6', estilo: 2, acessorio: 'headset' } },
+    { id: pid('dev1'), nome: 'Dev Alfa', papel: 'codador', sala: 'core', conta: contaA, limite: 600, resetMin: 1, promptSistema: 'Escreva código limpo, modular, seguro e sem dependências desnecessárias.', visual: { pele: '#c6865c', cabelo: '#1a1718', camisa: '#2563eb', estilo: 0, acessorio: 'oculos' } },
+    { id: pid('dev2'), nome: 'Dev Beta', papel: 'codador', sala: 'core', conta: contaB, limite: 1800, resetMin: 1, promptSistema: 'Continue o trabalho com atenção ao contexto recebido no bastão.', visual: { pele: '#f1c29b', cabelo: '#5c3824', camisa: '#059669', estilo: 3, acessorio: 'bigode' } },
+    { id: pid('dev3'), nome: 'Integrador Core', papel: 'codador', sala: 'core', conta: contaA, limite: 1800, resetMin: 2, promptSistema: 'Garanta integração coesa entre módulos e tratamento de erros.', visual: { pele: '#8d5534', cabelo: '#181516', camisa: '#e11d48', estilo: 1, acessorio: 'headset' } },
+    { id: pid('ui1'), nome: 'Designer de UI', papel: 'codador', sala: 'frontend', conta: contaA, limite: 1500, resetMin: 1, promptSistema: 'Priorize hierarquia visual clara, responsividade e acessibilidade WCAG.', visual: { pele: '#f6d2b8', cabelo: '#b4532a', camisa: '#db2777', estilo: 2, acessorio: 'oculos' } },
+    { id: pid('ui2'), nome: 'Dev Frontend', papel: 'codador', sala: 'frontend', conta: contaB, limite: 1800, resetMin: 1, promptSistema: 'Construa componentes HTML/CSS/JS semânticos e rápidos.', visual: { pele: '#e0ac82', cabelo: '#221d24', camisa: '#0284c7', estilo: 0, acessorio: 'nenhum' } },
+    { id: pid('qa1'), nome: 'Verificador QA', papel: 'revisor', sala: 'qa', conta: contaA, limite: 2000, resetMin: 1, promptSistema: 'Verifique bugs de borda, segurança e aderência ao pedido.', visual: { pele: '#f1c29b', cabelo: '#d49b38', camisa: '#16a34a', estilo: 2, acessorio: 'oculos' } },
+    { id: pid('qa2'), nome: 'Caçador de Bugs', papel: 'revisor', sala: 'qa', conta: contaB, limite: 2000, resetMin: 1, promptSistema: 'Inspecione falhas lógicas, vazamentos de estado e segurança.', visual: { pele: '#9c623e', cabelo: '#1a1718', camisa: '#ea580c', estilo: 3, acessorio: 'headset' } },
+    { id: pid('db1'), nome: 'Arquiteto de Dados', papel: 'codador', sala: 'dados', conta: contaA, limite: 1800, resetMin: 2, promptSistema: 'Modele esquemas de dados, contratos de API e validações.', visual: { pele: '#e0ac82', cabelo: '#3b2820', camisa: '#4f46e5', estilo: 1, acessorio: 'bigode' } },
+    { id: pid('db2'), nome: 'Engenheiro de API', papel: 'codador', sala: 'dados', conta: contaB, limite: 1800, resetMin: 2, promptSistema: 'Implemente rotas HTTP/WebSocket seguras e idempotentes.', visual: { pele: '#f6d2b8', cabelo: '#2c221e', camisa: '#0d9488', estilo: 0, acessorio: 'nenhum' } },
+    { id: pid('rel1'), nome: 'Maestro de PRs', papel: 'codador', sala: 'entrega', conta: contaA, limite: 2000, resetMin: 2, promptSistema: 'Documente mudanças claramente e estruture scripts de release.', visual: { pele: '#c6865c', cabelo: '#1f1b18', camisa: '#9333ea', estilo: 3, acessorio: 'oculos' } },
+    { id: pid('sec1'), nome: 'Guardião de Infra', papel: 'codador', sala: 'devops', conta: contaB, limite: 2000, resetMin: 2, promptSistema: 'Endureça configurações, automações e observabilidade local.', visual: { pele: '#f1c29b', cabelo: '#6e3b23', camisa: '#0f766e', estilo: 2, acessorio: 'headset' } }
+  ];
+}
+
+// ============================================================================
+// NORMALIZAÇÃO DE CONFIGURAÇÃO GLOBAL E MULTI-PROJETO
+// ============================================================================
+
+function normalizarAmbiente(raw = {}) {
+  const m = { ...DEFAULTS_AMBIENTE, ...(raw && typeof raw === 'object' ? raw : {}) };
+  return {
+    editorPadrao: EDITORES_VALIDOS.has(m.editorPadrao) ? m.editorPadrao : 'vscode',
+    isolamentoWorktree: ISOLAMENTOS_VALIDOS.has(m.isolamentoWorktree) ? m.isolamentoWorktree : 'compartilhado',
+    ocultarWorktreesExternas: Boolean(m.ocultarWorktreesExternas),
+    limpezaAutoMin: Math.max(0, Math.min(1440, Math.round(Number(m.limpezaAutoMin) || 0))),
+    autoSalvarConfig: m.autoSalvarConfig !== false,
+    abaInicial: m.abaInicial === 'mais-recente' ? 'mais-recente' : 'campus',
+    extraPathCli: String(m.extraPathCli ?? DEFAULTS_AMBIENTE.extraPathCli).slice(0, 500)
+  };
+}
+function normalizarConfirmacoes(raw = {}) {
+  const m = { ...DEFAULTS_CONFIRMACOES, ...(raw && typeof raw === 'object' ? raw : {}) };
+  return {
+    pararExecucaoAtiva: m.pararExecucaoAtiva !== false,
+    limparEstadoProjeto: m.limparEstadoProjeto !== false,
+    excluirAgenteOuConta: m.excluirAgenteOuConta !== false,
+    descartarPromptEditado: m.descartarPromptEditado !== false,
+    resetarEnergiaGlobal: Boolean(m.resetarEnergiaGlobal)
+  };
+}
+function normalizarFluxos(raw = {}) {
+  const m = { ...DEFAULTS_FLUXOS, ...(raw && typeof raw === 'object' ? raw : {}) };
+  return {
+    injetarAgentesMd: m.injetarAgentesMd !== false,
+    injetarSkillsSetor: m.injetarSkillsSetor !== false,
+    verificacaoPosEntrega: Boolean(m.verificacaoPosEntrega),
+    comandoPosEntrega: String(m.comandoPosEntrega ?? 'npm test').trim().slice(0, 240),
+    salvarArtefatosHistorico: m.salvarArtefatosHistorico !== false
+  };
+}
+function normalizarPerfisCli(raw = {}) {
+  const base = {};
+  const entrada = raw && typeof raw === 'object' ? raw : {};
+  for (const k of new Set([...Object.keys(DEFAULTS_PERFIS_CLI), ...Object.keys(entrada)])) {
+    const id = String(k).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+    if (!id) continue;
+    const def = DEFAULTS_PERFIS_CLI[id] || { comando: id, args: ['-p'], modoPermissao: 'padrao', descricao: '' };
+    const src = entrada[k] && typeof entrada[k] === 'object' ? entrada[k] : {};
+    base[id] = {
+      comando: String(src.comando || def.comando).trim().slice(0, 120),
+      args: Array.isArray(src.args) ? src.args.map(x => String(x).slice(0, 120)).slice(0, 20) : [...def.args],
+      modoPermissao: String(src.modoPermissao ?? def.modoPermissao).slice(0, 60),
+      descricao: String(src.descricao ?? def.descricao).slice(0, 180)
+    };
+  }
+  return base;
+}
+
+let cfg = JSON.parse(fs.readFileSync(CFG_PATH, 'utf8'));
+cfg.ambiente = normalizarAmbiente(cfg.ambiente);
+cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
+cfg.fluxos = normalizarFluxos(cfg.fluxos);
+cfg.perfisCli = normalizarPerfisCli(cfg.perfisCli);
+
+// Migração automática caso config.json antigo não tenha array "projetos"
+if (!Array.isArray(cfg.projetos) || !cfg.projetos.length) {
+  cfg.projetos = [{
+    id: 'sede-principal',
+    lote: 0,
+    nome: 'Sede MinkAyni',
+    pasta: cfg.pasta || './projeto',
+    porte: 'sede',
+    checkpointGit: Boolean(cfg.checkpointGit),
+    salas: cfg.salas,
+    agentes: cfg.agentes
+  }];
+}
+
+const orq = () => ({ tetoTokensPadrao: 0, cooldownMinPadrao: 5, descansoAutoRateLimit: true, ...(cfg.orquestracao || {}) });
+const sim = () => cfg.simulacao || {};
+const amb = () => cfg.ambiente || DEFAULTS_AMBIENTE;
+const conf = () => cfg.confirmacoes || DEFAULTS_CONFIRMACOES;
+const flux = () => cfg.fluxos || DEFAULTS_FLUXOS;
+const perfis = () => cfg.perfisCli || DEFAULTS_PERFIS_CLI;
+const notif = () => ({ ativadas: true, tarefaConcluida: true, precisaAprovacao: true, passagemBastao: true, som: 'triunfo', suprimirEmFoco: false, ...(cfg.notificacoes || {}) });
+const apar = () => ({ tamanhoFonteLog: 12, mostrarUsoBarra: true, mostrarClisBarra: true, mostrarRecursosBarra: true, mostrarPortasBarra: true, ...(cfg.aparencia || {}) });
+const sis = () => ({ manterAtivo: 'agente', mobileModo: 'lan', mobileManterTerminal: true, vozAtivada: false, vozIdioma: 'pt-BR', botsAtivados: false, automacoesBeta: false, ...(cfg.sistema || {}) });
+const DEFAULTS_SKILLS_VIBE = [
+  {
+    id: 'planejar-antes',
+    titulo: 'Planejar Antes de Codar',
+    categoria: 'Fluxo',
+    cor: '#3b82f6',
+    descricao: 'Obriga a listar arquivos impactados e um plano objetivo antes de aplicar edições.',
+    conteudo: 'Antes de alterar qualquer arquivo:\n1. Liste os arquivos exatos que serão lidos ou modificados.\n2. Descreva o plano em 3 a 5 passos objetivos.\n3. Valide riscos de regressão antes de iniciar a implementação.',
+    ativa: true,
+    global: true,
+    nativa: true
+  },
+  {
+    id: 'diff-cirurgico',
+    titulo: 'Diff Cirúrgico (Anti-Regressão)',
+    categoria: 'Qualidade',
+    cor: '#10b981',
+    descricao: 'Altera somente o estritamente necessário sem quebrar funcionalidades vizinhas.',
+    conteudo: 'Mantenha cada alteração cirúrgica:\n- Não reescreva módulos inteiros quando um ajuste localizado resolve.\n- Preserve contratos de API, nomes de estado e fluxos já validados.\n- Evite mudanças cosméticas fora do escopo pedido.',
+    ativa: true,
+    global: true,
+    nativa: true
+  },
+  {
+    id: 'ui-ux-dark',
+    titulo: 'UI/UX Dark Premium',
+    categoria: 'Design',
+    cor: '#a855f7',
+    descricao: 'Garante hierarquia visual, contraste, alinhamento e responsividade sem cara de template genérico.',
+    conteudo: 'Ao projetar ou ajustar interfaces:\n- Priorize hierarquia tipográfica clara, superfícies escuras com contraste legível e bordas sutis de 1px.\n- Garanta estados nítidos de hover, focus-visible e disabled.\n- Verifique alinhamento, respiro consistente e responsividade sem scroll horizontal.',
+    ativa: true,
+    global: false,
+    nativa: true
+  },
+  {
+    id: 'debug-causa-raiz',
+    titulo: 'Debug na Causa Raiz',
+    categoria: 'Debug',
+    cor: '#f59e0b',
+    descricao: 'Investiga logs, estado e causa real antes de propor remendos superficiais.',
+    conteudo: 'Ao depurar um erro:\n- Reproduza ou rastreie o fluxo completo da origem até o sintoma.\n- Identifique a causa raiz real em vez de silenciar exceções ou aplicar workarounds frágeis.\n- Confirme a correção verificando cenários de borda.',
+    ativa: true,
+    global: false,
+    nativa: true
+  },
+  {
+    id: 'codigo-limpo',
+    titulo: 'Código Limpo & Tipado',
+    categoria: 'Engenharia',
+    cor: '#06b6d4',
+    descricao: 'Evita duplicação, funções gigantes e contratos ambíguos.',
+    conteudo: 'Escreva código modular e legível:\n- Extraia funções coesas e evite duplicação desnecessária.\n- Use nomes claros e consistentes para variáveis, eventos e payloads.\n- Valide tipos, valores nulos e limites antes de operar sobre dados.',
+    ativa: true,
+    global: true,
+    nativa: true
+  },
+  {
+    id: 'seguranca-boas-praticas',
+    titulo: 'Segurança & Boas Práticas',
+    categoria: 'Segurança',
+    cor: '#ef4444',
+    descricao: 'Protege segredos, valida entradas e evita vulnerabilidades óbvias.',
+    conteudo: 'Aplique defesa em profundidade:\n- Nunca exponha chaves, tokens ou segredos em código ou logs.\n- Sanitize saídas HTML, valide caminhos de arquivo contra traversal e evite shell injection.\n- Respeite limites de permissão e validação de origem.',
+    ativa: true,
+    global: false,
+    nativa: true
+  },
+  {
+    id: 'performance-fluidez',
+    titulo: 'Performance & Fluidez',
+    categoria: 'Performance',
+    cor: '#eab308',
+    descricao: 'Evita re-renders desnecessários, gargalos de layout e operações bloqueantes.',
+    conteudo: 'Otimize responsividade e fluidez:\n- Evite reflows repetidos, loops O(n²) em listas grandes e I/O síncrono desnecessário.\n- Prefira transform/opacity em animações e debounce em buscas ao vivo.\n- Reduza trabalho redundante em ciclos de renderização.',
+    ativa: true,
+    global: false,
+    nativa: true
+  },
+  {
+    id: 'revisao-prompt-escopo',
+    titulo: 'Revisão de Prompt & Escopo',
+    categoria: 'Orquestração',
+    cor: '#ec4899',
+    descricao: 'Reduz ambiguidade e define critérios objetivos antes de delegar aos desenvolvedores.',
+    conteudo: 'Antes de repassar uma tarefa ao setor técnico:\n- Transforme pedidos abertos em requisitos objetivos e critérios de aceite claros.\n- Destaque restrições de compatibilidade e o que NÃO deve ser alterado.\n- Mantenha a especificação concisa e imediatamente executável.',
+    ativa: true,
+    global: false,
+    nativa: true
+  }
+];
+
+function normalizarSkills(raw) {
+  const base = Array.isArray(raw) && raw.length ? raw : DEFAULTS_SKILLS_VIBE;
+  const vistos = new Set();
+  const out = [];
+  for (const s of base) {
+    if (!s || typeof s !== 'object') continue;
+    const id = String(s.id || `sk_${Math.random().toString(36).slice(2, 7)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    if (!id || vistos.has(id)) continue;
+    vistos.add(id);
+    out.push({
+      id,
+      titulo: String(s.titulo || 'Skill sem título').trim().slice(0, 80),
+      categoria: String(s.categoria || 'Geral').trim().slice(0, 32),
+      cor: /^#[0-9a-f]{6}$/i.test(String(s.cor || '')) ? s.cor : '#3b82f6',
+      descricao: String(s.descricao || '').trim().slice(0, 220),
+      conteudo: String(s.conteudo || '').trim().slice(0, 4000),
+      ativa: s.ativa !== false,
+      global: Boolean(s.global),
+      nativa: Boolean(s.nativa)
+    });
+  }
+  return out.length ? out : structuredClone(DEFAULTS_SKILLS_VIBE);
+}
+
+const cmdsRapidos = () => Array.isArray(cfg.comandosRapidos) ? cfg.comandosRapidos : [];
+const skillsLista = () => (cfg.skills = normalizarSkills(cfg.skills));
+
+const estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
+
+function obterIpLan() {
+  const ifaces = os.networkInterfaces();
+  for (const lista of Object.values(ifaces)) {
+    for (const it of (lista || [])) {
+      if (it.family === 'IPv4' && !it.internal) return it.address;
+    }
+  }
+  return '127.0.0.1';
+}
+
+function coletarRecursosSistema() {
+  const totalMb = Math.round(os.totalmem() / 1048576);
+  const livreMb = Math.round(os.freemem() / 1048576);
+  const procMb = Math.round(process.memoryUsage().rss / 1048576);
+  const cpus = os.cpus()?.length || 1;
+  const load1 = os.loadavg()[0] || 0;
+  const cpuPct = Math.min(100, Math.round((load1 / cpus) * 100));
+  return {
+    hostname: os.hostname(),
+    ipLan: obterIpLan(),
+    cpuPct,
+    cpus,
+    ramUsadaMb: Math.max(0, totalMb - livreMb),
+    ramTotalMb: totalMb,
+    procMb,
+    filhosAtivos: filhos.size,
+    uptimeSeg: Math.round(process.uptime()),
+    portas: [{ porta: cfg.porta, processo: 'MinkAyni Server', bind: '127.0.0.1', status: 'ativo' }]
+  };
+}
+
+function buscarSessoesCidade(termo) {
+  const q = String(termo || '').trim().toLowerCase();
+  if (!q) return [];
+  const res = [];
+  for (const rt of PROJETOS.values()) {
+    for (const l of [...rt.logs].reverse()) {
+      if (`${l.nome} ${l.salaNome} ${l.msg}`.toLowerCase().includes(q)) {
+        res.push({ projetoId: rt.id, projetoNome: rt.nome, origem: 'Atividade', titulo: `${l.nome} · ${l.salaNome}`, trecho: l.msg.slice(0, 180), hora: l.h });
+        if (res.length >= 40) return res;
+      }
+    }
+    for (const art of listarArtefatosProjeto(rt)) {
+      const full = path.join(rt.ARQ_ARTEFATOS, art.nome);
+      try {
+        const txt = fs.readFileSync(full, 'utf8');
+        const idx = txt.toLowerCase().indexOf(q);
+        if (idx >= 0) {
+          const ini = Math.max(0, idx - 40);
+          res.push({ projetoId: rt.id, projetoNome: rt.nome, origem: 'Artefato', titulo: art.nome, trecho: txt.slice(ini, ini + 180).replace(/\s+/g, ' '), hora: art.criadoEm.slice(11, 19) });
+          if (res.length >= 40) return res;
+        }
+      } catch {}
+    }
+  }
+  return res;
+}
+
+const CONTAS = {};
+const PROJETOS = new Map(); // projId -> runtime isolado
+const clients = new Set(), filhos = new Set(), pend = new Map();
+let revSeq = 0, clisDetectadas = [];
+
+class Limite extends Error {
+  constructor(retryAfterMin = null) {
+    super('rate-limit');
+    this.retryAfterMin = retryAfterMin;
+  }
+}
+class Cancelado extends Error {}
+
+function extrairCooldownMinDeErro(texto) {
+  const s = String(texto || '');
+  const mMin = s.match(/(\d+)\s*(?:min|minute)/i);
+  if (mMin) return Math.max(1, Math.min(60, Number(mMin[1])));
+  const mSeg = s.match(/(?:retry[- ]after|try again in|wait|in)\s*:?\s*(\d+)\s*s/i);
+  if (mSeg) return Math.max(1, Math.min(60, Math.ceil(Number(mSeg[1]) / 60)));
+  return null;
+}
+
+function resolverPastaSegura(pastaRel) {
+  const tent = path.resolve(ROOT, String(pastaRel || './projeto'));
+  return tent.startsWith(WORKSPACE_ROOT) ? tent : path.resolve(ROOT, './projeto');
+}
+
+function normalizarSalaNoProjeto(a, salasMap) {
+  if (a.papel === 'lider') return 'presidencia';
+  if (a.sala === 'presidencia' || !salasMap[a.sala]) {
+    if (a.papel === 'engenheiro-de-prompt' && salasMap.prompt) return 'prompt';
+    if (a.papel === 'engenheiro-de-prompt' && salasMap.frontend) return 'frontend';
+    if (a.papel === 'revisor' && salasMap.qa) return 'qa';
+    return 'core';
+  }
+  return a.sala;
+}
+
+function carregarEstadoProjeto(rt) {
+  rt.estado = { objetivo: '', feitos: [], ultimo: '' };
+  if (!fs.existsSync(rt.ARQ_ESTADO)) return;
+  const txt = fs.readFileSync(rt.ARQ_ESTADO, 'utf8');
+  rt.estado.objetivo = txt.match(/^Objetivo:\s*(.*)$/m)?.[1] ?? '';
+  rt.estado.ultimo = txt.match(/^Último pedido:\s*(.*)$/m)?.[1] ?? '';
+  const secao = txt.match(/## Feito\n([\s\S]*?)(?:\n## |\nÚltimo pedido:|$)/)?.[1] ?? '';
+  rt.estado.feitos = secao.split('\n').filter(l => l.startsWith('- ') && l !== '- (nada ainda)').map(l => l.slice(2));
+}
+
+function sincronizarCidade() {
+  // 1. Contas globais da cidade
+  const idsContas = new Set();
+  for (const c of (cfg.contas || [])) {
+    idsContas.add(c.id);
+    const ant = CONTAS[c.id];
+    CONTAS[c.id] = { temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0, ...c, tokensUsados: ant ? ant.tokensUsados : 0 };
+  }
+  for (const id of Object.keys(CONTAS)) if (!idsContas.has(id)) delete CONTAS[id];
+  const idsContasArr = Object.keys(CONTAS);
+  const contaA = idsContasArr[0] || 'A', contaB = idsContasArr[1] || contaA;
+
+  // 2. Edifícios / Projetos independentes em cada lote (0..5)
+  const lotesOcupados = new Set();
+  const idsVivos = new Set();
+
+  for (let i = 0; i < cfg.projetos.length; i++) {
+    const pCfg = cfg.projetos[i];
+    const id = String(pCfg.id || `proj-${i}`).replace(/[^a-zA-Z0-9_-]/g, '');
+    pCfg.id = id;
+    let lote = Math.max(0, Math.min(5, Math.floor(Number(pCfg.lote ?? i))));
+    while (lotesOcupados.has(lote) && lote < 6) lote++;
+    if (lotesOcupados.has(lote)) continue;
+    lotesOcupados.add(lote);
+    pCfg.lote = lote;
+
+    const porte = PORTES_VALIDOS.has(pCfg.porte) ? pCfg.porte : 'sede';
+    pCfg.porte = porte;
+    pCfg.nome = String(pCfg.nome || `Projeto ${lote + 1}`).slice(0, 60);
+    pCfg.pasta = String(pCfg.pasta || `./projetos/${id}`).slice(0, 140);
+
+    const salasArr = gerarSalasPorPorte(porte);
+    pCfg.salas = salasArr;
+    if (!Array.isArray(pCfg.agentes) || !pCfg.agentes.some(a => a.papel === 'lider')) {
+      pCfg.agentes = gerarEquipePorPorte(porte, id, contaA, contaB);
+    }
+
+    const WD = resolverPastaSegura(pCfg.pasta);
+    const HB = path.join(WD, '.minkayni');
+    const ARQ_ESTADO = path.join(HB, 'estado.md');
+    const ARQ_ARTEFATOS = path.join(HB, 'artefatos');
+    const DIR_WORKTREES = path.join(HB, 'worktrees');
+    fs.mkdirSync(ARQ_ARTEFATOS, { recursive: true });
+
+    let rt = PROJETOS.get(id);
+    const mudouPasta = !rt || rt.WD !== WD;
+    if (!rt) {
+      rt = {
+        id,
+        A: {},
+        SALAS: {},
+        estado: { objetivo: '', feitos: [], ultimo: '' },
+        logs: [],
+        fila: [],
+        rodando: false,
+        abortAtual: null,
+        revisaoAtiva: null,
+        ultimoDev: null,
+        worktreesCache: []
+      };
+      PROJETOS.set(id, rt);
+    }
+
+    rt.lote = lote;
+    rt.nome = pCfg.nome;
+    rt.cor = pCfg.cor || ['#eab308', '#3b82f6', '#10b981', '#f97316', '#ec4899', '#8b5cf6'][lote % 6];
+    rt.pasta = pCfg.pasta;
+    rt.porte = porte;
+    rt.comandoSetup = String(pCfg.comandoSetup || '').slice(0, 200);
+    rt.comandoPosEntrega = String(pCfg.comandoPosEntrega || '').slice(0, 200);
+    rt.checkpointGit = Boolean(pCfg.checkpointGit ?? cfg.checkpointGit);
+    rt.WD = WD;
+    rt.HB = HB;
+    rt.ARQ_ESTADO = ARQ_ESTADO;
+    rt.ARQ_ARTEFATOS = ARQ_ARTEFATOS;
+    rt.DIR_WORKTREES = DIR_WORKTREES;
+
+    rt.SALAS = {};
+    for (const s of salasArr) rt.SALAS[s.id] = s;
+
+    const idsAgVivos = new Set();
+    let jaLider = false;
+    for (const a of pCfg.agentes) {
+      if (!String(a.id).startsWith(id + '_')) a.id = `${id}_${a.id}`;
+      if (a.papel === 'lider') {
+        if (jaLider) a.papel = 'codador';
+        else jaLider = true;
+      }
+      a.sala = normalizarSalaNoProjeto(a, rt.SALAS);
+      idsAgVivos.add(a.id);
+      const ant = rt.A[a.id];
+      rt.A[a.id] = {
+        usados: ant ? ant.usados : 0,
+        estado: ant ? ant.estado : 'ocioso',
+        acordaEm: ant ? ant.acordaEm : null,
+        ctrl: ant ? ant.ctrl : null,
+        mudancaEm: ant ? ant.mudancaEm : Date.now(),
+        duracaoUltimaMs: ant ? ant.duracaoUltimaMs : 0,
+        statusTipo: ant ? ant.statusTipo : 'idle',
+        statusTexto: ant ? ant.statusTexto : 'Aguardando instruções',
+        ultimaEntrega: ant ? ant.ultimaEntrega : '',
+        ...a,
+        projetoId: id,
+        sala: normalizarSalaNoProjeto(a, rt.SALAS)
+      };
+    }
+    for (const aid of Object.keys(rt.A)) {
+      if (!idsAgVivos.has(aid)) {
+        rt.A[aid].ctrl?.abort();
+        delete rt.A[aid];
+      }
+    }
+
+    if (mudouPasta) carregarEstadoProjeto(rt);
+    idsVivos.add(id);
+  }
+
+  for (const [id, rt] of PROJETOS.entries()) {
+    if (!idsVivos.has(id)) {
+      rt.abortAtual?.abort(new Cancelado());
+      Object.values(rt.A).forEach(a => a.ctrl?.abort());
+      PROJETOS.delete(id);
+    }
+  }
+}
+
+function persistirConfigDisco() {
+  for (const pCfg of cfg.projetos) {
+    const rt = PROJETOS.get(pCfg.id);
+    if (!rt) continue;
+    pCfg.agentes = Object.values(rt.A).map(a => ({
+      id: a.id,
+      nome: a.nome,
+      papel: a.papel,
+      especializacao: a.especializacao || '',
+      sala: a.sala,
+      conta: a.conta,
+      adapter: a.adapter || '',
+      modelo: a.modelo || '',
+      limite: a.limite || 0,
+      resetMin: a.resetMin ?? 5,
+      modoLimite: a.modoLimite === 'personalizado' ? 'personalizado' : 'herdar',
+      descansoAutoRateLimit: a.descansoAutoRateLimit !== false,
+      promptSistema: a.promptSistema || '',
+      skills: Array.isArray(a.skills) ? [...a.skills] : [],
+      visual: a.visual
+    }));
+  }
+  cfg.skills = skillsLista();
+  cfg.contas = Object.values(CONTAS).map(({ tokensUsados, ...c }) => c);
+  fs.writeFileSync(CFG_PATH, JSON.stringify(cfg, null, 2));
+}
+
+sincronizarCidade();
+
+// ============================================================================
+// AUTO-DETECÇÃO DE CLIS E UTILITÁRIOS DE SISTEMA
+// ============================================================================
+
+function expandirDirHome(p) {
+  if (!p) return '';
+  if (p.startsWith('~/')) return path.join(HOME_DIR, p.slice(2));
+  if (p.startsWith('$HOME/')) return path.join(HOME_DIR, p.slice(6));
+  return p;
+}
+function obterDiretoriosPath() {
+  const extras = String(amb().extraPathCli || '').split(path.delimiter).map(s => expandirDirHome(s.trim())).filter(Boolean);
+  const fixos = [
+    '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin',
+    HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
+    HOME_DIR ? path.join(HOME_DIR, '.bun', 'bin') : '',
+    HOME_DIR ? path.join(HOME_DIR, '.cargo', 'bin') : '',
+    HOME_DIR ? path.join(HOME_DIR, '.npm-global', 'bin') : ''
+  ].filter(Boolean);
+  const atuais = String(process.env.PATH || '').split(path.delimiter).map(s => s.trim()).filter(Boolean);
+  return [...new Set([...extras, ...fixos, ...atuais])];
+}
+const montarEnvCli = () => ({ ...process.env, PATH: obterDiretoriosPath().join(path.delimiter) });
+
+function ehExecutavel(arq) {
+  try {
+    if (!arq || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) return false;
+    fs.accessSync(arq, fs.constants.X_OK);
+    return true;
+  } catch { return false; }
+}
+function procurarBinarioNoSistema(comando) {
+  const limpo = String(comando || '').trim();
+  if (!limpo) return '';
+  if (path.isAbsolute(limpo)) return ehExecutavel(limpo) ? limpo : '';
+  if (/[/\\]/.test(limpo)) return '';
+  for (const dir of obterDiretoriosPath()) {
+    const c = path.join(dir, limpo);
+    if (ehExecutavel(c)) return c;
+  }
+  return '';
+}
+function extrairVersaoBinario(caminhoBin) {
+  return new Promise(resolve => {
+    execFile(caminhoBin, ['--version'], { timeout: 2500, shell: false, env: montarEnvCli() }, (err, stdout, stderr) => {
+      const l = String(stdout || stderr || '').trim().split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
+      resolve(l ? l.slice(0, 120) : (err ? 'instalado' : ''));
+    });
+  });
+}
+async function escanearClisSistema() {
+  const mapa = perfis();
+  clisDetectadas = await Promise.all(CATALOGO_CLIS.map(async item => {
+    const pf = mapa[item.id];
+    const cmdAlvo = pf?.comando || item.comando;
+    const caminho = procurarBinarioNoSistema(cmdAlvo);
+    const instalado = Boolean(caminho);
+    return {
+      id: item.id, nome: item.nome, comando: cmdAlvo, categoria: item.categoria,
+      instalado, caminho, versao: instalado ? await extrairVersaoBinario(caminho) : '',
+      presetArgs: Array.isArray(pf?.args) ? [...pf.args] : [...item.presetArgs],
+      descricao: pf?.descricao || item.descricao
+    };
+  }));
+  return clisDetectadas;
+}
+clisDetectadas = CATALOGO_CLIS.map(item => {
+  const pf = perfis()[item.id];
+  const cmdAlvo = pf?.comando || item.comando;
+  const caminho = procurarBinarioNoSistema(cmdAlvo);
+  return {
+    id: item.id, nome: item.nome, comando: cmdAlvo, categoria: item.categoria,
+    instalado: Boolean(caminho), caminho, versao: '',
+    presetArgs: Array.isArray(pf?.args) ? [...pf.args] : [...item.presetArgs],
+    descricao: pf?.descricao || item.descricao
+  };
+});
+
+function listarArquivosDir(baseDir, dir = baseDir, lista = []) {
+  if (!fs.existsSync(dir)) return lista;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name === '.git' || ent.name === '.minkayni' || ent.name === 'node_modules') continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) listarArquivosDir(baseDir, full, lista);
+    else lista.push(path.relative(baseDir, full));
+    if (lista.length >= 80) break;
+  }
+  return lista;
+}
+
+function listarInstrucoesProjeto(rt) {
+  return ['AGENTS.md', 'CLAUDE.md', '.minkayni/estado.md'].map(arquivo => {
+    const full = path.join(rt.WD, arquivo);
+    try {
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) return { arquivo, existe: true, bytes: fs.statSync(full).size };
+    } catch {}
+    return { arquivo, existe: false, bytes: 0 };
+  });
+}
+
+function listarArtefatosProjeto(rt) {
+  if (!fs.existsSync(rt.ARQ_ARTEFATOS)) return [];
+  try {
+    return fs.readdirSync(rt.ARQ_ARTEFATOS, { withFileTypes: true })
+      .filter(e => e.isFile() && !e.name.startsWith('.'))
+      .map(e => {
+        const st = fs.statSync(path.join(rt.ARQ_ARTEFATOS, e.name));
+        return { nome: e.name, bytes: st.size, criadoEm: new Date(st.mtimeMs).toISOString(), _m: st.mtimeMs };
+      })
+      .sort((a, b) => b._m - a._m)
+      .slice(0, 20)
+      .map(({ _m, ...r }) => r);
+  } catch { return []; }
+}
+
+// ============================================================================
+// TELEMETRIA & SNAPSHOT GLOBAL DA CIDADE
+// ============================================================================
+
+const send = o => clients.forEach(c => c.readyState === 1 && c.send(JSON.stringify(o)));
+const limiteEfetivo = a => (a.modoLimite === 'personalizado' ? Number(a.limite || 0) : Number(orq().tetoTokensPadrao || 0));
+const cooldownEfetivoMin = a => (a.modoLimite === 'personalizado' ? Math.max(1, Number(a.resetMin ?? 5)) : Math.max(1, Number(orq().cooldownMinPadrao ?? 5)));
+const autoRateLimitEfetivo = a => (a.modoLimite === 'personalizado' ? a.descansoAutoRateLimit !== false : orq().descansoAutoRateLimit !== false);
+const energia = a => {
+  const lim = limiteEfetivo(a);
+  return lim > 0 ? Math.max(0, Math.round(100 - (a.usados / lim) * 100)) : 100;
+};
+
+const pubAgente = a => ({
+  id: a.id,
+  projetoId: a.projetoId,
+  nome: a.nome,
+  papel: a.papel,
+  especializacao: a.especializacao || '',
+  sala: a.sala,
+  conta: a.conta,
+  adapterProprio: a.adapter || '',
+  modeloProprio: a.modelo || '',
+  promptSistema: a.promptSistema || '',
+  skills: Array.isArray(a.skills) ? [...a.skills] : [],
+  estado: a.estado,
+  energia: energia(a),
+  usados: a.usados,
+  limite: a.limite || 0,
+  limiteEfetivo: limiteEfetivo(a),
+  resetMin: a.resetMin ?? 5,
+  modoLimite: a.modoLimite === 'personalizado' ? 'personalizado' : 'herdar',
+  descansoAutoRateLimit: a.descansoAutoRateLimit !== false,
+  acordaEm: a.acordaEm,
+  visual: a.visual,
+  mudancaEm: a.mudancaEm,
+  duracaoUltimaMs: a.duracaoUltimaMs,
+  statusTipo: a.statusTipo,
+  statusTexto: a.statusTexto,
+  ultimaEntrega: a.ultimaEntrega
+});
+
+function serializarProjeto(rt) {
+  const agentes = Object.values(rt.A).map(pubAgente);
+  return {
+    id: rt.id,
+    lote: rt.lote,
+    nome: rt.nome,
+    cor: rt.cor,
+    pasta: rt.pasta,
+    porte: rt.porte,
+    comandoSetup: rt.comandoSetup || '',
+    comandoPosEntrega: rt.comandoPosEntrega || '',
+    checkpointGit: rt.checkpointGit,
+    gitInicializado: fs.existsSync(path.join(rt.WD, '.git')),
+    worktrees: rt.worktreesCache || [],
+    instrucoesDetectadas: listarInstrucoesProjeto(rt),
+    artefatosRecentes: listarArtefatosProjeto(rt),
+    arquivos: listarArquivosDir(rt.WD),
+    salas: Object.values(rt.SALAS),
+    agentes,
+    logs: rt.logs.slice(-60),
+    precisamDeVoce: rt.revisaoAtiva ? 1 : 0,
+    revisaoAtiva: rt.revisaoAtiva,
+    filaTamanho: rt.fila.length,
+    trabalhandoQtd: agentes.filter(a => a.estado === 'trabalhando').length,
+    dormindoQtd: agentes.filter(a => a.estado === 'dormindo').length,
+    estadoProjeto: rt.estado
+  };
+}
+
+const snap = () => {
+  const projs = [...PROJETOS.values()].sort((a, b) => a.lote - b.lote).map(serializarProjeto);
+  const primeiro = projs[0] || {};
+  send({
+    t: 'snap',
+    versao: VERSAO,
+    configCompleta: {
+      porta: cfg.porta,
+      pasta: primeiro.pasta || './projeto',
+      checkpointGit: Boolean(cfg.checkpointGit),
+      prefixoCommit: cfg.prefixoCommit || 'minkayni: ',
+      permitirEscritaApi: cfg.permitirEscritaApi !== false,
+      orquestracao: orq(),
+      simulacao: sim(),
+      ambiente: amb(),
+      confirmacoes: conf(),
+      fluxos: flux(),
+      perfisCli: perfis(),
+      notificacoes: notif(),
+      aparencia: apar(),
+      sistema: sis(),
+      comandosRapidos: cmdsRapidos(),
+      skills: skillsLista()
+    },
+    estatisticas,
+    ipLan: obterIpLan(),
+    hostname: os.hostname(),
+    clisDetectadas,
+    contas: Object.values(CONTAS).map(c => ({ ...c, chaveDefinida: c.chaveEnv ? Boolean(process.env[c.chaveEnv]) : true })),
+    projetos: projs,
+    // Compatibilidade direta para painéis que leem o 1º projeto como fallback
+    salas: primeiro.salas || [],
+    agentes: primeiro.agentes || [],
+    logs: primeiro.logs || [],
+    precisamDeVoce: projs.reduce((s, p) => s + p.precisamDeVoce, 0)
+  });
+};
+
+function registrarAtividade(rt, msg, agId, tipo = 'info') {
+  const ag = rt.A[agId];
+  const salaNome = ag ? (rt.SALAS[ag.sala]?.nome || ag.sala) : rt.nome;
+  const item = {
+    projetoId: rt.id,
+    projetoNome: rt.nome,
+    h: new Date().toLocaleTimeString('pt-BR'),
+    ts: Date.now(),
+    id: agId || 'sistema',
+    nome: ag ? ag.nome : (agId === 'voce' ? 'Você' : 'Sistema'),
+    conta: ag ? ag.conta : '',
+    salaNome,
+    tipo,
+    msg
+  };
+  rt.logs.push(item);
+  if (rt.logs.length > 180) rt.logs.shift();
+  send({ t: 'log', ...item });
+}
+
+function definirEstado(a, novoEstado, statusTipo, statusTexto) {
+  if (a.estado !== novoEstado) a.mudancaEm = Date.now();
+  a.estado = novoEstado;
+  if (statusTipo) a.statusTipo = statusTipo;
+  if (statusTexto) a.statusTexto = statusTexto;
+}
+
+function dorme(rt, a, motivo = 'recolheu-se ao Dormitório para cooldown', cooldownOverrideMin = null) {
+  if (a.estado === 'dormindo') return;
+  const lim = limiteEfetivo(a);
+  if (lim > 0) a.usados = Math.max(a.usados, lim);
+  const mins = cooldownOverrideMin ? Math.max(1, Number(cooldownOverrideMin)) : cooldownEfetivoMin(a);
+  a.acordaEm = Date.now() + mins * 60000;
+  definirEstado(a, 'dormindo', 'sleep', `Cooldown no Dormitório (${mins} min)`);
+  registrarAtividade(rt, `${a.nome} ${motivo}`, a.id, 'sleep');
+  snap();
+}
+
+function acorda(rt, a, manual = false) {
+  a.usados = 0;
+  a.acordaEm = null;
+  definirEstado(a, 'ocioso', 'idle', 'Energia 100% · aguardando instruções');
+  registrarAtividade(rt, `${a.nome} ${manual ? 'foi acordado manualmente' : 'acordou com 100% de energia'}`, a.id, 'ok');
+  snap();
+}
+
+const nivel = (rt, a) => {
+  if (a.estado === 'dormindo' || a.estado === 'trabalhando') return;
+  const e = energia(a);
+  const lim = limiteEfetivo(a);
+  if (lim > 0 && e <= 0) { dorme(rt, a, `atingiu o teto de segurança (${lim.toLocaleString('pt-BR')} tok) e recolheu-se ao Dormitório`); return; }
+  const limEx = Number(orq().limiarExausto ?? 20);
+  const limCa = Number(orq().limiarCansado ?? 50);
+  const novo = e <= limEx ? 'exausto' : e <= limCa ? 'cansado' : 'ocioso';
+  if (a.estado !== novo) a.mudancaEm = Date.now();
+  a.estado = novo;
+  if (novo === 'cansado' && a.statusTipo !== 'ok') {
+    a.statusTipo = 'warn';
+    a.statusTexto = `Pausa para café na Copa (${e}%)`;
+  } else if (novo === 'exausto') {
+    a.statusTipo = 'warn';
+    a.statusTexto = `Exausto (${e}%) · prestes a dormir`;
+  }
+};
+
+setInterval(() => {
+  for (const rt of PROJETOS.values()) {
+    for (const a of Object.values(rt.A)) {
+      if (a.estado === 'dormindo' && a.acordaEm && Date.now() >= a.acordaEm) acorda(rt, a, false);
+    }
+    const minLimp = Number(amb().limpezaAutoMin || 0);
+    if (minLimp > 0 && rt.logs.length > 10) {
+      const corte = Date.now() - minLimp * 60000;
+      rt.logs = rt.logs.filter(l => l.ts >= corte);
+    }
+  }
+}, 1000);
+
+// ============================================================================
+// ADAPTADORES DE IA (DEMO, GEMINI, OPENAI-COMPAT, OLLAMA, CLI)
+// ============================================================================
+
+const sleep = (ms, sig) => new Promise((ok, no) => {
+  if (sig?.aborted) return no(sig.reason ?? new Cancelado());
+  const onAbort = () => { clearTimeout(t); no(sig.reason ?? new Cancelado()); };
+  const t = setTimeout(() => { sig?.removeEventListener('abort', onAbort); ok(); }, ms);
+  sig?.addEventListener('abort', onAbort, { once: true });
+});
+
+const cfgEfetiva = a => {
+  const c = CONTAS[a.conta] || Object.values(CONTAS)[0] || {};
+  const partes = [];
+  if (a.promptSistema) partes.push(a.promptSistema.trim());
+  const todasSkills = skillsLista();
+  const globais = todasSkills.filter(s => s.ativa && s.global);
+  const idsGlobais = new Set(globais.map(s => s.id));
+  const idsAg = Array.isArray(a.skills) ? a.skills : [];
+  const especificas = todasSkills.filter(s => s.ativa && idsAg.includes(s.id) && !idsGlobais.has(s.id));
+
+  if (globais.length) {
+    partes.push('### Skills Globais Ativas\n' + globais.map(s => `- **${s.titulo}**:\n${s.conteudo}`).join('\n\n'));
+  }
+  if (especificas.length) {
+    partes.push('### Skills Específicas do Agente\n' + especificas.map(s => `- **${s.titulo}**:\n${s.conteudo}`).join('\n\n'));
+  }
+  if (flux().injetarSkillsSetor !== false && DIRETRIZES_SETOR[a.sala]) {
+    partes.push(DIRETRIZES_SETOR[a.sala]);
+  }
+  const promptSis = partes.join('\n\n');
+  return {
+    contaId: c.id || a.conta,
+    adapter: a.adapter || c.adapter || 'demo',
+    modelo: a.modelo || c.modelo || 'gemini-2.5-flash',
+    chaveEnv: a.chaveEnv || c.chaveEnv || 'GEMINI_API_KEY',
+    url: a.url || c.url || 'http://localhost:11434',
+    comando: a.comando || c.comando || 'gemini',
+    args: a.args || c.args || ['-p'],
+    temperatura: a.temperatura ?? c.temperatura ?? 0.3,
+    maxTokens: a.maxTokens ?? c.maxTokens ?? 8192,
+    promptSistema: promptSis
+  };
+};
+
+const ad = {
+  async demo(a, p, sig) {
+    const minMs = Math.max(200, Number(sim().demoMinMs ?? 1500));
+    const maxMs = Math.max(minMs + 100, Number(sim().demoMaxMs ?? 2700));
+    const baseTok = Math.max(20, Number(sim().demoTokensBase ?? 180));
+    await sleep(minMs + Math.random() * (maxMs - minMs), sig);
+    const resumo = p.replace(/\s+/g, ' ').trim().slice(-110);
+    if (a.papel === 'engenheiro-de-prompt') {
+      return { texto: `Especificação refinada: "${resumo}". Estruture módulos limpos, acessíveis e testáveis.`, tokens: Math.round(baseTok * 0.8 + Math.random() * 80) };
+    }
+    if (a.papel === 'revisor') {
+      return { texto: `Inspeção aprovada por ${a.nome}: arquitetura íntegra, sem regressões detectadas.`, tokens: Math.round(baseTok * 0.65 + Math.random() * 60) };
+    }
+    return { texto: `[Entrega ${a.nome}] Implementação concluída para: ${resumo}`, tokens: Math.round(baseTok + Math.random() * 140) };
+  },
+  async gemini(a, p, sig, ef) {
+    const chave = process.env[ef.chaveEnv];
+    if (!chave) throw new Error(`Variável ${ef.chaveEnv} ausente no ambiente`);
+    const body = {
+      contents: [{ parts: [{ text: p }] }],
+      generationConfig: { temperature: Number(ef.temperatura ?? 0.3), maxOutputTokens: Number(ef.maxTokens ?? 8192) }
+    };
+    if (ef.promptSistema) body.systemInstruction = { parts: [{ text: ef.promptSistema }] };
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${ef.modelo}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': chave },
+      body: JSON.stringify(body), signal: sig
+    });
+    if (r.status === 429) throw new Limite();
+    if (!r.ok) throw new Error('Gemini HTTP ' + r.status);
+    const j = await r.json();
+    return { texto: j.candidates?.[0]?.content?.parts?.map(x => x.text).join('') ?? '', tokens: j.usageMetadata?.totalTokenCount ?? Math.ceil(p.length / 4) };
+  },
+  async openai(a, p, sig, ef) {
+    const chave = process.env[ef.chaveEnv] || '';
+    const base = (ef.url || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const msgs = ef.promptSistema ? [{ role: 'system', content: ef.promptSistema }, { role: 'user', content: p }] : [{ role: 'user', content: p }];
+    const headers = { 'content-type': 'application/json' };
+    if (chave) headers.authorization = `Bearer ${chave}`;
+    const r = await fetch(`${base}/chat/completions`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ model: ef.modelo, messages: msgs, temperature: Number(ef.temperatura ?? 0.3), max_tokens: Number(ef.maxTokens ?? 4096) }),
+      signal: sig
+    });
+    if (r.status === 429) throw new Limite();
+    if (!r.ok) throw new Error('OpenAI HTTP ' + r.status);
+    const j = await r.json();
+    return { texto: j.choices?.[0]?.message?.content ?? '', tokens: j.usage?.total_tokens ?? Math.ceil(p.length / 4) };
+  },
+  async ollama(a, p, sig, ef) {
+    const body = { model: ef.modelo, prompt: p, stream: false, options: { temperature: Number(ef.temperatura ?? 0.3), num_predict: Number(ef.maxTokens ?? 4096) } };
+    if (ef.promptSistema) body.system = ef.promptSistema;
+    const r = await fetch((ef.url || 'http://localhost:11434').replace(/\/+$/, '') + '/api/generate', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: sig
+    });
+    if (r.status === 429) throw new Limite();
+    if (!r.ok) throw new Error('Ollama HTTP ' + r.status);
+    const j = await r.json();
+    return { texto: j.response ?? '', tokens: (j.eval_count || 0) + (j.prompt_eval_count || 0) };
+  },
+  cli(a, p, sig, ef, cwdAlvo) {
+    return new Promise((ok, no) => {
+      if (sig?.aborted) return no(sig.reason ?? new Cancelado());
+      const bin = procurarBinarioNoSistema(ef.comando) || ef.comando;
+      const promptFull = ef.promptSistema ? `${ef.promptSistema}\n\n${p}` : p;
+      const c = spawn(bin, [...(ef.args || []), promptFull], { cwd: cwdAlvo, shell: false, env: montarEnvCli() });
+      filhos.add(c);
+      let o = '', e = '';
+      const matar = () => c.kill();
+      sig?.addEventListener('abort', matar, { once: true });
+      c.stdout.on('data', d => o += d);
+      c.stderr.on('data', d => e += d);
+      c.on('error', err => { sig?.removeEventListener('abort', matar); filhos.delete(c); no(err); });
+      c.on('close', (code, signal) => {
+        sig?.removeEventListener('abort', matar);
+        filhos.delete(c);
+        if (sig?.aborted) return no(sig.reason ?? new Cancelado());
+        if (signal) return no(new Cancelado());
+        if (/quota|rate.?limit|limit reached|429/i.test(e + o.slice(-500))) return no(new Limite(extrairCooldownMinDeErro(e + o.slice(-500))));
+        if (code !== 0) return no(new Error((e || o || `CLI encerrou com código ${code}`).trim().slice(-300)));
+        ok({ texto: o, tokens: Math.ceil((promptFull.length + o.length) / 4) });
+      });
+    });
+  }
+};
+
+// ============================================================================
+// EXECUÇÃO PARALELA POR PRÉDIO / PROJETO
+// ============================================================================
+
+const sh = (cwd, c, args) => new Promise(r => execFile(c, args, { cwd, shell: false, env: montarEnvCli() }, (e, o) => r(e ? '' : o)));
+
+async function rodaNoProjeto(rt, a, p, descCurta, parentSig) {
+  const limEf = limiteEfetivo(a);
+  if (limEf > 0 && energia(a) <= 0) {
+    dorme(rt, a, `atingiu o teto de segurança (${limEf.toLocaleString('pt-BR')} tok) e recolheu-se ao Dormitório`);
+    throw new Limite();
+  }
+  const contaObj = CONTAS[a.conta];
+  if (contaObj?.orcamentoTokens > 0 && contaObj.tokensUsados >= contaObj.orcamentoTokens) {
+    dorme(rt, a, `pausou pois o orçamento da ${contaObj.nome} esgotou`);
+    throw new Limite();
+  }
+
+  const ctrl = new AbortController();
+  const propaga = () => ctrl.abort(parentSig.reason ?? new Cancelado());
+  if (parentSig?.aborted) throw (parentSig.reason ?? new Cancelado());
+  parentSig?.addEventListener('abort', propaga, { once: true });
+
+  const timeoutMs = Math.max(15, Number(orq().timeoutExecucaoSeg || 180)) * 1000;
+  const timer = setTimeout(() => ctrl.abort(new Error(`Timeout (${orq().timeoutExecucaoSeg || 180}s)`)), timeoutMs);
+
+  a.ctrl = ctrl;
+  const inicio = Date.now();
+  const ef = cfgEfetiva(a);
+  definirEstado(a, 'trabalhando', 'work', descCurta);
+  registrarAtividade(rt, descCurta, a.id, 'work');
+  snap();
+  try {
+    const fn = ad[ef.adapter] || ad.demo;
+    const r = await fn(a, p, ctrl.signal, ef, rt.WD);
+    a.usados += r.tokens;
+    if (contaObj) contaObj.tokensUsados += r.tokens;
+    const durMs = Date.now() - inicio;
+    const seg = Math.max(1, Math.round(durMs / 1000));
+    a.duracaoUltimaMs = durMs;
+    estatisticas.tarefasConcluidas += 1;
+    estatisticas.tempoTotalMs += durMs;
+    estatisticas.tokensTotais += r.tokens;
+    a.ultimaEntrega = r.texto.slice(0, 1600);
+    a.statusTipo = 'ok';
+    a.statusTexto = `Concluiu em ${seg}s`;
+    registrarAtividade(rt, `Concluiu em ${seg}s`, a.id, 'ok');
+    return r.texto;
+  } catch (e) {
+    const motivo = ctrl.signal.aborted ? (ctrl.signal.reason ?? new Cancelado()) : e;
+    if (motivo instanceof Limite) {
+      if (autoRateLimitEfetivo(a)) {
+        dorme(rt, a, 'entrou em cooldown automático por rate limit / cota (429)', motivo.retryAfterMin);
+      } else {
+        registrarAtividade(rt, `${a.nome} recebeu rate limit (429) — sinalizando troca de bastão`, a.id, 'warn');
+      }
+    }
+    else if (motivo instanceof Cancelado) { a.statusTipo = 'idle'; a.statusTexto = 'Interrompido · aguardando instruções'; }
+    else { a.statusTipo = 'warn'; a.statusTexto = 'Erro: ' + motivo.message.slice(0, 60); }
+    throw motivo;
+  } finally {
+    clearTimeout(timer);
+    parentSig?.removeEventListener('abort', propaga);
+    a.ctrl = null;
+    if (a.estado === 'trabalhando') {
+      a.estado = 'ocioso';
+      a.mudancaEm = Date.now();
+      nivel(rt, a);
+      if (a.estado !== 'dormindo') snap();
+    }
+  }
+}
+
+const INSTRUCAO_ARQ = '\n\nPara criar ou editar arquivos no projeto, inclua o conteúdo completo em blocos neste formato:\n```arquivo:caminho/relativo.ext\nconteúdo\n```';
+
+function salvarArquivosProjeto(rt, texto) {
+  if (cfg.permitirEscritaApi === false) return [];
+  const salvos = [];
+  for (const [, bruto, conteudo] of texto.matchAll(/```(?:arquivo|file):([^\r\n`]+)\r?\n([\s\S]*?)```/gi)) {
+    const rel = bruto.trim().replace(/^[/\\]+/, '');
+    if (!rel) continue;
+    const dest = path.resolve(rt.WD, rel), relLimpo = path.relative(rt.WD, dest), raiz = relLimpo.split(path.sep)[0];
+    if (!relLimpo || relLimpo.startsWith('..') || path.isAbsolute(relLimpo) || raiz === '.git' || raiz === '.minkayni') continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, conteudo);
+    salvos.push(relLimpo);
+  }
+  return salvos;
+}
+
+function mdProjeto(rt) {
+  const arqs = listarArquivosDir(rt.WD);
+  return `# Projeto: ${rt.nome}\nObjetivo: ${rt.estado.objetivo}\n## Feito\n${rt.estado.feitos.map(x => '- ' + x).join('\n') || '- (nada ainda)'}\n## Arquivos atuais\n${arqs.map(x => '- ' + x).join('\n') || '- (pasta vazia)'}\nÚltimo pedido: ${rt.estado.ultimo}`;
+}
+
+function lerContextoProjeto(rt) {
+  let ctxExtra = '';
+  if (flux().injetarAgentesMd !== false) {
+    for (const nomeArq of ['AGENTS.md', 'CLAUDE.md']) {
+      const f = path.join(rt.WD, nomeArq);
+      if (fs.existsSync(f)) {
+        try { ctxExtra += `\n## Regras de ${nomeArq}\n${fs.readFileSync(f, 'utf8').slice(0, 8000)}\n`; } catch {}
+      }
+    }
+  }
+  if (orq().incluirArquivosContexto !== false) {
+    const maxBytes = Math.max(2, Number(orq().limiteContextoKb || 24)) * 1024;
+    let acum = '', usado = 0;
+    for (const rel of listarArquivosDir(rt.WD)) {
+      const full = path.join(rt.WD, rel);
+      try {
+        const st = fs.statSync(full);
+        if (st.size > 32768) continue;
+        const txt = fs.readFileSync(full, 'utf8');
+        if (txt.includes('\0')) continue;
+        const b = `\n### ${rel}\n\`\`\`\n${txt}\n\`\`\`\n`;
+        if (usado + b.length > maxBytes) break;
+        acum += b; usado += b.length;
+      } catch {}
+    }
+    if (acum) ctxExtra += `\n## Arquivos existentes\n${acum}`;
+  }
+  return ctxExtra;
+}
+
+function sugerirSalaProjeto(rt, texto, salaAlvo) {
+  if (salaAlvo && salaAlvo !== 'auto' && rt.SALAS[salaAlvo]) return salaAlvo;
+  const t = texto.toLowerCase();
+  for (const r of (orq().regrasRoteamento || [])) {
+    if (!r.palavras || !rt.SALAS[r.sala]) continue;
+    try { if (new RegExp(r.palavras, 'i').test(t)) return r.sala; } catch {}
+  }
+  return 'core';
+}
+
+async function codarNoProjeto(rt, p, de, textoOriginal, opcoes, sig) {
+  const salaPref = sugerirSalaProjeto(rt, textoOriginal, opcoes.salaAlvo);
+  const limEx = Number(orq().limiarExausto ?? 20);
+  for (;;) {
+    const disponiveis = Object.values(rt.A).filter(x => x.papel === 'codador' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
+    if (!disponiveis.length) throw new Error(`Todos os codadores de ${rt.nome} estão dormindo`);
+
+    let candidatos = opcoes.agenteAlvo ? disponiveis.filter(x => x.id === opcoes.agenteAlvo) : [];
+    if (!candidatos.length) candidatos = disponiveis.filter(x => x.sala === salaPref);
+    if (!candidatos.length) {
+      if (orq().fallbackEntreSalas === false) throw new Error(`Setor ${salaPref} sem agentes acordados`);
+      candidatos = disponiveis;
+    }
+
+    const a = candidatos.find(x => energia(x) > limEx) || candidatos[0];
+    send({ t: 'passagem', projetoId: rt.id, de, para: a.id });
+    let txt = p + lerContextoProjeto(rt);
+    if (rt.ultimoDev && rt.ultimoDev !== a) {
+      const partes = [];
+      if (orq().incluirEstadoBriefing !== false) partes.push(mdProjeto(rt));
+      if (orq().incluirGitBriefing !== false && fs.existsSync(path.join(rt.WD, '.git'))) {
+        const qtd = Math.max(1, Math.min(25, Number(orq().commitsBriefing || 5)));
+        partes.push('## Git recente\n' + (await sh(rt.WD, 'git', ['diff', 'HEAD', '--stat'])) + (await sh(rt.WD, 'git', ['log', `-${qtd}`, '--oneline'])));
+      }
+      estatisticas.passagensBastao += 1;
+      registrarAtividade(rt, `Bastão repassado: ${rt.ultimoDev.nome} → ${a.nome}`, a.id, 'warn');
+      send({ t: 'passagem', projetoId: rt.id, de: rt.ultimoDev.id, para: a.id, bastao: true });
+      if (partes.length) txt = partes.join('\n\n') + '\n\nTarefa:\n' + txt;
+    }
+    const ef = cfgEfetiva(a);
+    if (cfg.permitirEscritaApi !== false && ['gemini', 'openai', 'ollama'].includes(ef.adapter)) txt += INSTRUCAO_ARQ;
+    rt.ultimoDev = a;
+    try {
+      return { a, ef, texto: await rodaNoProjeto(rt, a, txt, `Trabalhando em: ${textoOriginal.slice(0, 48)}`, sig) };
+    } catch (e) {
+      if (!(e instanceof Limite)) throw e;
+    }
+  }
+}
+
+async function executarPedidoProjeto(rt, item, sig) {
+  const { texto, modo, salaAlvo, agenteAlvo } = item;
+  const objAnt = rt.estado.objetivo, ultAnt = rt.estado.ultimo;
+  if (!rt.estado.objetivo) rt.estado.objetivo = texto;
+  rt.estado.ultimo = texto;
+  registrarAtividade(rt, `Pedido recebido: ${texto}`, 'voce', 'info');
+
+  const lider = Object.values(rt.A).find(x => x.papel === 'lider');
+  if (lider) {
+    lider.statusTipo = 'work';
+    lider.statusTexto = `Coordenando: ${texto.slice(0, 38)}`;
+    snap();
+  }
+
+  let prompt = texto, autorPrompt = lider ? lider.id : 'lider';
+  if (orq().usarPrompter !== false) {
+    const prompters = Object.values(rt.A).filter(x => x.papel === 'engenheiro-de-prompt' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
+    for (const pe of prompters) {
+      send({ t: 'passagem', projetoId: rt.id, de: autorPrompt, para: pe.id });
+      try {
+        prompt = await rodaNoProjeto(rt, pe, `${mdProjeto(rt)}\n\nPedido: ${texto}`, `Refinando escopo: ${texto.slice(0, 38)}`, sig);
+        autorPrompt = pe.id;
+        break;
+      } catch (e) {
+        if (e instanceof Cancelado) {
+          if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; }
+          rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
+          throw e;
+        }
+        registrarAtividade(rt, `${pe.nome} indisponível; acionando alternativa`, pe.id, 'warn');
+      }
+    }
+  }
+
+  if (modo === 'revisar') {
+    const id = ++revSeq;
+    rt.revisaoAtiva = { id, projetoId: rt.id, projetoNome: rt.nome, prompt, pedidoOriginal: texto };
+    if (lider) { lider.statusTipo = 'warn'; lider.statusTexto = 'Aguardando sua aprovação executiva'; }
+    snap();
+    send({ t: 'revisar', ...rt.revisaoAtiva });
+    prompt = await new Promise(ok => pend.set(id, ok));
+    rt.revisaoAtiva = null;
+    snap();
+    if (prompt === null) {
+      rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
+      if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
+      if (!sig.aborted) registrarAtividade(rt, 'Prompt descartado pelo usuário', 'voce', 'warn');
+      return;
+    }
+  }
+
+  try {
+    const r = await codarNoProjeto(rt, prompt, autorPrompt, texto, { salaAlvo, agenteAlvo }, sig);
+    const salvos = ['gemini', 'openai', 'ollama'].includes(r.ef.adapter) ? salvarArquivosProjeto(rt, r.texto) : [];
+    let portadorFinal = r.a.id;
+
+    if (flux().salvarArtefatosHistorico !== false) {
+      const slug = r.a.nome.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const nomeArt = `${new Date().toISOString().replace(/[:.]/g, '-')}-${slug}.md`;
+      fs.writeFileSync(path.join(rt.ARQ_ARTEFATOS, nomeArt), `# Entrega · ${rt.nome}\n- Agente: ${r.a.nome}\n- Pedido: ${texto}\n\n${r.texto}`);
+    }
+
+    if (flux().verificacaoPosEntrega && flux().comandoPosEntrega) {
+      const partesCmd = flux().comandoPosEntrega.split(/\s+/).filter(Boolean);
+      if (partesCmd.length) {
+        const saidaVerif = await sh(rt.WD, partesCmd[0], partesCmd.slice(1));
+        registrarAtividade(rt, `Verificação pós-entrega (${partesCmd[0]}): ${(saidaVerif || 'concluída').trim().slice(0, 90)}`, 'sistema', 'info');
+      }
+    }
+
+    if (orq().usarQA !== false) {
+      const revisor = Object.values(rt.A).find(x => x.papel === 'revisor' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
+      if (revisor) {
+        send({ t: 'passagem', projetoId: rt.id, de: r.a.id, para: revisor.id });
+        try {
+          await rodaNoProjeto(rt, revisor, `Revise brevemente a entrega abaixo para "${texto}":\n\n${r.texto.slice(0, 2200)}`, `Inspecionando entrega de ${r.a.nome}`, sig);
+          portadorFinal = revisor.id;
+        } catch (e) { if (e instanceof Cancelado) throw e; }
+      }
+    }
+
+    if (lider) {
+      send({ t: 'passagem', projetoId: rt.id, de: portadorFinal, para: lider.id });
+      lider.statusTipo = 'ok';
+      lider.statusTexto = `Recebeu entrega de ${r.a.nome}`;
+    }
+    const extra = salvos.length ? ` · Arquivos: ${salvos.join(', ')}` : '';
+    registrarAtividade(rt, `Entregue ao Diretor (${r.a.nome})${extra}: ${r.texto.replace(/\s+/g, ' ').slice(0, 160)}`, r.a.id, 'ok');
+    rt.estado.feitos.push(texto.slice(0, 80));
+    fs.writeFileSync(rt.ARQ_ESTADO, mdProjeto(rt));
+    if ((rt.checkpointGit || cfg.checkpointGit) && fs.existsSync(path.join(rt.WD, '.git'))) {
+      await sh(rt.WD, 'git', ['add', '-A']);
+      await sh(rt.WD, 'git', ['commit', '-m', (cfg.prefixoCommit || 'minkayni: ') + texto.slice(0, 60)]);
+    }
+    snap();
+  } catch (e) {
+    rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
+    if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
+    throw e;
+  }
+}
+
+async function processarFilaProjeto(rt) {
+  if (rt.rodando) return;
+  rt.rodando = true;
+  while (rt.fila.length) {
+    const item = rt.fila.shift();
+    snap();
+    rt.abortAtual = new AbortController();
+    try { await executarPedidoProjeto(rt, item, rt.abortAtual.signal); }
+    catch (e) { if (!(e instanceof Cancelado)) registrarAtividade(rt, 'Erro: ' + e.message, 'sistema', 'warn'); }
+    finally { rt.abortAtual = null; }
+  }
+  rt.rodando = false;
+  snap();
+}
+
+function localizarProjeto(projetoId) {
+  if (projetoId && PROJETOS.has(projetoId)) return PROJETOS.get(projetoId);
+  return PROJETOS.values().next().value;
+}
+
+function localizarAgenteGlobal(agId) {
+  for (const rt of PROJETOS.values()) {
+    if (rt.A[agId]) return { rt, ag: rt.A[agId] };
+  }
+  return null;
+}
+
+async function abrirPastaNoApp(wdAlvo, app) {
+  const mapaMac = { vscode: ['code', 'Visual Studio Code'], cursor: ['cursor', 'Cursor'], zed: ['zed', 'Zed'] };
+  if (app === 'finder') return sh(wdAlvo, 'open', [wdAlvo]);
+  if (app === 'terminal') return sh(wdAlvo, 'open', ['-a', 'Terminal', wdAlvo]);
+  const info = mapaMac[app];
+  if (!info) throw new Error('Editor inválido');
+  const bin = procurarBinarioNoSistema(info[0]);
+  if (bin) return sh(wdAlvo, bin, [wdAlvo]);
+  return sh(wdAlvo, 'open', ['-a', info[1], wdAlvo]);
+}
+
+// ============================================================================
+// SERVIDOR HTTP + WEBSOCKET
+// ============================================================================
+
+const MIMES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' };
+const porta = cfg.porta, origens = [`http://127.0.0.1:${porta}`, `http://localhost:${porta}`];
+
+const srv = http.createServer((q, r) => {
+  const urlPath = decodeURIComponent((q.url || '/').split('?')[0]);
+  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  const full = path.resolve(PUB_DIR, rel);
+  if (!full.startsWith(PUB_DIR + path.sep) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+    r.writeHead(404); r.end(); return;
+  }
+  r.writeHead(200, { 'content-type': MIMES[path.extname(full)] || 'application/octet-stream' });
+  r.end(fs.readFileSync(full));
+});
+
+const wss = new WebSocketServer({ server: srv, verifyClient: i => origens.includes(i.origin) });
+wss.on('connection', ws => {
+  clients.add(ws);
+  ws.on('close', () => clients.delete(ws));
+  snap();
+  for (const rt of PROJETOS.values()) {
+    if (rt.revisaoAtiva) ws.send(JSON.stringify({ t: 'revisar', ...rt.revisaoAtiva }));
+  }
+
+  ws.on('message', async m => {
+    let d; try { d = JSON.parse(m); } catch { return; }
+
+    if (d.t === 'comando' && String(d.texto || '').trim()) {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      const texto = String(d.texto).trim().slice(0, 4000);
+      if (rt.rodando) registrarAtividade(rt, `Pedido na fila (${rt.fila.length + 1}): ${texto.slice(0, 60)}`, 'voce', 'info');
+      rt.fila.push({
+        texto,
+        modo: d.modo === 'revisar' ? 'revisar' : 'auto',
+        salaAlvo: String(d.salaAlvo || 'auto'),
+        agenteAlvo: d.agenteAlvo ? String(d.agenteAlvo) : ''
+      });
+      snap();
+      processarFilaProjeto(rt);
+    } else if (d.t === 'aprovar') {
+      pend.get(d.id)?.(String(d.prompt ?? '').slice(0, 8000)); pend.delete(d.id);
+    } else if (d.t === 'descartar') {
+      pend.get(d.id)?.(null); pend.delete(d.id);
+    } else if (d.t === 'parar') {
+      const alvos = d.todos ? [...PROJETOS.values()] : [localizarProjeto(d.projetoId)].filter(Boolean);
+      for (const rt of alvos) {
+        rt.fila.length = 0;
+        rt.abortAtual?.abort(new Cancelado());
+        if (rt.revisaoAtiva) { pend.get(rt.revisaoAtiva.id)?.(null); pend.delete(rt.revisaoAtiva.id); rt.revisaoAtiva = null; }
+        registrarAtividade(rt, 'Execução interrompida pelo usuário', 'sistema', 'warn');
+        send({ t: 'parado', projetoId: rt.id });
+      }
+      if (d.todos) filhos.forEach(c => c.kill());
+      snap();
+    } else if (d.t === 'dormir') {
+      const par = localizarAgenteGlobal(d.id);
+      if (!par || par.ag.papel === 'lider') return;
+      if (par.ag.ctrl) par.ag.ctrl.abort(new Limite());
+      else dorme(par.rt, par.ag, 'foi enviado para descansar (teste do bastão)');
+    } else if (d.t === 'acordar') {
+      const par = localizarAgenteGlobal(d.id);
+      if (par) acorda(par.rt, par.ag, true);
+    } else if (d.t === 'criarProjetoLote') {
+      try {
+        const lote = Math.max(0, Math.min(5, Math.floor(Number(d.lote ?? 0))));
+        if ([...PROJETOS.values()].some(p => p.lote === lote)) throw new Error('Este lote já possui um edifício');
+        const nome = String(d.nome || `Projeto Lote ${lote + 1}`).trim().slice(0, 60);
+        const slug = nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `lote-${lote + 1}`;
+        const id = `${slug}-${Math.random().toString(36).slice(2, 5)}`;
+        const porte = PORTES_VALIDOS.has(d.porte) ? d.porte : 'agencia';
+        const pastaBruta = String(d.pasta || `./projetos/${slug}`).trim();
+        const wdCheck = path.resolve(ROOT, pastaBruta);
+        if (!wdCheck.startsWith(WORKSPACE_ROOT)) throw new Error('A pasta deve estar dentro do workspace do MinkAyni');
+        const contaA = CONTAS[d.contaPadrao] ? d.contaPadrao : (Object.keys(CONTAS)[0] || 'A');
+        const contaB = Object.keys(CONTAS).find(k => k !== contaA) || contaA;
+
+        cfg.projetos.push({
+          id, lote, nome, pasta: pastaBruta, porte, checkpointGit: false,
+          salas: gerarSalasPorPorte(porte),
+          agentes: gerarEquipePorPorte(porte, id, contaA, contaB)
+        });
+        sincronizarCidade();
+        persistirConfigDisco();
+        const novoRt = PROJETOS.get(id);
+        if (novoRt) registrarAtividade(novoRt, `Edifício "${nome}" (${porte.toUpperCase()}) inaugurado no Lote ${lote + 1}`, 'sistema', 'ok');
+        snap();
+        ws.send(JSON.stringify({ t: 'projetoCriado', ok: true, projetoId: id, lote }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'projetoCriado', ok: false, erro: err.message }));
+      }
+    } else if (d.t === 'removerProjeto' && d.projetoId) {
+      if (PROJETOS.size <= 1) {
+        ws.send(JSON.stringify({ t: 'configSalva', ok: false, erro: 'A cidade precisa manter ao menos 1 edifício ativo' }));
+        return;
+      }
+      cfg.projetos = cfg.projetos.filter(p => p.id !== d.projetoId);
+      sincronizarCidade();
+      persistirConfigDisco();
+      snap();
+    } else if (d.t === 'salvarConfigCompleta' && d.cfg && typeof d.cfg === 'object') {
+      try {
+        const nc = d.cfg;
+        if (!Array.isArray(nc.contas) || !nc.contas.length) throw new Error('Mantenha ao menos 1 conta');
+        cfg.checkpointGit = Boolean(nc.checkpointGit);
+        cfg.prefixoCommit = String(nc.prefixoCommit || 'minkayni: ').slice(0, 40);
+        cfg.permitirEscritaApi = nc.permitirEscritaApi !== false;
+        cfg.orquestracao = { ...orq(), ...(nc.orquestracao || {}) };
+        cfg.simulacao = { ...sim(), ...(nc.simulacao || {}) };
+        cfg.ambiente = normalizarAmbiente({ ...amb(), ...(nc.ambiente || {}) });
+        cfg.confirmacoes = normalizarConfirmacoes({ ...conf(), ...(nc.confirmacoes || {}) });
+        cfg.fluxos = normalizarFluxos({ ...flux(), ...(nc.fluxos || {}) });
+        cfg.perfisCli = normalizarPerfisCli({ ...perfis(), ...(nc.perfisCli || {}) });
+        if (nc.notificacoes && typeof nc.notificacoes === 'object') cfg.notificacoes = { ...notif(), ...nc.notificacoes };
+        if (nc.aparencia && typeof nc.aparencia === 'object') cfg.aparencia = { ...apar(), ...nc.aparencia };
+        if (nc.sistema && typeof nc.sistema === 'object') cfg.sistema = { ...sis(), ...nc.sistema };
+        if (Array.isArray(nc.comandosRapidos)) cfg.comandosRapidos = nc.comandosRapidos.slice(0, 40);
+        if (Array.isArray(nc.skills)) cfg.skills = normalizarSkills(nc.skills);
+        cfg.contas = nc.contas;
+
+        if (nc.projetoEditadoId && Array.isArray(nc.agentes)) {
+          const pAlvo = cfg.projetos.find(p => p.id === nc.projetoEditadoId);
+          if (pAlvo) {
+            if (nc.pasta) pAlvo.pasta = String(nc.pasta).slice(0, 140);
+            pAlvo.checkpointGit = Boolean(nc.checkpointGit);
+            pAlvo.agentes = nc.agentes;
+          }
+        }
+        sincronizarCidade();
+        persistirConfigDisco();
+        await escanearClisSistema();
+        snap();
+        ws.send(JSON.stringify({ t: 'configSalva', ok: true }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'configSalva', ok: false, erro: err.message }));
+      }
+    } else if (d.t === 'testarConta' && d.conta) {
+      const c = d.conta, ini = Date.now(), ctrl = new AbortController();
+      const tmr = setTimeout(() => ctrl.abort(new Error('Timeout (15s)')), 15000);
+      try {
+        const fn = ad[c.adapter] || ad.demo;
+        const r = await fn({ nome: 'Teste', papel: 'codador' }, 'Responda apenas: CONECTADO', ctrl.signal, c, ROOT);
+        clearTimeout(tmr);
+        ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: r.texto.trim().slice(0, 140) }));
+      } catch (err) {
+        clearTimeout(tmr);
+        ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: false, ms: Date.now() - ini, detalhe: err.message }));
+      }
+    } else if (d.t === 'escanearClis') {
+      const l = await escanearClisSistema();
+      snap();
+      ws.send(JSON.stringify({ t: 'clisEscaneadas', total: l.length }));
+    } else if (d.t === 'abrirExterno') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      try {
+        await abrirPastaNoApp(rt.WD, String(d.app || amb().editorPadrao));
+        ws.send(JSON.stringify({ t: 'abertoExterno', ok: true, app: d.app }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'abertoExterno', ok: false, app: d.app, erro: err.message }));
+      }
+    } else if (d.t === 'criarAgentesMd') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      const arq = path.join(rt.WD, 'AGENTS.md');
+      if (!fs.existsSync(arq)) {
+        fs.writeFileSync(arq, `# ${rt.nome} — Diretrizes de Agentes\n\n- Mantenha código modular, legível e sem dependências desnecessárias.\n- Valide entradas e preserve compatibilidade com os arquivos existentes.\n`);
+        registrarAtividade(rt, 'Arquivo AGENTS.md criado na raiz do projeto', 'sistema', 'ok');
+        snap();
+      }
+    } else if (d.t === 'gitInit') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      await sh(rt.WD, 'git', ['init']);
+      registrarAtividade(rt, `Repositório Git inicializado em ${rt.pasta}`, 'sistema', 'ok');
+      snap();
+    } else if (d.t === 'resetarContadores') {
+      Object.values(CONTAS).forEach(c => { c.tokensUsados = 0; });
+      for (const rt of PROJETOS.values()) {
+        Object.values(rt.A).forEach(a => { a.usados = 0; a.acordaEm = null; if (a.estado !== 'trabalhando') definirEstado(a, 'ocioso', 'idle', 'Energia restaurada em 100%'); });
+      }
+      snap();
+    } else if (d.t === 'limparEstadoProjeto') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      rt.estado = { objetivo: '', feitos: [], ultimo: '' };
+      if (fs.existsSync(rt.ARQ_ESTADO)) fs.unlinkSync(rt.ARQ_ESTADO);
+      registrarAtividade(rt, 'Memória estado.md reiniciada', 'sistema', 'info');
+      snap();
+    } else if (d.t === 'lerArquivo' && typeof d.caminho === 'string') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      const dest = path.resolve(rt.WD, d.caminho), rel = path.relative(rt.WD, dest);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(dest) || fs.statSync(dest).isDirectory()) return;
+      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/${rel}`, conteudo: fs.readFileSync(dest, 'utf8').slice(0, 25000) }));
+    } else if (d.t === 'lerArtefato' && typeof d.nome === 'string') {
+      const rt = localizarProjeto(d.projetoId);
+      if (!rt) return;
+      const limpo = path.basename(d.nome), full = path.join(rt.ARQ_ARTEFATOS, limpo);
+      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return;
+      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.minkayni/artefatos/${limpo}`, conteudo: fs.readFileSync(full, 'utf8').slice(0, 25000) }));
+    } else if (d.t === 'lerRecursos') {
+      ws.send(JSON.stringify({ t: 'recursosSistema', ...coletarRecursosSistema() }));
+    } else if (d.t === 'buscarSessoes') {
+      ws.send(JSON.stringify({ t: 'resultadoBuscaSessoes', termo: String(d.termo || ''), itens: buscarSessoesCidade(d.termo) }));
+    } else if (d.t === 'definirManterAtivo') {
+      const v = ['ativado', 'agente', 'desativado'].includes(d.valor) ? d.valor : 'agente';
+      cfg.sistema = { ...sis(), manterAtivo: v };
+      persistirConfigDisco();
+      snap();
+    } else if (d.t === 'atualizarProjeto' && d.projetoId) {
+      const pCfg = cfg.projetos.find(p => p.id === d.projetoId);
+      if (!pCfg) return;
+      if (typeof d.nome === 'string' && d.nome.trim()) pCfg.nome = d.nome.trim().slice(0, 60);
+      if (typeof d.cor === 'string' && /^#[0-9a-f]{6}$/i.test(d.cor)) pCfg.cor = d.cor;
+      if (typeof d.pasta === 'string' && d.pasta.trim()) pCfg.pasta = d.pasta.trim().slice(0, 140);
+      if (typeof d.comandoSetup === 'string') pCfg.comandoSetup = d.comandoSetup.trim().slice(0, 200);
+      if (typeof d.comandoPosEntrega === 'string') pCfg.comandoPosEntrega = d.comandoPosEntrega.trim().slice(0, 200);
+      if (typeof d.checkpointGit === 'boolean') pCfg.checkpointGit = d.checkpointGit;
+      sincronizarCidade();
+      persistirConfigDisco();
+      snap();
+      ws.send(JSON.stringify({ t: 'configSalva', ok: true }));
+    }
+  });
+});
+
+escanearClisSistema().then(() => snap());
+srv.listen(porta, '127.0.0.1', () => console.log(`MinkAyni City ${VERSAO} em http://127.0.0.1:${porta}`));
