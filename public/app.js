@@ -1309,7 +1309,6 @@ function renderizarTudoConfig() {
   renderizarContasAtivasNoCli();
   renderizarPerfisCli();
   renderizarConfigAgentes();
-  renderizarConfigContas();
   renderizarRegrasRoteamento();
   renderizarBibliotecaSkills();
   renderizarSkillsDetectadas();
@@ -1757,7 +1756,6 @@ $('seg-ag-keepawake')?.addEventListener('click', e => {
 });
 
 $('inp-filtro-clis')?.addEventListener('input', () => renderizarClisDetectadas());
-$('btn-nova-conta-api')?.addEventListener('click', () => abrirModalConectarIA('api'));
 
 function alternarCliComoConta(item, ativar) {
   if (!rascunho) inicializarRascunhoConfig();
@@ -1790,7 +1788,6 @@ function alternarCliComoConta(item, ativar) {
   } else if (idx >= 0) {
     rascunho.contas.splice(idx, 1);
   }
-  renderizarConfigContas();
   renderizarClisDetectadas();
   renderizarConfigAgentes();
   marcarAlteracaoConfig();
@@ -2282,7 +2279,6 @@ function renderizarPerfisCli() {
         contaAlvo.args = [...(p.args || [])];
         contaAlvo.modelo = `${p.comando}-cli`;
         contaAlvo.subtitulo = `${contaAlvo.nome} · CLI (${p.comando})`;
-        renderizarConfigContas();
         marcarAlteracaoConfig();
         atualizarIndicadorSave(`Perfil ${p.comando} aplicado na ${contaAlvo.nome}`, 'salvo');
       };
@@ -2297,198 +2293,6 @@ $('btn-abrir-editor')?.addEventListener('click', () => enviar({ t: 'abrirExterno
 $('sb-btn-term').onclick = () => alternarGavetaTerminal();
 $('btn-cidade-term')?.addEventListener('click', () => alternarGavetaTerminal());
 $('btn-term-sistema')?.addEventListener('click', () => enviar({ t: 'abrirExterno', projetoId: projetoAtivoId, app: 'terminal' }));
-
-let contaExpandidaId = '';
-
-function renderizarConfigContas() {
-  const cont = $('cfg-lista-contas');
-  if (!cont || !rascunho) return;
-  if ($('cli-contas-qtd')) $('cli-contas-qtd').textContent = String(rascunho.contas.length);
-  cont.innerHTML = '';
-  const todosAgCidade = projetos.flatMap(p => p.agentes || []);
-
-  if (!rascunho.contas.length) {
-    cont.innerHTML = `
-      <div class="cfg-group">
-        <div class="cfg-row" style="justify-content:center;flex-direction:column;text-align:center;padding:28px 20px;gap:10px">
-          <div style="font-size:14px;font-weight:600;color:#fafafa">Nenhuma IA conectada ainda</div>
-          <div style="font-size:12.5px;color:var(--cfg-sub);max-width:480px">Ative uma das CLIs instaladas abaixo ou adicione qualquer provedor por chave de API.</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
-            <button class="cfg-btn-primary" type="button" id="btn-conectar-ia-neutro">${icone('plus', 13)} Conectar IA</button>
-            <button class="cfg-btn" type="button" id="btn-conectar-api-neutro">${icone('key', 12)} Conectar via API Key</button>
-          </div>
-        </div>
-      </div>
-    `;
-    cont.querySelector('#btn-conectar-ia-neutro')?.addEventListener('click', () => abrirModalConectarIA('cli'));
-    cont.querySelector('#btn-conectar-api-neutro')?.addEventListener('click', () => abrirModalConectarIA('api'));
-    return;
-  }
-
-  rascunho.contas.forEach((c, idx) => {
-    const grp = document.createElement('div');
-    grp.className = 'cfg-group';
-    grp.style.marginBottom = '10px';
-    const argsStr = Array.isArray(c.args) ? c.args.join(' ') : '';
-    const aberta = contaExpandidaId === c.id;
-    const ehCli = c.adapter === 'cli';
-    const ehApi = c.adapter === 'gemini' || c.adapter === 'openai' || c.adapter === 'anthropic';
-    const ehOllama = c.adapter === 'ollama';
-    const emUso = todosAgCidade.filter(a => a.conta === c.id).length;
-    const urlDefault = c.adapter === 'gemini'
-      ? 'https://generativelanguage.googleapis.com/v1beta'
-      : (c.adapter === 'anthropic'
-        ? 'https://api.anthropic.com/v1'
-        : (c.adapter === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434'));
-    if (ehApi && (!c.url || c.url.includes('localhost:11434'))) c.url = urlDefault;
-    const clisSuportadas = Object.keys(agentProfiles).length ? Object.keys(agentProfiles) : ['agy', 'claude', 'codex', 'gemini', 'copilot', 'kimi', 'aider'];
-    const phChave = c.temApiKeyLocal ? '•••••••••••• (chave salva localmente — digite para substituir)' : 'Cole sua chave de API aqui (opcional, salva localmente)';
-
-    grp.innerHTML = `
-      <div class="cfg-row">
-        <div class="cfg-row-info" style="display:flex;align-items:center;gap:11px">
-          <span class="badge-conta" style="background:${esc(c.cor || '#e07a38')}">${esc(c.id)}</span>
-          <div style="min-width:0">
-            <div class="cfg-row-title">
-              <span>${esc(c.nome)}</span>
-              <span class="badge-beta">${esc((c.adapter || 'cli').toUpperCase())}</span>
-              <span style="font-size:11px;color:var(--cfg-muted)">${emUso} agente(s)</span>
-            </div>
-            <div class="cfg-row-desc mono" data-teste-res="${esc(c.id)}">${esc(ehCli ? `${c.comando || 'agy'} ${argsStr}` : (c.modelo || 'padrao'))}</div>
-          </div>
-        </div>
-        <div class="cfg-row-ctrl" style="display:flex;gap:6px;flex-wrap:wrap">
-          <button class="cfg-btn" type="button" data-act="testar" style="padding:4px 9px;font-size:11.5px">${icone('plug', 12)} Testar</button>
-          <button class="cfg-btn" type="button" data-act="toggle" style="padding:4px 9px;font-size:11.5px">${aberta ? 'Fechar' : 'Configurar'}</button>
-          <button class="cfg-btn ghost-danger" type="button" data-act="remover" ${emUso > 0 ? 'disabled title="Reatribua os agentes desta conta antes de remover"' : 'title="Remover conta"'} style="padding:4px 8px">${icone('trash', 12)}</button>
-        </div>
-      </div>
-      ${aberta ? `
-      <div class="cfg-row stack" style="background:#0c0c0e">
-        <div class="cfg-grid-4">
-          <div class="cfg-field"><label>Sigla</label><input class="cfg-input mono-in" data-k="id" maxlength="2" value="${esc(c.id)}"></div>
-          <div class="cfg-field"><label>Nome</label><input class="cfg-input" data-k="nome" value="${esc(c.nome || '')}"></div>
-          <div class="cfg-field"><label>Cor</label><input type="color" class="cfg-color" data-k="cor" value="${esc(c.cor || '#e07a38')}"></div>
-          <div class="cfg-field">
-            <label>Adaptador</label>
-            <select class="cfg-select" data-k="adapter">
-              <option value="cli" ${c.adapter === 'cli' ? 'selected' : ''}>CLI Local (Agente no Terminal)</option>
-              <option value="gemini" ${c.adapter === 'gemini' ? 'selected' : ''}>API HTTP · Google Gemini</option>
-              <option value="openai" ${c.adapter === 'openai' ? 'selected' : ''}>API HTTP · OpenAI / OpenRouter</option>
-              <option value="anthropic" ${c.adapter === 'anthropic' ? 'selected' : ''}>API HTTP · Anthropic Claude</option>
-              <option value="ollama" ${c.adapter === 'ollama' ? 'selected' : ''}>Ollama Local</option>
-            </select>
-          </div>
-        </div>
-        <div class="cfg-grid-3">
-          <div class="cfg-field">
-            <label>Modelo</label>
-            <input class="cfg-input mono-in" data-k="modelo" list="dl-modelos-${esc(c.id)}" value="${esc(c.modelo || '')}" placeholder="${c.adapter === 'gemini' ? 'gemini-2.5-flash' : (c.adapter === 'openai' ? 'gpt-4o-mini' : 'modelo')}">
-            <datalist id="dl-modelos-${esc(c.id)}">
-              ${c.adapter === 'gemini'
-                ? '<option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.0-flash">'
-                : (c.adapter === 'openai'
-                  ? '<option value="gpt-4o-mini"><option value="gpt-4.1"><option value="o3-mini">'
-                  : '<option value="qwen2.5-coder:7b"><option value="deepseek-coder-v2">')}
-            </datalist>
-          </div>
-          <div class="cfg-field"><label>Temperatura</label><input type="number" class="cfg-input mono-in" step="0.1" min="0" max="1.5" data-k="temperatura" value="${Number(c.temperatura ?? 0.3)}"></div>
-          <div class="cfg-field"><label>Max Output Tokens</label><input type="number" class="cfg-input mono-in" step="256" min="256" max="65536" data-k="maxTokens" value="${Number(c.maxTokens ?? 8192)}"></div>
-        </div>
-        ${ehCli ? `
-        <div class="ag-grid-2">
-          <div class="cfg-field">
-            <label>Executável CLI de IA</label>
-            <select class="cfg-select mono-in" data-k="comando">
-              ${clisSuportadas.map(bin => `<option value="${bin}" ${c.comando === bin ? 'selected' : ''}>${bin}${bin === 'agy' ? ' (Antigravity / Gemini)' : ''}</option>`).join('')}
-            </select>
-          </div>
-          <div class="cfg-field"><label>Flags não-interativas</label><input class="cfg-input mono-in" data-k="args" value="${esc(argsStr)}"></div>
-        </div>` : ''}
-        ${ehApi ? `
-        <div class="cfg-field" style="width:100%">
-          <label>Chave de API (opcional, salva localmente no config.json)</label>
-          <input type="password" autocomplete="off" class="cfg-input mono-in" data-k="apiKey" value="${esc(c.apiKey || '')}" placeholder="${esc(phChave)}">
-        </div>
-        <div class="ag-grid-2">
-          <div class="cfg-field"><label>Variável da API Key (env alternativo)</label><input class="cfg-input mono-in" data-k="chaveEnv" value="${esc(c.chaveEnv || (c.adapter === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY'))}"></div>
-          <div class="cfg-field"><label>Base URL</label><input class="cfg-input mono-in" data-k="url" value="${esc(c.url || urlDefault)}"></div>
-        </div>` : ''}
-        ${ehOllama ? `
-        <div class="cfg-field" style="width:100%">
-          <label>Base URL do Ollama</label>
-          <input class="cfg-input mono-in" data-k="url" value="${esc(c.url || 'http://localhost:11434')}">
-        </div>` : ''}
-      </div>` : ''}
-    `;
-
-    grp.querySelector('[data-act="toggle"]').onclick = () => {
-      contaExpandidaId = aberta ? '' : c.id;
-      renderizarConfigContas();
-    };
-    grp.querySelector('[data-act="testar"]').onclick = () => {
-      const sp = grp.querySelector(`[data-teste-res="${c.id}"]`);
-      if (sp) { sp.className = 'cfg-row-desc mono'; sp.textContent = 'Testando conexão real…'; }
-      enviar({ t: 'testarConta', conta: c });
-    };
-    grp.querySelectorAll('[data-k]').forEach(inp => {
-      inp.onchange = () => {
-        const k = inp.dataset.k;
-        if (k === 'args') c.args = inp.value.trim() ? inp.value.trim().split(/\s+/) : [];
-        else if (['orcamentoTokens', 'temperatura', 'maxTokens'].includes(k)) c[k] = Number(inp.value);
-        else if (k === 'adapter') {
-          c.adapter = inp.value;
-          if (c.adapter === 'gemini') {
-            c.url = 'https://generativelanguage.googleapis.com/v1beta';
-            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gpt') || c.modelo.includes(':')) c.modelo = 'gemini-2.5-flash';
-            c.chaveEnv = 'GEMINI_API_KEY';
-          } else if (c.adapter === 'openai') {
-            c.url = 'https://api.openai.com/v1';
-            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('claude') || c.modelo.includes(':')) c.modelo = 'gpt-4o-mini';
-            c.chaveEnv = 'OPENAI_API_KEY';
-          } else if (c.adapter === 'anthropic') {
-            c.url = 'https://api.anthropic.com/v1';
-            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('gpt') || c.modelo.includes(':')) c.modelo = 'claude-sonnet-4-20250514';
-            c.chaveEnv = 'ANTHROPIC_API_KEY';
-          } else if (c.adapter === 'ollama') {
-            c.url = 'http://localhost:11434';
-            if (!c.modelo || c.modelo.endsWith('-cli') || c.modelo.startsWith('gemini') || c.modelo.startsWith('gpt')) c.modelo = 'qwen2.5-coder:7b';
-          } else if (c.adapter === 'cli') {
-            const cliInst = clisDetectadas.find(x => x.categoria === 'agente-cli' && x.instalado && x.comando !== 'ollama');
-            c.comando = cliInst?.comando || c.comando || 'claude';
-            const pf = obterPerfilAgente(cliInst?.id || c.comando);
-            c.args = [...(pf.promptFlag || ['-p'])];
-            c.modelo = `${c.comando}-cli`;
-            c.url = '';
-          }
-        } else if (k === 'comando') {
-          c.comando = inp.value;
-          const pf = obterPerfilAgente(c.comando);
-          c.args = [...(pf.promptFlag || ['-p'])];
-          c.modelo = `${c.comando}-cli`;
-        } else {
-          c[k] = inp.value;
-        }
-        if (k === 'id') contaExpandidaId = c.id;
-        c.subtitulo = `${c.nome} · ${(c.adapter || 'cli').toUpperCase()} (${c.modelo})`;
-        renderizarConfigContas();
-        renderizarClisDetectadas();
-        renderizarConfigAgentes();
-        marcarAlteracaoConfig();
-      };
-    });
-    const btnRem = grp.querySelector('[data-act="remover"]');
-    if (btnRem && emUso === 0) btnRem.onclick = async () => {
-      if (rascunho.confirmacoes?.excluirAgenteOuConta !== false) {
-        if (!(await pedirConfirmacao('Remover conta', `Deseja remover ${c.nome}?`))) return;
-      }
-      rascunho.contas.splice(idx, 1);
-      if (contaExpandidaId === c.id) contaExpandidaId = '';
-      renderizarConfigContas(); renderizarClisDetectadas(); renderizarConfigAgentes(); marcarAlteracaoConfig();
-    };
-    cont.append(grp);
-  });
-}
 
 const CORES_CONTAS_IA = ['#06b6d4', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#ec4899', '#eab308', '#ef4444'];
 
@@ -2536,7 +2340,6 @@ function renderizarContasAtivasNoCli() {
           if (!(await pedirConfirmacao('Remover conta extra', `Deseja remover ${c.nome}?`))) return;
         }
         rascunho.contas.splice(idx, 1);
-        renderizarConfigContas();
         renderizarContasAtivasNoCli();
         renderizarConfigAgentes();
         renderizarPerfisCli();
@@ -2659,9 +2462,7 @@ $('btn-con-api-confirmar')?.addEventListener('click', () => {
     maxTokens: 8192,
     orcamentoTokens: 0
   });
-  contaExpandidaId = idNovo;
   $('modal-conectar-ia').style.display = 'none';
-  renderizarConfigContas();
   renderizarClisDetectadas();
   renderizarConfigAgentes();
   marcarAlteracaoConfig();
