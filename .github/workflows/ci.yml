@@ -1,0 +1,75 @@
+name: CI & Docker Validation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  verify:
+    name: Typecheck, Tests, Audit & Docker Health
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build TypeScript modules
+        run: npm run build:ts
+
+      - name: Run automated security and regression tests
+        run: npm test
+
+      - name: Production dependency vulnerability audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Build Docker image and validate /api/health
+        run: |
+          set -euo pipefail
+          docker build -t ayllu:ci-test .
+
+          CONTAINER_NAME="ayllu-ci-test"
+          VOLUME_NAME="ayllu-ci-data"
+          cleanup() {
+            docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+            docker volume rm -f "$VOLUME_NAME" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker volume create "$VOLUME_NAME" >/dev/null
+          docker run -d \
+            --name "$CONTAINER_NAME" \
+            -p 127.0.0.1:4760:4760 \
+            -v "${VOLUME_NAME}:/data" \
+            ayllu:ci-test
+
+          READY=0
+          for i in $(seq 1 30); do
+            BODY="$(curl -fsS http://127.0.0.1:4760/api/health 2>/dev/null || true)"
+            if [ "$BODY" = '{"ok":true}' ]; then
+              echo "Docker healthcheck OK on attempt ${i}: ${BODY}"
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: Container failed /api/health check"
+            docker logs "$CONTAINER_NAME" || true
+            exit 1
+          fi

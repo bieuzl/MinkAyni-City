@@ -1,0 +1,162 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import WebSocket from 'ws';
+import {
+  HEADER_TOKEN_AYLLU,
+  WS_SUBPROTOCOL_APP,
+  WS_SUBPROTOCOL_TOKEN_PREFIX,
+  gerarTokenSessao
+} from '../build-ts/src/security/auth.js';
+import {
+  backupImportBodySchema,
+  dockerContainersQuerySchema,
+  dockerGerarComposeBodySchema,
+  dockerLogsQuerySchema,
+  dockerProjetoBodySchema,
+  salvarContasIaPayloadSchema
+} from '../build-ts/src/security/validators.js';
+
+function encontrarPortaLivre() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.unref();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const porta = s.address().port;
+      s.close(() => resolve(porta));
+    });
+  });
+}
+
+function getJson({ port, reqPath, token }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'GET',
+      path: reqPath,
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        [HEADER_TOKEN_AYLLU]: token
+      }
+    }, res => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(data) }));
+    });
+    req.once('error', reject);
+    req.end();
+  });
+}
+
+describe('Schemas Zod, Docker execDocker e Regressao do Hotfix P0 (salvarContasIa)', () => {
+  let tmpDir;
+  let porta;
+  let sessionToken;
+  let serverMod;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-test-reg-'));
+    porta = await encontrarPortaLivre();
+    sessionToken = gerarTokenSessao();
+    process.env.AYLLU_DATA_DIR = tmpDir;
+    process.env.AYLLU_ELECTRON_IMPORT = '1';
+    process.env.AYLLU_VAULT_KEY = crypto.randomBytes(32).toString('hex');
+    process.env.AYLLU_HOST = '127.0.0.1';
+
+    serverMod = await import('../server.js');
+    await serverMod.iniciarServidorAyllu(porta, { sessionToken });
+  });
+
+  after(async () => {
+    if (serverMod?.encerrarServidorAyllu) {
+      await serverMod.encerrarServidorAyllu();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('schemas Zod rejeitam payloads invalidos e aceitam payloads conformes', () => {
+    assert.equal(dockerProjetoBodySchema.safeParse({ projetoId: '../etc' }).success, false);
+    assert.equal(dockerProjetoBodySchema.safeParse({ projetoId: 'proj_1', extra: true }).success, false);
+    assert.equal(dockerProjetoBodySchema.safeParse({ projetoId: 'proj_1' }).success, true);
+
+    assert.equal(dockerContainersQuerySchema.safeParse({ projetoId: 'bad;rm' }).success, false);
+    assert.equal(dockerContainersQuerySchema.safeParse({ projetoId: 'proj-1' }).success, true);
+
+    assert.equal(dockerLogsQuerySchema.safeParse({ projetoId: 'proj-1', tail: 9999 }).success, false);
+    assert.equal(dockerLogsQuerySchema.safeParse({ projetoId: 'proj-1', service: '$(whoami)' }).success, false);
+    assert.equal(dockerLogsQuerySchema.safeParse({ projetoId: 'proj-1', tail: '80', service: 'postgres' }).success, true);
+
+    assert.equal(dockerGerarComposeBodySchema.safeParse({ projetoId: 'proj-1', preset: 'mysql' }).success, false);
+    assert.equal(dockerGerarComposeBodySchema.safeParse({ projetoId: 'proj-1', preset: 'postgres-redis' }).success, true);
+
+    assert.equal(backupImportBodySchema.safeParse({
+      ok: true,
+      versao: 'v2.0.0',
+      segredosMascarados: true,
+      config: { contas: [] }
+    }).success, true);
+
+    assert.equal(salvarContasIaPayloadSchema.safeParse({ contas: 'nao-e-array' }).success, false);
+    assert.equal(salvarContasIaPayloadSchema.safeParse({ contas: [{ id: 'A', adapter: 'cli' }] }).success, true);
+  });
+
+  it('execDocker usa montarEnvCli() sem ReferenceError em GET /api/docker/status', async () => {
+    const src = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+    assert.equal(src.includes('envComPathCli'), false, 'Helper obsoleto envComPathCli nao deve existir no server.js');
+    assert.ok(src.includes('env: montarEnvCli()'), 'execDocker deve usar montarEnvCli()');
+
+    const res = await getJson({ port: porta, reqPath: '/api/docker/status', token: sessionToken });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.equal(typeof res.json.instalado, 'boolean');
+  });
+
+  it('Regressao Hotfix P0: salvarContasIa rejeita git/motores de sistema e persiste CLI de IA sem corromper autoSalvarConfig', async () => {
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${porta}`,
+      [WS_SUBPROTOCOL_APP, `${WS_SUBPROTOCOL_TOKEN_PREFIX}${sessionToken}`],
+      { headers: { Origin: `http://127.0.0.1:${porta}` } }
+    );
+
+    const resposta = await new Promise((resolve, reject) => {
+      const tmr = setTimeout(() => reject(new Error('Timeout aguardando contasIaAtualizadas')), 5000);
+      ws.once('error', err => { clearTimeout(tmr); reject(err); });
+      ws.once('open', () => {
+        ws.send(JSON.stringify({
+          t: 'salvarContasIa',
+          agentePadrao: 'claude',
+          contas: [
+            { id: 'G', cliId: 'git', nome: 'Git', adapter: 'cli', comando: 'git', args: [] },
+            { id: 'N', cliId: 'node', nome: 'Node.js', adapter: 'cli', comando: 'node', args: [] },
+            { id: 'A', cliId: 'claude', nome: 'Claude Code', adapter: 'cli', comando: 'claude', args: ['-p'] }
+          ]
+        }));
+      });
+      ws.on('message', raw => {
+        const msg = JSON.parse(String(raw));
+        if (msg.t === 'contasIaAtualizadas') {
+          clearTimeout(tmr);
+          resolve(msg);
+        }
+      });
+    });
+    ws.close();
+
+    assert.equal(resposta.ok, true);
+    assert.equal(resposta.total, 1, 'Apenas Claude Code deve ser salvo; git e node devem ser filtrados');
+
+    const exp = await getJson({ port: porta, reqPath: '/api/backup/export', token: sessionToken });
+    assert.equal(exp.status, 200);
+    assert.equal(exp.json.config.contas.length, 1);
+    assert.equal(exp.json.config.contas[0].cliId, 'claude');
+    assert.equal(exp.json.config.ambiente.autoSalvarConfig, true, 'autoSalvarConfig deve permanecer true');
+  });
+});

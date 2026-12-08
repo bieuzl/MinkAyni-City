@@ -1730,7 +1730,7 @@ const nivel = (rt, a) => {
   }
 };
 
-setInterval(() => {
+const cicloTimer = setInterval(() => {
   for (const rt of PROJETOS.values()) {
     for (const a of Object.values(rt.A)) {
       if (a.estado === 'dormindo' && a.acordaEm && Date.now() >= a.acordaEm) acorda(rt, a, false);
@@ -1742,6 +1742,7 @@ setInterval(() => {
     }
   }
 }, 1000);
+cicloTimer.unref?.();
 
 // ============================================================================
 // ADAPTADORES DE IA (GEMINI, OPENAI-COMPAT, OLLAMA, CLI) — 100% REAIS
@@ -3598,7 +3599,10 @@ wss.on('connection', (ws, req) => {
   });
 });
 
+let servidorEncerrado = false;
+
 export function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
+  servidorEncerrado = false;
   if (portaOverride) porta = Number(portaOverride);
   if (typeof opcoes?.sessionToken === 'string' && opcoes.sessionToken.trim().length >= 32) {
     sessionToken = opcoes.sessionToken.trim();
@@ -3610,13 +3614,17 @@ export function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
       srv.off('error', onErr);
       const urlExibida = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${porta}`;
       console.log(`Ayllu ${VERSAO} em ${urlExibida} (SQLite: ${db.dbPath})`);
-      Promise.all([escanearClisSistema(), escanearIntegracoesSistema(), atualizarGitInfoCidade()]).then(() => snap());
+      Promise.all([escanearClisSistema(), escanearIntegracoesSistema(), atualizarGitInfoCidade()])
+        .then(() => { if (!servidorEncerrado) snap(); })
+        .catch(() => {});
       resolve({ porta, host: HOST, url: urlExibida, dataDir: DATA_DIR, dbPath: db.dbPath, cfgPath: CFG_PATH });
     });
   });
 }
 
 export async function encerrarServidorAyllu() {
+  servidorEncerrado = true;
+  clearInterval(cicloTimer);
   for (const rt of PROJETOS.values()) {
     try { rt.fila.length = 0; rt.abortAtual?.abort(new Cancelado()); } catch {}
     Object.values(rt.A).forEach(a => { try { a.ctrl?.abort(); } catch {} });
@@ -3638,7 +3646,13 @@ export async function encerrarServidorAyllu() {
   });
   await new Promise(resolve => {
     if (!srv.listening) return resolve();
-    try { srv.close(() => resolve()); } catch { resolve(); }
+    try {
+      srv.close(() => resolve());
+      srv.closeIdleConnections?.();
+      srv.closeAllConnections?.();
+    } catch {
+      resolve();
+    }
   });
   db.fechar();
 }
