@@ -6,6 +6,22 @@ import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { abrirBancoAyllu } from './db/database.js';
+import {
+  gerarTokenSessao,
+  verificarRequisicaoHttp,
+  verificarHandshakeWs,
+  selecionarSubprotocoloWs,
+  sanitizarSegredosRecursivo,
+  montarHeaderCsp
+} from './build-ts/src/security/auth.js';
+import {
+  dockerProjetoBodySchema,
+  dockerContainersQuerySchema,
+  dockerLogsQuerySchema,
+  dockerGerarComposeBodySchema,
+  backupImportBodySchema,
+  formatarErroZod
+} from './build-ts/src/security/validators.js';
 
 const VERSAO = 'v2.0.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -2321,7 +2337,7 @@ function execDocker(args, cwd = ROOT, timeoutMs = 20000) {
       cwd,
       timeout: timeoutMs,
       maxBuffer: 2 * 1024 * 1024,
-      env: envComPathCli()
+      env: montarEnvCli()
     }, (err, stdout = '', stderr = '') => {
       resolve({
         ok: !err,
@@ -2542,23 +2558,20 @@ const MIMES = {
 };
 const HOST = process.env.AYLLU_HOST || '127.0.0.1';
 let porta = Number(process.env.AYLLU_PORT) || cfg.porta || 4760;
-const origensPermitidas = () => [`http://127.0.0.1:${porta}`, `http://localhost:${porta}`];
+let sessionToken = (() => {
+  const envTok = String(process.env.AYLLU_SESSION_TOKEN || '').trim();
+  return envTok.length >= 32 ? envTok : gerarTokenSessao();
+})();
 
 function verificarOrigemWs(info) {
-  const origin = info?.origin || '';
-  if (!origin) return true;
-  if (origensPermitidas().includes(origin)) return true;
-  if (HOST === '0.0.0.0' && info?.req?.headers?.host) {
-    const h = info.req.headers.host;
-    if (origin === `http://${h}` || origin === `https://${h}`) return true;
-  }
-  return false;
+  return verificarHandshakeWs(info, { porta, hostBind: HOST, sessionToken });
 }
 
 function responderJson(r, status, payload) {
   r.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store'
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff'
   });
   r.end(JSON.stringify(payload));
 }
@@ -2586,18 +2599,7 @@ async function tratarApiHttp(q, r, urlObj) {
   const metodo = (q.method || 'GET').toUpperCase();
 
   if (pathname === '/api/health' && metodo === 'GET') {
-    const resumo = db.obterResumoBanco();
-    return responderJson(r, 200, {
-      ok: true,
-      versao: VERSAO,
-      uptimeSec: Math.floor(process.uptime()),
-      dataDir: DATA_DIR,
-      db: {
-        engine: resumo.engine,
-        journalMode: resumo.journalMode,
-        schemaVersion: resumo.schemaVersion
-      }
-    });
+    return responderJson(r, 200, { ok: true });
   }
 
   if (pathname === '/api/db/info' && metodo === 'GET') {
@@ -2609,19 +2611,24 @@ async function tratarApiHttp(q, r, urlObj) {
   }
 
   if (pathname === '/api/backup/export' && metodo === 'GET') {
+    const configSanitizada = sanitizarSegredosRecursivo(db.carregarConfigCompleta());
     return responderJson(r, 200, {
       ok: true,
       versao: VERSAO,
       exportedAt: new Date().toISOString(),
-      config: db.carregarConfigCompleta()
+      segredosMascarados: true,
+      config: configSanitizada
     });
   }
 
   if (pathname === '/api/backup/import' && metodo === 'POST') {
     try {
       const body = await lerJsonBody(q, 2 * 1024 * 1024);
-      const dados = body && typeof body.config === 'object' ? body.config : body;
-      if (!dados || typeof dados !== 'object') return responderJson(r, 400, { ok: false, erro: 'Backup JSON inválido.' });
+      const parsed = backupImportBodySchema.safeParse(body);
+      if (!parsed.success) {
+        return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
+      }
+      const dados = 'config' in parsed.data && parsed.data.config ? parsed.data.config : parsed.data;
       cfg = { ...criarConfigLimpa(), ...dados };
       cfg.ambiente = normalizarAmbiente(cfg.ambiente);
       cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
@@ -2642,7 +2649,13 @@ async function tratarApiHttp(q, r, urlObj) {
   }
 
   if (pathname === '/api/docker/containers' && metodo === 'GET') {
-    const projetoId = urlObj.searchParams.get('projetoId') || '';
+    const parsed = dockerContainersQuerySchema.safeParse({
+      projetoId: urlObj.searchParams.get('projetoId') || ''
+    });
+    if (!parsed.success) {
+      return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
+    }
+    const projetoId = parsed.data.projetoId;
     const rt = projetoId ? PROJETOS.get(projetoId) : localizarProjeto('');
     if (!rt) {
       const status = await obterStatusDocker();
@@ -2655,7 +2668,9 @@ async function tratarApiHttp(q, r, urlObj) {
   if (pathname === '/api/docker/up' && metodo === 'POST') {
     try {
       const body = await lerJsonBody(q);
-      const rt = PROJETOS.get(String(body.projetoId || ''));
+      const parsed = dockerProjetoBodySchema.safeParse(body);
+      if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
+      const rt = PROJETOS.get(parsed.data.projetoId);
       if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
       const compose = detectarComposeNoProjeto(rt.WD);
       if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
@@ -2678,7 +2693,9 @@ async function tratarApiHttp(q, r, urlObj) {
   if (pathname === '/api/docker/down' && metodo === 'POST') {
     try {
       const body = await lerJsonBody(q);
-      const rt = PROJETOS.get(String(body.projetoId || ''));
+      const parsed = dockerProjetoBodySchema.safeParse(body);
+      if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
+      const rt = PROJETOS.get(parsed.data.projetoId);
       if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
       const compose = detectarComposeNoProjeto(rt.WD);
       if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
@@ -2699,17 +2716,21 @@ async function tratarApiHttp(q, r, urlObj) {
   }
 
   if (pathname === '/api/docker/logs' && metodo === 'GET') {
-    const projetoId = urlObj.searchParams.get('projetoId') || '';
+    const parsed = dockerLogsQuerySchema.safeParse({
+      projetoId: urlObj.searchParams.get('projetoId') || '',
+      tail: urlObj.searchParams.get('tail') ?? 100,
+      service: urlObj.searchParams.get('service') || ''
+    });
+    if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
+    const { projetoId, tail, service } = parsed.data;
     const rt = PROJETOS.get(projetoId);
     if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
     const compose = detectarComposeNoProjeto(rt.WD);
     if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
     const status = await obterStatusDocker();
     if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
-    const tail = Math.max(10, Math.min(500, Number(urlObj.searchParams.get('tail') || 100)));
-    const service = String(urlObj.searchParams.get('service') || '').trim();
     const args = ['compose', 'logs', '--no-color', '--tail', String(tail)];
-    if (service && /^[a-zA-Z0-9._-]+$/.test(service)) args.push(service);
+    if (service) args.push(service);
     const res = await execDocker(args, rt.WD, 15000);
     return responderJson(r, res.ok ? 200 : 500, {
       ok: res.ok,
@@ -2721,13 +2742,15 @@ async function tratarApiHttp(q, r, urlObj) {
   if (pathname === '/api/docker/gerar-compose' && metodo === 'POST') {
     try {
       const body = await lerJsonBody(q);
-      const rt = PROJETOS.get(String(body.projetoId || ''));
+      const parsed = dockerGerarComposeBodySchema.safeParse(body);
+      if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
+      const { projetoId, preset, sobrescrever } = parsed.data;
+      const rt = PROJETOS.get(projetoId);
       if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
       const existente = detectarComposeNoProjeto(rt.WD);
-      if (existente && !body.sobrescrever) {
+      if (existente && !sobrescrever) {
         return responderJson(r, 409, { ok: false, erro: `Já existe ${existente.arquivo} na pasta do projeto.` });
       }
-      const preset = ['postgres', 'redis', 'postgres-redis'].includes(body.preset) ? body.preset : 'postgres-redis';
       const conteudo = gerarTemplateCompose(preset, rt.nome);
       const destino = path.join(rt.WD, 'docker-compose.yml');
       if (!estaDentroDe(destino, rt.WD)) return responderJson(r, 400, { ok: false, erro: 'Caminho de destino inválido.' });
@@ -2751,10 +2774,19 @@ async function tratarApiHttp(q, r, urlObj) {
 
 const srv = http.createServer((q, r) => {
   let urlObj;
-  try { urlObj = new URL(q.url || '/', `http://${q.headers.host || '127.0.0.1'}`); }
-  catch { r.writeHead(400); r.end(); return; }
+  try { urlObj = new URL(q.url || '/', `http://127.0.0.1:${porta}`); }
+  catch { responderJson(r, 400, { ok: false, erro: 'URL inválida.' }); return; }
 
-  if (urlObj.pathname.startsWith('/api/')) {
+  const isApi = urlObj.pathname.startsWith('/api/');
+  const metodo = (q.method || 'GET').toUpperCase();
+  const isPublicHealth = isApi && urlObj.pathname === '/api/health' && metodo === 'GET';
+  const verif = verificarRequisicaoHttp(q, { porta, hostBind: HOST, sessionToken, isApi, isPublicHealth });
+  if (!verif.ok) {
+    responderJson(r, verif.status, { ok: false, erro: verif.erro || 'Acesso negado.' });
+    return;
+  }
+
+  if (isApi) {
     tratarApiHttp(q, r, urlObj).catch(err => {
       if (!r.headersSent) responderJson(r, 500, { ok: false, erro: err?.message || 'Erro interno.' });
     });
@@ -2768,17 +2800,40 @@ const srv = http.createServer((q, r) => {
   if (!estaDentroDe(full, PUB_DIR) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
     r.writeHead(404); r.end(); return;
   }
-  r.writeHead(200, {
+  const headers = {
     'content-type': MIMES[path.extname(full)] || 'application/octet-stream',
     'cache-control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
     'pragma': 'no-cache',
-    'expires': '0'
-  });
+    'expires': '0',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer'
+  };
+  if (rel === 'index.html') {
+    headers['content-security-policy'] = montarHeaderCsp(porta);
+    let html = fs.readFileSync(full, 'utf8');
+    // No modo standalone browser (npm start), entrega o token apenas no HTML same-origin (nunca no Electron, onde o preload.ts entrega via IPC)
+    if (process.env.AYLLU_ELECTRON_IMPORT !== '1') {
+      html = html.replace('</head>', `  <meta name="ayllu-session-token" content="${sessionToken}">\n</head>`);
+    }
+    r.writeHead(200, headers);
+    r.end(html);
+    return;
+  }
+  r.writeHead(200, headers);
   r.end(fs.readFileSync(full));
 });
 
-const wss = new WebSocketServer({ server: srv, verifyClient: verificarOrigemWs });
-wss.on('connection', ws => {
+const wss = new WebSocketServer({
+  server: srv,
+  verifyClient: verificarOrigemWs,
+  handleProtocols: selecionarSubprotocoloWs
+});
+wss.on('connection', (ws, req) => {
+  if (!verificarHandshakeWs({ req, origin: req.headers.origin }, { porta, hostBind: HOST, sessionToken })) {
+    ws.close(1008, 'Unauthorized');
+    return;
+  }
   clients.add(ws);
   ws.on('close', () => clients.delete(ws));
   snap();
@@ -3385,8 +3440,11 @@ wss.on('connection', ws => {
   });
 });
 
-export function iniciarServidorAyllu(portaOverride = null) {
+export function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
   if (portaOverride) porta = Number(portaOverride);
+  if (typeof opcoes?.sessionToken === 'string' && opcoes.sessionToken.trim().length >= 32) {
+    sessionToken = opcoes.sessionToken.trim();
+  }
   return new Promise((resolve, reject) => {
     const onErr = (err) => reject(err);
     srv.once('error', onErr);

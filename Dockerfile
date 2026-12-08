@@ -1,5 +1,12 @@
 # syntax=docker/dockerfile:1
 
+FROM node:22-slim AS builder
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json tsconfig.preload.json ./
+COPY src ./src
+COPY electron/preload.ts ./electron/preload.ts
+RUN npm ci --ignore-scripts && npm run build:ts
+
 FROM node:22-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -17,6 +24,7 @@ ENV NODE_ENV=production \
 RUN mkdir -p /data && chown -R node:node /data /app
 
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/build-ts ./build-ts
 COPY --chown=node:node package.json server.js ./
 COPY --chown=node:node db ./db
 COPY --chown=node:node public ./public

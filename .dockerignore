@@ -4,7 +4,7 @@
 node_modules
 dist
 build
-electron
+build-ts
 docs
 ayllu.db
 ayllu.db-wal

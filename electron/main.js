@@ -1,7 +1,8 @@
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
+import { gerarTokenSessao, montarHeaderCsp } from '../build-ts/src/security/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -31,28 +32,81 @@ function encontrarPortaLivre(portaInicial = 4760, maxTentativas = 60) {
   });
 }
 
+function extrairUrlHttpSegura(urlBruta) {
+  if (typeof urlBruta !== 'string' || !urlBruta.trim()) return null;
+  try {
+    const parsed = new URL(urlBruta.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 let janelaPrincipal = null;
 let serverModule = null;
 let portaAtiva = 4760;
+let origemLocalAtiva = 'http://127.0.0.1:4760';
 let encerrando = false;
+let cspRegistrada = false;
+const sessionToken = gerarTokenSessao();
+
+function registrarCspSessao(porta) {
+  if (cspRegistrada) return;
+  cspRegistrada = true;
+  const cspHeader = montarHeaderCsp(porta);
+  const filtro = {
+    urls: [`http://127.0.0.1:${porta}/*`, `http://localhost:${porta}/*`]
+  };
+  session.defaultSession.webRequest.onHeadersReceived(filtro, (details, callback) => {
+    const headers = { ...(details.responseHeaders || {}) };
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'content-security-policy') {
+        delete headers[key];
+      }
+    }
+    headers['Content-Security-Policy'] = [cspHeader];
+    callback({ responseHeaders: headers });
+  });
+}
+
+function registrarIpcSeguranca() {
+  ipcMain.removeHandler('ayllu:get-session-token');
+  ipcMain.handle('ayllu:get-session-token', (event) => {
+    if (!janelaPrincipal || event.sender !== janelaPrincipal.webContents) {
+      throw new Error('Origem IPC nao autorizada.');
+    }
+    const frameUrl = event.senderFrame?.url || '';
+    const parsed = extrairUrlHttpSegura(frameUrl);
+    if (!parsed || parsed.origin !== origemLocalAtiva) {
+      throw new Error('Frame IPC fora da origem autorizada.');
+    }
+    return sessionToken;
+  });
+}
 
 async function iniciarBackendEmbutido() {
   const userDataDir = app.getPath('userData');
   portaAtiva = await encontrarPortaLivre(4760);
+  origemLocalAtiva = `http://127.0.0.1:${portaAtiva}`;
 
   process.env.AYLLU_PACKAGED = '1';
   process.env.AYLLU_DATA_DIR = userDataDir;
   process.env.AYLLU_PORT = String(portaAtiva);
   process.env.AYLLU_ELECTRON_IMPORT = '1';
+  delete process.env.AYLLU_SESSION_TOKEN;
 
   serverModule = await import('../server.js');
-  const info = await serverModule.iniciarServidorAyllu(portaAtiva);
+  const info = await serverModule.iniciarServidorAyllu(portaAtiva, { sessionToken });
   console.log(`[Ayllu Desktop] Backend pronto em ${info.url} (dados: ${info.dataDir})`);
   return info;
 }
 
 function criarJanelaPrincipal(urlLocal) {
   const ehMac = process.platform === 'darwin';
+  const origemAutorizada = new URL(urlLocal).origin;
+  const preloadPath = path.join(APP_ROOT, 'build-ts', 'electron', 'preload.js');
+
   const win = new BrowserWindow({
     width: 1380,
     height: 860,
@@ -65,33 +119,36 @@ function criarJanelaPrincipal(urlLocal) {
     trafficLightPosition: ehMac ? { x: 14, y: 14 } : undefined,
     show: false,
     webPreferences: {
+      preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false
     }
   });
 
   win.once('ready-to-show', () => win.show());
 
-  // Injeta classe para ajuste nativo da barra de título hiddenInset no macOS
-  if (ehMac) {
-    win.webContents.on('dom-ready', () => {
-      win.webContents.executeJavaScript('document.body.classList.add("electron-mac");').catch(() => {});
-    });
-  }
-
-  // Abre links externos (target="_blank", Documentação, Criar um, etc.) no navegador padrão do sistema
+  // Abre apenas URLs http/https validas no navegador padrao do sistema; sempre nega novas janelas Electron
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url && /^https?:\/\//i.test(url)) {
-      shell.openExternal(url);
+    const parsed = extrairUrlHttpSegura(url);
+    if (parsed) {
+      shell.openExternal(parsed.href);
     }
     return { action: 'deny' };
   });
 
+  // Comparacao estrita de origem contra bypass de prefixo (ex.: http://127.0.0.1:4760.evil.com)
   win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(urlLocal)) {
+    const parsed = extrairUrlHttpSegura(url);
+    if (!parsed) {
       event.preventDefault();
-      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+      return;
+    }
+    if (parsed.origin !== origemAutorizada) {
+      event.preventDefault();
+      shell.openExternal(parsed.href);
     }
   });
 
@@ -122,9 +179,11 @@ if (!lockOk) {
   app.whenReady().then(async () => {
     try {
       const info = await iniciarBackendEmbutido();
+      registrarCspSessao(info.porta);
+      registrarIpcSeguranca();
       janelaPrincipal = criarJanelaPrincipal(info.url);
 
-      // Modo opcional de autoteste headless para validação automatizada de empacotamento
+      // Modo opcional de autoteste headless para validacao automatizada de empacotamento
       if (process.env.AYLLU_SMOKE_TEST === '1') {
         setTimeout(async () => {
           await encerrarTudo();

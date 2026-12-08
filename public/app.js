@@ -367,10 +367,56 @@ $('btn-salvar-manual').onclick = () => {
 };
 
 // =========================================================================
+// AUTENTICACAO LOCAL DE SESSAO (BRIDGE ELECTRON + FETCH / WEBSOCKET)
+// =========================================================================
+let tokenSessaoCache = '';
+let tokenSessaoPromise = null;
+
+if (window.aylluBridge?.isDesktop && window.aylluBridge.platform === 'darwin') {
+  document.body.classList.add('electron-mac');
+}
+
+async function obterTokenSessaoAyllu() {
+  if (tokenSessaoCache) return tokenSessaoCache;
+  if (!tokenSessaoPromise) {
+    tokenSessaoPromise = (async () => {
+      if (window.aylluBridge && typeof window.aylluBridge.getSessionToken === 'function') {
+        const tok = await window.aylluBridge.getSessionToken();
+        if (typeof tok === 'string' && tok.trim()) {
+          tokenSessaoCache = tok.trim();
+          return tokenSessaoCache;
+        }
+      }
+      const meta = document.querySelector('meta[name="ayllu-session-token"]');
+      if (meta) {
+        const tok = String(meta.getAttribute('content') || '').trim();
+        meta.remove();
+        if (tok) {
+          tokenSessaoCache = tok;
+          return tokenSessaoCache;
+        }
+      }
+      return '';
+    })().finally(() => { tokenSessaoPromise = null; });
+  }
+  return tokenSessaoPromise;
+}
+
+async function fetchApi(url, opts = {}) {
+  const token = await obterTokenSessaoAyllu();
+  const headers = new Headers(opts.headers || {});
+  if (token) headers.set('x-ayllu-token', token);
+  return fetch(url, { ...opts, headers });
+}
+
+// =========================================================================
 // CONEXÃO WEBSOCKET MULTI-PROJETO
 // =========================================================================
-function conecta() {
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+async function conecta() {
+  const token = await obterTokenSessaoAyllu();
+  const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+  const protocolos = token ? ['ayllu-v1', `ayllu-token.${token}`] : ['ayllu-v1'];
+  ws = new WebSocket(wsUrl, protocolos);
   ws.onopen = () => {
     $('st-dot')?.classList.remove('off');
     if ($('ayllu-brand')) $('ayllu-brand').title = `Servidor local conectado · ${versaoAtual}`;
@@ -5311,9 +5357,50 @@ function fwCriarAbaAbrirMd() {
   return tab;
 }
 
-function fwCriarAbaBrowser(urlInicial = 'http://127.0.0.1:3000') {
+function validarUrlBrowserFlutuante(urlBruta) {
+  const raw = String(urlBruta || '').trim();
+  if (!raw) return { ok: false, motivo: 'Informe uma URL externa http:// ou https://.' };
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) && !/^https?:/i.test(raw)) {
+    return { ok: false, motivo: 'Esquema bloqueado por seguranca (permitido apenas http:// ou https://).' };
+  }
+  const normalizada = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  let parsed;
+  try {
+    parsed = new URL(normalizada);
+  } catch {
+    return { ok: false, motivo: 'URL invalida.' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, motivo: 'Apenas URLs http:// ou https:// sao permitidas.' };
+  }
+  if (parsed.origin === window.location.origin) {
+    return { ok: false, motivo: 'Navegacao para a propria origem do Ayllu bloqueada por seguranca.' };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '127.0.0.1' ||
+    host.startsWith('127.') ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1' ||
+    host === '0.0.0.0'
+  ) {
+    return { ok: false, motivo: `Acesso a endereco local (${host}) bloqueado no navegador flutuante por seguranca.` };
+  }
+  return { ok: true, url: parsed.href, host: parsed.host };
+}
+
+function fwCriarAbaBrowser(urlInicial = '') {
   fwState.seq++;
-  const tab = { id: `fw_web_${fwState.seq}`, tipo: 'browser', titulo: 'Navegador', url: urlInicial };
+  const valid = urlInicial ? validarUrlBrowserFlutuante(urlInicial) : { ok: false, motivo: '' };
+  const tab = {
+    id: `fw_web_${fwState.seq}`,
+    tipo: 'browser',
+    titulo: valid.ok ? valid.host : 'Navegador',
+    url: valid.ok ? valid.url : '',
+    erroSeguranca: urlInicial && !valid.ok ? valid.motivo : ''
+  };
   const idxL = fwState.tabs.findIndex(t => t.id === fwState.ativaId && t.tipo === 'launcher');
   if (idxL >= 0) fwState.tabs[idxL] = tab;
   else fwState.tabs.push(tab);
@@ -5571,32 +5658,55 @@ function fwRenderizarCorpo() {
   }
 
   if (tab.tipo === 'browser') {
+    const srcInicial = tab.url ? validarUrlBrowserFlutuante(tab.url) : { ok: false };
+    const iframeSrc = srcInicial.ok ? srcInicial.url : 'about:blank';
+    const avisoVisivel = tab.erroSeguranca ? 'block' : 'none';
     body.innerHTML = `
       <div class="fw-subbar">
-        <input type="text" class="fw-url-in" id="fw-web-url" value="${esc(tab.url)}" placeholder="http://localhost:3000">
-        <button type="button" class="fw-quick-chip" data-fw-port="3000">:3000</button>
-        <button type="button" class="fw-quick-chip" data-fw-port="5173">:5173</button>
-        <button type="button" class="fw-quick-chip" data-fw-port="8080">:8080</button>
+        <input type="text" class="fw-url-in" id="fw-web-url" value="${esc(tab.url || '')}" placeholder="https://github.com/bieuzl/ayllu">
         <button type="button" class="fw-icon-btn" id="fw-web-reload" title="Recarregar">${icone('refresh', 12)}</button>
         <button type="button" class="fw-icon-btn" id="fw-web-ext" title="Abrir fora">${icone('external', 12)}</button>
       </div>
-      <iframe class="fw-iframe" id="fw-web-frame" src="${esc(tab.url)}" sandbox="allow-scripts allow-forms allow-same-origin allow-popups"></iframe>
+      <div id="fw-web-aviso" style="display:${avisoVisivel};padding:8px 12px;font-size:11.5px;color:#fcd34d;background:rgba(245,158,11,0.1);border-bottom:1px solid rgba(245,158,11,0.28)">${esc(tab.erroSeguranca || '')}</div>
+      <iframe class="fw-iframe" id="fw-web-frame" src="${esc(iframeSrc)}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
     `;
     const irUrl = (u) => {
-      let dest = String(u || '').trim();
-      if (!dest) return;
-      if (!/^https?:\/\//i.test(dest)) dest = 'http://' + dest;
-      tab.url = dest;
-      try { tab.titulo = new URL(dest).host || 'Navegador'; } catch { tab.titulo = 'Navegador'; }
-      fwRenderizarAbas();
+      const check = validarUrlBrowserFlutuante(u);
       const fr = $('fw-web-frame');
-      if (fr) fr.src = dest;
-      if ($('fw-web-url')) $('fw-web-url').value = dest;
+      const aviso = $('fw-web-aviso');
+      if (!check.ok) {
+        tab.erroSeguranca = check.motivo;
+        tab.url = '';
+        tab.titulo = 'Navegador';
+        if (aviso) {
+          aviso.textContent = check.motivo;
+          aviso.style.display = 'block';
+        }
+        if (fr) fr.src = 'about:blank';
+        fwRenderizarAbas();
+        return;
+      }
+      tab.erroSeguranca = '';
+      tab.url = check.url;
+      tab.titulo = check.host || 'Navegador';
+      if (aviso) {
+        aviso.textContent = '';
+        aviso.style.display = 'none';
+      }
+      fwRenderizarAbas();
+      if (fr) fr.src = check.url;
+      if ($('fw-web-url')) $('fw-web-url').value = check.url;
     };
     $('fw-web-url').addEventListener('keydown', e => { if (e.key === 'Enter') irUrl(e.target.value); });
-    body.querySelectorAll('[data-fw-port]').forEach(b => { b.onclick = () => irUrl(`http://localhost:${b.dataset.fwPort}`); });
-    $('fw-web-reload').onclick = () => { const fr = $('fw-web-frame'); if (fr) fr.src = tab.url; };
-    $('fw-web-ext').onclick = () => window.open(tab.url, '_blank', 'noopener,noreferrer');
+    $('fw-web-reload').onclick = () => {
+      const check = validarUrlBrowserFlutuante(tab.url);
+      const fr = $('fw-web-frame');
+      if (fr) fr.src = check.ok ? check.url : 'about:blank';
+    };
+    $('fw-web-ext').onclick = () => {
+      const check = validarUrlBrowserFlutuante(tab.url);
+      if (check.ok) window.open(check.url, '_blank', 'noopener,noreferrer');
+    };
   }
 }
 
@@ -6526,7 +6636,7 @@ async function carregarDockerProjeto() {
   if (badge) { badge.className = 'dk-badge'; badge.textContent = 'Verificando Docker…'; }
   try {
     const qs = dockerProjetoSelecionadoId ? `?projetoId=${encodeURIComponent(dockerProjetoSelecionadoId)}` : '';
-    const res = await fetch(`/api/docker/containers${qs}`);
+    const res = await fetchApi(`/api/docker/containers${qs}`);
     const data = await res.json();
     dockerEstadoCache = data;
     renderizarDockerProjeto(data);
@@ -6540,7 +6650,7 @@ async function executarAcaoDocker(acao) {
   const btn = $(acao === 'up' ? 'btn-dk-up' : 'btn-dk-down');
   if (btn) { btn.disabled = true; btn.textContent = acao === 'up' ? 'Subindo…' : 'Parando…'; }
   try {
-    const res = await fetch(`/api/docker/${acao}`, {
+    const res = await fetchApi(`/api/docker/${acao}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ projetoId: dockerProjetoSelecionadoId })
@@ -6565,7 +6675,7 @@ async function carregarLogsDocker() {
   if (wrap) wrap.style.display = 'block';
   if (pre) pre.textContent = 'Carregando logs do docker compose…';
   try {
-    const res = await fetch(`/api/docker/logs?projetoId=${encodeURIComponent(dockerProjetoSelecionadoId)}&tail=120`);
+    const res = await fetchApi(`/api/docker/logs?projetoId=${encodeURIComponent(dockerProjetoSelecionadoId)}&tail=120`);
     const data = await res.json();
     if (pre) pre.textContent = data.ok ? (data.logs || '(sem logs recentes)') : (data.erro || 'Não foi possível obter logs.');
   } catch (err) {
@@ -6575,7 +6685,7 @@ async function carregarLogsDocker() {
 
 async function gerarComposeProjeto(projetoId, preset) {
   try {
-    const res = await fetch('/api/docker/gerar-compose', {
+    const res = await fetchApi('/api/docker/gerar-compose', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ projetoId, preset })
