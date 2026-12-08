@@ -20,6 +20,7 @@ import {
   dockerLogsQuerySchema,
   dockerGerarComposeBodySchema,
   backupImportBodySchema,
+  salvarContasIaPayloadSchema,
   formatarErroZod
 } from './build-ts/src/security/validators.js';
 import {
@@ -3021,7 +3022,7 @@ wss.on('connection', (ws, req) => {
           .filter(c => !(c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())))
           .map(c => {
             const ant = CONTAS[c.id];
-            const { temApiKeyLocal, chaveDefinida, pronta, limparApiKey, ...limpo } = c;
+            const { temApiKeyLocal, chaveDefinida, pronta, limparApiKey, tokensUsados, ...limpo } = c;
             if (limparApiKey) limpo.apiKey = '';
             else if (!limpo.apiKey && ant?.apiKey) limpo.apiKey = ant.apiKey;
             return limpo;
@@ -3045,6 +3046,35 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ t: 'configSalva', ok: true }));
       } catch (err) {
         ws.send(JSON.stringify({ t: 'configSalva', ok: false, erro: err.message }));
+      }
+    } else if (d.t === 'salvarContasIa') {
+      try {
+        const parsed = salvarContasIaPayloadSchema.safeParse({
+          contas: d.contas,
+          agentePadrao: d.agentePadrao
+        });
+        if (!parsed.success) {
+          throw new Error(formatarErroZod(parsed.error));
+        }
+        cfg.contas = parsed.data.contas
+          .filter(c => c && typeof c === 'object' && c.adapter && c.adapter !== 'demo')
+          .filter(c => !(c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())))
+          .map(c => {
+            const ant = CONTAS[c.id];
+            const { temApiKeyLocal, chaveDefinida, pronta, limparApiKey, tokensUsados, ...limpo } = c;
+            if (limparApiKey) limpo.apiKey = '';
+            else if (!limpo.apiKey && ant?.apiKey) limpo.apiKey = ant.apiKey;
+            return limpo;
+          });
+        if (typeof parsed.data.agentePadrao === 'string' && parsed.data.agentePadrao.trim()) {
+          cfg.agentesConfig = normalizarAgentesCfg({ ...agCfg(), agentePadrao: parsed.data.agentePadrao.trim() });
+        }
+        sincronizarCidade();
+        persistirConfigDisco();
+        snap();
+        ws.send(JSON.stringify({ t: 'contasIaAtualizadas', ok: true, total: Object.keys(CONTAS).length }));
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'contasIaAtualizadas', ok: false, erro: err.message }));
       }
     } else if (d.t === 'testarConta' && d.conta) {
       const cRaw = d.conta;

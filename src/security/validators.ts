@@ -55,10 +55,16 @@ export const backupImportBodySchema = z.union([
     versao: z.string().max(40).optional(),
     exportedAt: z.string().max(64).optional(),
     ok: z.boolean().optional(),
+    segredosMascarados: z.boolean().optional(),
     config: configBackupObjSchema
   }).strict(),
   configBackupObjSchema
 ]);
+
+export const salvarContasIaPayloadSchema = z.object({
+  contas: z.array(z.record(z.string(), z.unknown())).max(50),
+  agentePadrao: z.string().max(80).optional()
+});
 
 export function formatarErroZod(err: z.ZodError): string {
   const primeiro = err.issues[0];
