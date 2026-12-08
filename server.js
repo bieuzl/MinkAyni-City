@@ -1094,7 +1094,7 @@ function sincronizarCidade() {
 
     const WD = resolverPastaReal(pCfg.pasta);
     const pastaValida = Boolean(WD && fs.existsSync(WD) && fs.statSync(WD).isDirectory());
-    const HB = WD ? path.join(WD, '.minkayni') : '';
+    const HB = WD ? path.join(WD, '.ayllu') : '';
     const ARQ_ESTADO = HB ? path.join(HB, 'estado.md') : '';
     const ARQ_ARTEFATOS = HB ? path.join(HB, 'artefatos') : '';
     const DIR_WORKTREES = HB ? path.join(HB, 'worktrees') : '';
@@ -1211,7 +1211,7 @@ function persistirConfigDisco() {
   cfg.mcps = mcpsLista();
   cfg.contas = Object.values(CONTAS).map(({ tokensUsados, ...c }) => c);
   fs.writeFileSync(CFG_PATH, JSON.stringify(cfg, null, 2));
-  // Exportar .minkayni/mcps.json em cada edifício para motores CLI compatíveis
+  // Exportar .ayllu/mcps.json em cada edifício para motores CLI compatíveis
   for (const rt of PROJETOS.values()) {
     try {
       const ativos = cfg.mcps.filter(m => m.ativo && (m.escopo === 'global' || m.escopo === rt.id));
@@ -1457,7 +1457,7 @@ clisDetectadas = CATALOGO_CLIS.map(item => {
 function listarArquivosDir(baseDir, dir = baseDir, lista = []) {
   if (!fs.existsSync(dir)) return lista;
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (ent.name === '.git' || ent.name === '.minkayni' || ent.name === 'node_modules') continue;
+    if (ent.name === '.git' || ent.name === '.ayllu' || ent.name === 'node_modules') continue;
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) listarArquivosDir(baseDir, full, lista);
     else lista.push(path.relative(baseDir, full));
@@ -1467,7 +1467,7 @@ function listarArquivosDir(baseDir, dir = baseDir, lista = []) {
 }
 
 function listarInstrucoesProjeto(rt) {
-  return ['AGENTS.md', 'CLAUDE.md', '.minkayni/estado.md'].map(arquivo => {
+  return ['AGENTS.md', 'CLAUDE.md', '.ayllu/estado.md'].map(arquivo => {
     const full = path.join(rt.WD, arquivo);
     try {
       if (fs.existsSync(full) && fs.statSync(full).isFile()) return { arquivo, existe: true, bytes: fs.statSync(full).size };
@@ -1772,7 +1772,7 @@ function montarComandoFinalCli(ef, promptFull) {
 
   const permEnv = profile?.permissionEnv?.[permEfetiva] || {};
   const finalEnv = { ...montarEnvCli(), ...permEnv, ...(pref.env || {}) };
-  if (ef.mcpsAtivos?.length) finalEnv.MINKAYNI_MCPS_JSON = JSON.stringify(ef.mcpsAtivos);
+  if (ef.mcpsAtivos?.length) finalEnv.AYLLU_MCPS_JSON = JSON.stringify(ef.mcpsAtivos);
 
   return { bin, cmdExec, finalArgs, finalEnv };
 }
@@ -1985,7 +1985,7 @@ function salvarArquivosProjeto(rt, texto) {
     const rel = bruto.trim().replace(/^[/\\]+/, '');
     if (!rel) continue;
     const dest = path.resolve(rt.WD, rel), relLimpo = path.relative(rt.WD, dest), raiz = relLimpo.split(path.sep)[0];
-    if (!relLimpo || relLimpo.startsWith('..') || path.isAbsolute(relLimpo) || raiz === '.git' || raiz === '.minkayni') continue;
+    if (!relLimpo || relLimpo.startsWith('..') || path.isAbsolute(relLimpo) || raiz === '.git' || raiz === '.ayllu') continue;
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, conteudo);
     salvos.push(relLimpo);
@@ -2717,7 +2717,7 @@ wss.on('connection', ws => {
       if (!rt) return;
       const limpo = path.basename(d.nome), full = path.join(rt.ARQ_ARTEFATOS, limpo);
       if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return;
-      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.minkayni/artefatos/${limpo}`, conteudo: fs.readFileSync(full, 'utf8').slice(0, 25000) }));
+      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.ayllu/artefatos/${limpo}`, conteudo: fs.readFileSync(full, 'utf8').slice(0, 25000) }));
     } else if (d.t === 'executarTerminal' && typeof d.comando === 'string') {
       const rt = localizarProjeto(d.projetoId);
       const cwdExec = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
@@ -2782,7 +2782,7 @@ wss.on('connection', ws => {
         }
         if (rt.ARQ_ARTEFATOS && fs.existsSync(rt.ARQ_ARTEFATOS)) {
           for (const e of fs.readdirSync(rt.ARQ_ARTEFATOS, { withFileTypes: true })) {
-            if (e.isFile() && /\.md$/i.test(e.name)) addSeMd(path.join(rt.ARQ_ARTEFATOS, e.name), `.minkayni/artefatos/${e.name}`, 'entrega');
+            if (e.isFile() && /\.md$/i.test(e.name)) addSeMd(path.join(rt.ARQ_ARTEFATOS, e.name), `.ayllu/artefatos/${e.name}`, 'entrega');
           }
         }
       } else {
