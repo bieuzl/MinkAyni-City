@@ -44,6 +44,7 @@
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.developer-tools",
+      "artifactName": "Ayllu-${version}-mac-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
@@ -57,11 +58,7 @@
       "identity": null
     },
     "dmg": {
-      "title": "Ayllu",
-      "artifactName": "Ayllu-${version}-mac-${arch}.dmg"
-    },
-    "zip": {
-      "artifactName": "Ayllu-${version}-mac-${arch}.zip"
+      "title": "Ayllu"
     },
     "win": {
       "icon": "build/icon.png",
