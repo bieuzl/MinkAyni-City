@@ -1,14 +1,21 @@
 {
   "name": "ayllu",
   "version": "1.9.0",
-  "description": "Ayllu — Orquestrador Visual de Agentes de IA",
+  "description": "Ayllu — Orquestrador Visual de Agentes de IA para macOS e Windows",
+  "author": "bieuzl",
+  "license": "MIT",
+  "homepage": "https://bieuzl.github.io/ayllu/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bieuzl/ayllu.git"
+  },
   "type": "module",
   "main": "electron/main.js",
   "scripts": {
     "start": "node server.js",
     "electron:dev": "electron .",
-    "build:mac": "electron-builder --mac --arm64",
-    "build:win": "electron-builder --win --x64"
+    "build:mac": "electron-builder --mac --arm64 --publish never",
+    "build:win": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "ws": "^8.18.0"
@@ -50,7 +57,11 @@
       "identity": null
     },
     "dmg": {
-      "title": "Ayllu"
+      "title": "Ayllu",
+      "artifactName": "Ayllu-${version}-mac-${arch}.dmg"
+    },
+    "zip": {
+      "artifactName": "Ayllu-${version}-mac-${arch}.zip"
     },
     "win": {
       "icon": "build/icon.png",
@@ -66,9 +77,13 @@
       ]
     },
     "nsis": {
+      "artifactName": "Ayllu-Setup-${version}-win-${arch}.exe",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
+    },
+    "portable": {
+      "artifactName": "Ayllu-${version}-win-${arch}-portable.exe"
     }
   }
 }

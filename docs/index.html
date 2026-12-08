@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ayllu — Orquestrador Visual de Agentes de IA</title>
+  <meta name="description" content="Aplicativo desktop local para macOS e Windows com cidade 2.5D, ciclo solar real, Diretor Geral, CLIs de IA e MCPs.">
+  <link rel="icon" type="image/png" href="./ayllu-mark.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #111114;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --dim: #71717a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.6;
+    }
+    .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(9, 9, 11, 0.82);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
+    .nav {
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .brand img { border-radius: 6px; image-rendering: pixelated; }
+    .nav-links { display: flex; align-items: center; gap: 18px; }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+      transition: color 120ms ease;
+    }
+    .nav-links a:hover { color: var(--text); }
+    main { padding: 72px 0 88px; }
+    .hero { max-width: 680px; }
+    .ver-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 10px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(32px, 5vw, 48px);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+    }
+    .lead {
+      margin: 0 0 28px;
+      font-size: 16px;
+      color: var(--muted);
+      max-width: 580px;
+    }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn {
+      height: 40px;
+      padding: 0 16px;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover { background: #18181c; border-color: rgba(255, 255, 255, 0.2); }
+    .btn.primary { background: #fafafa; color: #09090b; border-color: #fafafa; }
+    .btn.primary:hover { background: #e4e4e7; border-color: #e4e4e7; }
+
+    section { margin-top: 64px; }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 14.5px; }
+    .card p { margin: 0; font-size: 13px; color: var(--muted); }
+
+    .assets-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .asset-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      text-decoration: none;
+      color: var(--text);
+      font-size: 13px;
+      transition: background-color 110ms ease;
+    }
+    .asset-row:last-child { border-bottom: 0; }
+    .asset-row:hover { background: rgba(255, 255, 255, 0.04); }
+    .asset-meta { font-size: 11.5px; color: var(--dim); }
+
+    pre {
+      margin: 12px 0 0;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      font-size: 12.5px;
+      color: #d4d4d8;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0;
+      font-size: 12.5px;
+      color: var(--dim);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    footer a { color: var(--muted); text-decoration: none; }
+    footer a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="./">
+        <img src="./ayllu-mark.png" width="26" height="26" alt="Ayllu">
+        <span>Ayllu</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#downloads">Downloads</a>
+        <a href="#recursos">Recursos</a>
+        <a href="https://github.com/bieuzl/ayllu/releases/latest">Releases</a>
+        <a href="https://github.com/bieuzl/ayllu">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="hero">
+      <div class="ver-pill mono" id="ver-pill">Desktop · macOS arm64 &amp; Windows x64</div>
+      <h1>Orquestre seus agentes de IA em uma cidade local.</h1>
+      <p class="lead">
+        O Ayllu reúne suas CLIs reais, chaves de API, servidores MCP, terminal, notas Markdown e projetos locais em um aplicativo desktop nativo com cidade 2.5D e ciclo solar em tempo real.
+      </p>
+      <div class="cta-row">
+        <a class="btn primary" id="btn-dl-mac" href="https://github.com/bieuzl/ayllu/releases/latest">Baixar para macOS (Apple Silicon)</a>
+        <a class="btn" id="btn-dl-win" href="https://github.com/bieuzl/ayllu/releases/latest">Baixar para Windows (x64)</a>
+        <a class="btn" href="https://github.com/bieuzl/ayllu">Ver código no GitHub</a>
+      </div>
+    </div>
+
+    <section id="downloads">
+      <h2>Instaladores da Última Release</h2>
+      <div class="assets-box" id="assets-box">
+        <a class="asset-row" href="https://github.com/bieuzl/ayllu/releases/latest">
+          <span class="mono">Abrir página oficial de Releases no GitHub</span>
+          <span class="asset-meta">macOS .dmg/.zip · Windows .exe · SHA256SUMS.txt</span>
+        </a>
+      </div>
+      <pre class="mono"># Verificar integridade após baixar (macOS / Linux)
+shasum -a 256 -c SHA256SUMS.txt
+
+# Rodar localmente a partir do código-fonte
+git clone https://github.com/bieuzl/ayllu.git &amp;&amp; cd ayllu &amp;&amp; npm install &amp;&amp; npm run electron:dev</pre>
+    </section>
+
+    <section id="recursos">
+      <h2>Construído para trabalho real em ambiente local</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>Cidade 2.5D &amp; Ciclo Solar</h3>
+          <p>Seis lotes para seus projetos locais, prédios em perspectiva 3/4, fontes animadas e iluminação automática seguindo o relógio do sistema.</p>
+        </div>
+        <div class="card">
+          <h3>CLIs Reais &amp; MCPs</h3>
+          <p>Detecção automática de agentes instalados no macOS e Windows, permissões por CLI, chaves de API e catálogo de servidores MCP em 1 clique.</p>
+        </div>
+        <div class="card">
+          <h3>Janela Flutuante Persistente</h3>
+          <p>Terminal real, Notas Markdown salvas em .ayllu/notas/ e navegador embutido que permanecem abertos ao alternar entre telas.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <span>Ayllu · Licença MIT</span>
+    <span>
+      <a href="https://github.com/bieuzl/ayllu/blob/main/SECURITY.md">Segurança</a> ·
+      <a href="https://github.com/bieuzl/ayllu/blob/main/CONTRIBUTING.md">Contribuir</a> ·
+      <a href="https://github.com/bieuzl/ayllu/releases">Releases</a>
+    </span>
+  </footer>
+
+  <script>
+    fetch('https://api.github.com/repos/bieuzl/ayllu/releases/latest')
+      .then(r => r.ok ? r.json() : null)
+      .then(rel => {
+        if (!rel || !Array.isArray(rel.assets) || !rel.assets.length) return;
+        document.getElementById('ver-pill').textContent = `Ayllu ${rel.tag_name} · macOS arm64 & Windows x64`;
+        const dmg = rel.assets.find(a => a.name.endsWith('.dmg'));
+        const exe = rel.assets.find(a => a.name.includes('Setup') && a.name.endsWith('.exe'));
+        if (dmg) document.getElementById('btn-dl-mac').href = dmg.browser_download_url;
+        if (exe) document.getElementById('btn-dl-win').href = exe.browser_download_url;
+        const box = document.getElementById('assets-box');
+        box.innerHTML = rel.assets.map(a => {
+          const mb = a.size > 1024 * 1024 ? `${(a.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(a.size / 1024))} KB`;
+          return `<a class="asset-row" href="${a.browser_download_url}"><span class="mono">${a.name}</span><span class="asset-meta mono">${mb}</span></a>`;
+        }).join('');
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>
