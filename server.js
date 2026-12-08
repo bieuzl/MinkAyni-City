@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
+import { abrirBancoAyllu } from './db/database.js';
 
-const VERSAO = 'v1.9.0';
+const VERSAO = 'v2.0.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const PUB_DIR = path.join(ROOT, 'public');
@@ -29,11 +30,6 @@ function resolverDiretorioDados() {
       ? path.join(HOME_DIR, 'Library', 'Application Support', 'Ayllu')
       : path.join(process.env.XDG_CONFIG_HOME || path.join(HOME_DIR, '.config'), 'ayllu');
   fs.mkdirSync(baseOs, { recursive: true });
-  const dstCfg = path.join(baseOs, 'config.json');
-  const srcCfg = path.join(ROOT, 'config.json');
-  if (!fs.existsSync(dstCfg) && fs.existsSync(srcCfg)) {
-    try { fs.copyFileSync(srcCfg, dstCfg); } catch {}
-  }
   return baseOs;
 }
 
@@ -603,17 +599,14 @@ function criarConfigLimpa() {
   };
 }
 
-let cfg;
-if (fs.existsSync(CFG_PATH)) {
-  try {
-    cfg = JSON.parse(fs.readFileSync(CFG_PATH, 'utf8'));
-  } catch {
-    cfg = criarConfigLimpa();
-  }
-} else {
-  cfg = criarConfigLimpa();
-  fs.writeFileSync(CFG_PATH, JSON.stringify(cfg, null, 2));
-}
+const db = abrirBancoAyllu({
+  dataDir: DATA_DIR,
+  legacyConfigPath: CFG_PATH,
+  seedConfigPath: path.join(ROOT, 'config.json'),
+  criarConfigPadrao: criarConfigLimpa
+});
+
+let cfg = db.carregarConfigCompleta();
 cfg.ambiente = normalizarAmbiente(cfg.ambiente);
 cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
 cfg.fluxos = normalizarFluxos(cfg.fluxos);
@@ -893,7 +886,13 @@ const cmdsRapidos = () => Array.isArray(cfg.comandosRapidos) ? cfg.comandosRapid
 const skillsLista = () => (cfg.skills = normalizarSkills(cfg.skills));
 const mcpsLista = () => (cfg.mcps = normalizarMcps(cfg.mcps));
 
-const estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
+const estatisticas = {
+  tarefasConcluidas: Number(cfg.estatisticas?.tarefasConcluidas || 0),
+  tempoTotalMs: Number(cfg.estatisticas?.tempoTotalMs || 0),
+  tokensTotais: Number(cfg.estatisticas?.tokensTotais || 0),
+  passagensBastao: Number(cfg.estatisticas?.passagensBastao || 0),
+  iniciadoEm: Date.now()
+};
 
 function obterIpLan() {
   const ifaces = os.networkInterfaces();
@@ -1110,7 +1109,7 @@ function sincronizarCidade() {
         A: {},
         SALAS: {},
         estado: { objetivo: '', feitos: [], ultimo: '' },
-        logs: [],
+        logs: db.listarMensagensChat(id, pCfg.nome, 80),
         fila: [],
         rodando: false,
         abortAtual: null,
@@ -1210,7 +1209,13 @@ function persistirConfigDisco() {
   cfg.skills = skillsLista();
   cfg.mcps = mcpsLista();
   cfg.contas = Object.values(CONTAS).map(({ tokensUsados, ...c }) => c);
-  fs.writeFileSync(CFG_PATH, JSON.stringify(cfg, null, 2));
+  cfg.estatisticas = {
+    tarefasConcluidas: estatisticas.tarefasConcluidas,
+    tempoTotalMs: estatisticas.tempoTotalMs,
+    tokensTotais: estatisticas.tokensTotais,
+    passagensBastao: estatisticas.passagensBastao
+  };
+  db.salvarConfigCompleta(cfg);
   // Exportar .ayllu/mcps.json em cada edifício para motores CLI compatíveis
   for (const rt of PROJETOS.values()) {
     try {
@@ -1227,6 +1232,7 @@ function persistirConfigDisco() {
 }
 
 sincronizarCidade();
+persistirConfigDisco();
 
 // ============================================================================
 // AUTO-DETECÇÃO DE CLIS E UTILITÁRIOS DE SISTEMA
@@ -1599,6 +1605,7 @@ const snap = () => {
       seguranca: seg()
     },
     estatisticas,
+    dbInfo: db.obterResumoBanco(),
     ipLan: obterIpLan(),
     hostname: os.hostname(),
     clisDetectadas,
@@ -1631,6 +1638,14 @@ function registrarAtividade(rt, msg, agId, tipo = 'info') {
   };
   rt.logs.push(item);
   if (rt.logs.length > 180) rt.logs.shift();
+  db.registrarMensagemChat({
+    projectId: rt.id,
+    autor: item.nome,
+    sala: item.salaNome,
+    tipo: item.tipo,
+    mensagem: item.msg,
+    hora: item.h
+  });
   send({ t: 'log', ...item });
 }
 
@@ -2080,10 +2095,13 @@ async function codarNoProjeto(rt, p, de, textoOriginal, opcoes, sig) {
 
 async function executarPedidoProjeto(rt, item, sig) {
   const { texto, modo, salaAlvo, agenteAlvo } = item;
+  const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const iniciadoEm = Date.now();
   const objAnt = rt.estado.objetivo, ultAnt = rt.estado.ultimo;
   if (!rt.estado.objetivo) rt.estado.objetivo = texto;
   rt.estado.ultimo = texto;
   registrarAtividade(rt, `Pedido recebido: ${texto}`, 'voce', 'info');
+  db.registrarExecucaoTarefa({ id: runId, projectId: rt.id, prompt: texto, status: 'running', createdAt: iniciadoEm });
 
   const lider = Object.values(rt.A).find(x => x.papel === 'lider');
   if (lider) {
@@ -2124,6 +2142,7 @@ async function executarPedidoProjeto(rt, item, sig) {
     if (prompt === null) {
       rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
       if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
+      db.registrarExecucaoTarefa({ id: runId, projectId: rt.id, prompt: texto, status: 'discarded', duracaoMs: Date.now() - iniciadoEm, createdAt: iniciadoEm, finishedAt: Date.now() });
       if (!sig.aborted) registrarAtividade(rt, 'Prompt descartado pelo usuário', 'voce', 'warn');
       return;
     }
@@ -2133,11 +2152,12 @@ async function executarPedidoProjeto(rt, item, sig) {
     const r = await codarNoProjeto(rt, prompt, autorPrompt, texto, { salaAlvo, agenteAlvo }, sig);
     const salvos = ['gemini', 'openai', 'ollama'].includes(r.ef.adapter) ? salvarArquivosProjeto(rt, r.texto) : [];
     let portadorFinal = r.a.id;
+    let nomeArtSalvo = '';
 
     if (flux().salvarArtefatosHistorico !== false) {
       const slug = r.a.nome.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      const nomeArt = `${new Date().toISOString().replace(/[:.]/g, '-')}-${slug}.md`;
-      fs.writeFileSync(path.join(rt.ARQ_ARTEFATOS, nomeArt), `# Entrega · ${rt.nome}\n- Agente: ${r.a.nome}\n- Pedido: ${texto}\n\n${r.texto}`);
+      nomeArtSalvo = `${new Date().toISOString().replace(/[:.]/g, '-')}-${slug}.md`;
+      fs.writeFileSync(path.join(rt.ARQ_ARTEFATOS, nomeArtSalvo), `# Entrega · ${rt.nome}\n- Agente: ${r.a.nome}\n- Pedido: ${texto}\n\n${r.texto}`);
     }
 
     if (flux().verificacaoPosEntrega && flux().comandoPosEntrega) {
@@ -2166,6 +2186,21 @@ async function executarPedidoProjeto(rt, item, sig) {
     }
     const extra = salvos.length ? ` · Arquivos: ${salvos.join(', ')}` : '';
     registrarAtividade(rt, `Entregue ao Diretor (${r.a.nome})${extra}: ${r.texto.replace(/\s+/g, ' ').slice(0, 160)}`, r.a.id, 'ok');
+    db.registrarExecucaoTarefa({
+      id: runId,
+      projectId: rt.id,
+      prompt: texto,
+      status: 'completed',
+      agenteId: r.a.id,
+      agenteNome: r.a.nome,
+      duracaoMs: Date.now() - iniciadoEm,
+      tokens: Number(r.tokens || 0),
+      arquivos: salvos,
+      entregaArquivo: nomeArtSalvo,
+      createdAt: iniciadoEm,
+      finishedAt: Date.now()
+    });
+    persistirConfigDisco();
     rt.estado.feitos.push(texto.slice(0, 80));
     fs.writeFileSync(rt.ARQ_ESTADO, mdProjeto(rt));
     if ((rt.checkpointGit || cfg.checkpointGit) && fs.existsSync(path.join(rt.WD, '.git'))) {
@@ -2176,6 +2211,15 @@ async function executarPedidoProjeto(rt, item, sig) {
   } catch (e) {
     rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
     if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
+    db.registrarExecucaoTarefa({
+      id: runId,
+      projectId: rt.id,
+      prompt: texto,
+      status: e instanceof Cancelado ? 'cancelled' : 'failed',
+      duracaoMs: Date.now() - iniciadoEm,
+      createdAt: iniciadoEm,
+      finishedAt: Date.now()
+    });
     throw e;
   }
 }
@@ -2245,7 +2289,245 @@ async function abrirPastaNoApp(wdAlvo, app) {
 }
 
 // ============================================================================
-// SERVIDOR HTTP + WEBSOCKET
+// GERENCIADOR DOCKER POR PROJETO (OPCIONAL — NUNCA BLOQUEIA O APP DESKTOP)
+// ============================================================================
+
+const ARQUIVOS_COMPOSE = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'];
+
+function encontrarBinarioDocker() {
+  const encontrado = procurarBinarioNoSistema('docker');
+  if (encontrado) return encontrado;
+  const extras = process.platform === 'win32'
+    ? [
+        'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe',
+        path.join(HOME_DIR, 'AppData', 'Local', 'Programs', 'Docker', 'Docker', 'resources', 'bin', 'docker.exe')
+      ]
+    : [
+        '/opt/homebrew/bin/docker',
+        '/usr/local/bin/docker',
+        '/usr/bin/docker',
+        '/Applications/Docker.app/Contents/Resources/bin/docker'
+      ];
+  return extras.find(p => ehExecutavel(p)) || '';
+}
+
+function execDocker(args, cwd = ROOT, timeoutMs = 20000) {
+  return new Promise(resolve => {
+    const bin = encontrarBinarioDocker();
+    if (!bin) {
+      return resolve({ ok: false, instalado: false, codigo: -1, stdout: '', stderr: 'Docker CLI não encontrado no sistema.' });
+    }
+    execFileSeguro(bin, args, {
+      cwd,
+      timeout: timeoutMs,
+      maxBuffer: 2 * 1024 * 1024,
+      env: envComPathCli()
+    }, (err, stdout = '', stderr = '') => {
+      resolve({
+        ok: !err,
+        instalado: true,
+        codigo: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+        stdout: String(stdout || ''),
+        stderr: String(stderr || (err ? err.message : ''))
+      });
+    });
+  });
+}
+
+function detectarComposeNoProjeto(wd) {
+  if (!wd || !fs.existsSync(wd)) return null;
+  for (const nome of ARQUIVOS_COMPOSE) {
+    const full = path.join(wd, nome);
+    if (estaDentroDe(full, wd) && fs.existsSync(full) && fs.statSync(full).isFile()) {
+      return { arquivo: nome, caminho: full };
+    }
+  }
+  return null;
+}
+
+async function obterStatusDocker() {
+  const bin = encontrarBinarioDocker();
+  if (!bin) {
+    return {
+      instalado: false,
+      rodando: false,
+      binario: '',
+      versaoDocker: '',
+      versaoCompose: '',
+      containersAtivos: 0,
+      mensagem: 'Docker não instalado no sistema (opcional para usar o Ayllu).'
+    };
+  }
+  const [infoRes, compRes] = await Promise.all([
+    execDocker(['info', '--format', '{{json .}}'], ROOT, 6000),
+    execDocker(['compose', 'version', '--short'], ROOT, 5000)
+  ]);
+  const versaoCompose = compRes.ok ? compRes.stdout.trim() : '';
+  if (!infoRes.ok) {
+    return {
+      instalado: true,
+      rodando: false,
+      binario: bin,
+      versaoDocker: '',
+      versaoCompose,
+      containersAtivos: 0,
+      mensagem: 'Docker instalado, mas o daemon está parado. Abra o Docker Desktop ou inicie o serviço para gerenciar containers.'
+    };
+  }
+  let parsed = {};
+  try { parsed = JSON.parse(infoRes.stdout); } catch {}
+  return {
+    instalado: true,
+    rodando: true,
+    binario: bin,
+    versaoDocker: String(parsed.ServerVersion || '').trim(),
+    versaoCompose,
+    containersAtivos: Number(parsed.ContainersRunning || 0),
+    mensagem: 'Docker ativo e pronto para gerenciar serviços dos projetos.'
+  };
+}
+
+function parsearDockerComposePs(stdout) {
+  const txt = String(stdout || '').trim();
+  if (!txt) return [];
+  try {
+    const arr = JSON.parse(txt);
+    if (Array.isArray(arr)) return arr;
+    if (arr && typeof arr === 'object') return [arr];
+  } catch {}
+  const itens = [];
+  for (const linha of txt.split(/\r?\n/)) {
+    const l = linha.trim();
+    if (!l) continue;
+    try { itens.push(JSON.parse(l)); } catch {}
+  }
+  return itens;
+}
+
+async function listarContainersProjeto(rt) {
+  const compose = detectarComposeNoProjeto(rt.WD);
+  const status = await obterStatusDocker();
+  if (!compose || !status.rodando) {
+    return {
+      projetoId: rt.id,
+      projetoNome: rt.nome,
+      pasta: rt.WD,
+      temCompose: Boolean(compose),
+      arquivoCompose: compose ? compose.arquivo : '',
+      dockerStatus: status,
+      containers: []
+    };
+  }
+  const res = await execDocker(['compose', 'ps', '-a', '--format', 'json'], rt.WD, 10000);
+  const brutos = res.ok ? parsearDockerComposePs(res.stdout) : [];
+  const containers = brutos.map(c => ({
+    id: String(c.ID || c.Id || '').slice(0, 12),
+    nome: String(c.Name || c.Service || ''),
+    servico: String(c.Service || c.Name || ''),
+    imagem: String(c.Image || ''),
+    estado: String(c.State || c.Status || 'desconhecido'),
+    status: String(c.Status || c.State || ''),
+    portas: Array.isArray(c.Publishers)
+      ? c.Publishers.filter(p => p.PublishedPort).map(p => `${p.PublishedPort}:${p.TargetPort}/${p.Protocol || 'tcp'}`).join(', ')
+      : String(c.Ports || '')
+  }));
+  return {
+    projetoId: rt.id,
+    projetoNome: rt.nome,
+    pasta: rt.WD,
+    temCompose: true,
+    arquivoCompose: compose.arquivo,
+    dockerStatus: status,
+    containers,
+    erro: res.ok ? '' : (res.stderr || '').trim().slice(0, 260)
+  };
+}
+
+function gerarTemplateCompose(preset = 'postgres-redis', projetoNome = 'ayllu-projeto') {
+  const slug = String(projetoNome || 'projeto').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'app';
+  if (preset === 'postgres') {
+    return `services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${slug}
+      POSTGRES_USER: ${slug}
+      POSTGRES_PASSWORD: ${slug}_dev
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${slug} -d ${slug}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pg_data:
+`;
+  }
+  if (preset === 'redis') {
+    return `services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  redis_data:
+`;
+  }
+  return `services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${slug}
+      POSTGRES_USER: ${slug}
+      POSTGRES_PASSWORD: ${slug}_dev
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${slug} -d ${slug}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pg_data:
+  redis_data:
+`;
+}
+
+// ============================================================================
+// SERVIDOR HTTP + REST API + WEBSOCKET
 // ============================================================================
 
 const MIMES = {
@@ -2258,12 +2540,229 @@ const MIMES = {
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon'
 };
+const HOST = process.env.AYLLU_HOST || '127.0.0.1';
 let porta = Number(process.env.AYLLU_PORT) || cfg.porta || 4760;
 const origensPermitidas = () => [`http://127.0.0.1:${porta}`, `http://localhost:${porta}`];
 
+function verificarOrigemWs(info) {
+  const origin = info?.origin || '';
+  if (!origin) return true;
+  if (origensPermitidas().includes(origin)) return true;
+  if (HOST === '0.0.0.0' && info?.req?.headers?.host) {
+    const h = info.req.headers.host;
+    if (origin === `http://${h}` || origin === `https://${h}`) return true;
+  }
+  return false;
+}
+
+function responderJson(r, status, payload) {
+  r.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store'
+  });
+  r.end(JSON.stringify(payload));
+}
+
+function lerJsonBody(q, maxBytes = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    q.on('data', c => {
+      total += c.length;
+      if (total > maxBytes) { reject(new Error('Payload excede o limite permitido.')); q.destroy(); return; }
+      chunks.push(c);
+    });
+    q.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch { reject(new Error('JSON inválido no corpo da requisição.')); }
+    });
+    q.on('error', reject);
+  });
+}
+
+async function tratarApiHttp(q, r, urlObj) {
+  const pathname = urlObj.pathname;
+  const metodo = (q.method || 'GET').toUpperCase();
+
+  if (pathname === '/api/health' && metodo === 'GET') {
+    const resumo = db.obterResumoBanco();
+    return responderJson(r, 200, {
+      ok: true,
+      versao: VERSAO,
+      uptimeSec: Math.floor(process.uptime()),
+      dataDir: DATA_DIR,
+      db: {
+        engine: resumo.engine,
+        journalMode: resumo.journalMode,
+        schemaVersion: resumo.schemaVersion
+      }
+    });
+  }
+
+  if (pathname === '/api/db/info' && metodo === 'GET') {
+    return responderJson(r, 200, {
+      ok: true,
+      ...db.obterResumoBanco(),
+      execucoesRecentes: db.listarExecucoesTarefas('', 20)
+    });
+  }
+
+  if (pathname === '/api/backup/export' && metodo === 'GET') {
+    return responderJson(r, 200, {
+      ok: true,
+      versao: VERSAO,
+      exportedAt: new Date().toISOString(),
+      config: db.carregarConfigCompleta()
+    });
+  }
+
+  if (pathname === '/api/backup/import' && metodo === 'POST') {
+    try {
+      const body = await lerJsonBody(q, 2 * 1024 * 1024);
+      const dados = body && typeof body.config === 'object' ? body.config : body;
+      if (!dados || typeof dados !== 'object') return responderJson(r, 400, { ok: false, erro: 'Backup JSON inválido.' });
+      cfg = { ...criarConfigLimpa(), ...dados };
+      cfg.ambiente = normalizarAmbiente(cfg.ambiente);
+      cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
+      cfg.fluxos = normalizarFluxos(cfg.fluxos);
+      cfg.perfisCli = normalizarPerfisCli(cfg.perfisCli);
+      sincronizarCidade();
+      persistirConfigDisco();
+      snap();
+      return responderJson(r, 200, { ok: true, db: db.obterResumoBanco() });
+    } catch (err) {
+      return responderJson(r, 400, { ok: false, erro: err.message });
+    }
+  }
+
+  if (pathname === '/api/docker/status' && metodo === 'GET') {
+    const status = await obterStatusDocker();
+    return responderJson(r, 200, { ok: true, ...status });
+  }
+
+  if (pathname === '/api/docker/containers' && metodo === 'GET') {
+    const projetoId = urlObj.searchParams.get('projetoId') || '';
+    const rt = projetoId ? PROJETOS.get(projetoId) : localizarProjeto('');
+    if (!rt) {
+      const status = await obterStatusDocker();
+      return responderJson(r, 200, { ok: true, projetoId: '', temCompose: false, arquivoCompose: '', containers: [], dockerStatus: status });
+    }
+    const info = await listarContainersProjeto(rt);
+    return responderJson(r, 200, { ok: true, ...info });
+  }
+
+  if (pathname === '/api/docker/up' && metodo === 'POST') {
+    try {
+      const body = await lerJsonBody(q);
+      const rt = PROJETOS.get(String(body.projetoId || ''));
+      if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
+      const compose = detectarComposeNoProjeto(rt.WD);
+      if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
+      const status = await obterStatusDocker();
+      if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
+      const res = await execDocker(['compose', 'up', '-d'], rt.WD, 90000);
+      const info = await listarContainersProjeto(rt);
+      return responderJson(r, res.ok ? 200 : 500, {
+        ok: res.ok,
+        stdout: res.stdout.slice(-4000),
+        stderr: res.stderr.slice(-4000),
+        erro: res.ok ? '' : (res.stderr || 'Falha ao subir containers.').trim().slice(0, 400),
+        ...info
+      });
+    } catch (err) {
+      return responderJson(r, 400, { ok: false, erro: err.message });
+    }
+  }
+
+  if (pathname === '/api/docker/down' && metodo === 'POST') {
+    try {
+      const body = await lerJsonBody(q);
+      const rt = PROJETOS.get(String(body.projetoId || ''));
+      if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
+      const compose = detectarComposeNoProjeto(rt.WD);
+      if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
+      const status = await obterStatusDocker();
+      if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
+      const res = await execDocker(['compose', 'down'], rt.WD, 60000);
+      const info = await listarContainersProjeto(rt);
+      return responderJson(r, res.ok ? 200 : 500, {
+        ok: res.ok,
+        stdout: res.stdout.slice(-4000),
+        stderr: res.stderr.slice(-4000),
+        erro: res.ok ? '' : (res.stderr || 'Falha ao parar containers.').trim().slice(0, 400),
+        ...info
+      });
+    } catch (err) {
+      return responderJson(r, 400, { ok: false, erro: err.message });
+    }
+  }
+
+  if (pathname === '/api/docker/logs' && metodo === 'GET') {
+    const projetoId = urlObj.searchParams.get('projetoId') || '';
+    const rt = PROJETOS.get(projetoId);
+    if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
+    const compose = detectarComposeNoProjeto(rt.WD);
+    if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
+    const status = await obterStatusDocker();
+    if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
+    const tail = Math.max(10, Math.min(500, Number(urlObj.searchParams.get('tail') || 100)));
+    const service = String(urlObj.searchParams.get('service') || '').trim();
+    const args = ['compose', 'logs', '--no-color', '--tail', String(tail)];
+    if (service && /^[a-zA-Z0-9._-]+$/.test(service)) args.push(service);
+    const res = await execDocker(args, rt.WD, 15000);
+    return responderJson(r, res.ok ? 200 : 500, {
+      ok: res.ok,
+      logs: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim().slice(-16000),
+      erro: res.ok ? '' : (res.stderr || 'Falha ao ler logs.').trim().slice(0, 400)
+    });
+  }
+
+  if (pathname === '/api/docker/gerar-compose' && metodo === 'POST') {
+    try {
+      const body = await lerJsonBody(q);
+      const rt = PROJETOS.get(String(body.projetoId || ''));
+      if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
+      const existente = detectarComposeNoProjeto(rt.WD);
+      if (existente && !body.sobrescrever) {
+        return responderJson(r, 409, { ok: false, erro: `Já existe ${existente.arquivo} na pasta do projeto.` });
+      }
+      const preset = ['postgres', 'redis', 'postgres-redis'].includes(body.preset) ? body.preset : 'postgres-redis';
+      const conteudo = gerarTemplateCompose(preset, rt.nome);
+      const destino = path.join(rt.WD, 'docker-compose.yml');
+      if (!estaDentroDe(destino, rt.WD)) return responderJson(r, 400, { ok: false, erro: 'Caminho de destino inválido.' });
+      fs.writeFileSync(destino, conteudo, 'utf8');
+      persistirConfigDisco();
+      snap();
+      return responderJson(r, 200, {
+        ok: true,
+        arquivo: 'docker-compose.yml',
+        caminho: destino,
+        preset,
+        conteudo
+      });
+    } catch (err) {
+      return responderJson(r, 400, { ok: false, erro: err.message });
+    }
+  }
+
+  return responderJson(r, 404, { ok: false, erro: 'Endpoint não encontrado.' });
+}
+
 const srv = http.createServer((q, r) => {
+  let urlObj;
+  try { urlObj = new URL(q.url || '/', `http://${q.headers.host || '127.0.0.1'}`); }
+  catch { r.writeHead(400); r.end(); return; }
+
+  if (urlObj.pathname.startsWith('/api/')) {
+    tratarApiHttp(q, r, urlObj).catch(err => {
+      if (!r.headersSent) responderJson(r, 500, { ok: false, erro: err?.message || 'Erro interno.' });
+    });
+    return;
+  }
+
   let urlPath = '/';
-  try { urlPath = decodeURIComponent((q.url || '/').split('?')[0]); } catch { r.writeHead(400); r.end(); return; }
+  try { urlPath = decodeURIComponent(urlObj.pathname); } catch { r.writeHead(400); r.end(); return; }
   const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
   const full = path.resolve(PUB_DIR, rel);
   if (!estaDentroDe(full, PUB_DIR) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
@@ -2278,7 +2777,7 @@ const srv = http.createServer((q, r) => {
   r.end(fs.readFileSync(full));
 });
 
-const wss = new WebSocketServer({ server: srv, verifyClient: i => origensPermitidas().includes(i.origin) });
+const wss = new WebSocketServer({ server: srv, verifyClient: verificarOrigemWs });
 wss.on('connection', ws => {
   clients.add(ws);
   ws.on('close', () => clients.delete(ws));
@@ -2872,7 +3371,8 @@ wss.on('connection', ws => {
         estatisticas.tarefasConcluidas = 0;
         estatisticas.tempoTotalMs = 0;
         estatisticas.tokensTotais = 0;
-        estatisticas.trocasBastao = 0;
+        estatisticas.passagensBastao = 0;
+        db.limparHistorico();
         sincronizarCidade();
         persistirConfigDisco();
         await escanearClisSistema();
@@ -2890,11 +3390,12 @@ export function iniciarServidorAyllu(portaOverride = null) {
   return new Promise((resolve, reject) => {
     const onErr = (err) => reject(err);
     srv.once('error', onErr);
-    srv.listen(porta, '127.0.0.1', () => {
+    srv.listen(porta, HOST, () => {
       srv.off('error', onErr);
-      console.log(`Ayllu ${VERSAO} em http://127.0.0.1:${porta}`);
+      const urlExibida = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${porta}`;
+      console.log(`Ayllu ${VERSAO} em ${urlExibida} (SQLite: ${db.dbPath})`);
       Promise.all([escanearClisSistema(), escanearIntegracoesSistema(), atualizarGitInfoCidade()]).then(() => snap());
-      resolve({ porta, url: `http://127.0.0.1:${porta}`, dataDir: DATA_DIR, cfgPath: CFG_PATH });
+      resolve({ porta, host: HOST, url: urlExibida, dataDir: DATA_DIR, dbPath: db.dbPath, cfgPath: CFG_PATH });
     });
   });
 }
@@ -2923,6 +3424,7 @@ export async function encerrarServidorAyllu() {
     if (!srv.listening) return resolve();
     try { srv.close(() => resolve()); } catch { resolve(); }
   });
+  db.fechar();
 }
 
 if (process.env.AYLLU_ELECTRON_IMPORT !== '1') {

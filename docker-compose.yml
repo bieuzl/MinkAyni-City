@@ -1,0 +1,21 @@
+services:
+  ayllu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ayllu
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4760:4760"
+    environment:
+      AYLLU_HOST: "0.0.0.0"
+      AYLLU_PORT: "4760"
+      AYLLU_DATA_DIR: "/data"
+      AYLLU_PACKAGED: "1"
+    volumes:
+      - ayllu_data:/data
+      # Opcional: monte sua pasta de projetos para orquestrar repositórios locais dentro do container
+      # - ./projetos:/workspace/projetos
+
+volumes:
+  ayllu_data:

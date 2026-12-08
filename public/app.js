@@ -6,8 +6,8 @@ import {
   desenharDetalhesDinamicosPredio, calcularRotaNoPredio, atribuirPosicoesAgentesCidade,
   desenharSpritePersonagem, gerarRetratoDataURL,
   obterEstadoSolar, desenharSombrasDinamicasCidade, desenharIluminacaoEAnimacoesCidade
-} from './world.js?v=1.9.0';
-import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=1.9.0';
+} from './world.js?v=2.0.0';
+import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=2.0.0';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -27,6 +27,9 @@ let contas = {}, clisDetectadas = [], agentProfiles = {}, integracoesStatus = {}
 const instalacaoCliEstado = {}; // cliId -> { estado, detalhe }
 let permDdAbertoId = ''; // 'global' | cliId
 let configServidor = { orquestracao: {}, simulacao: {}, ambiente: {}, confirmacoes: {}, fluxos: {}, perfisCli: {}, notificacoes: {}, aparencia: {}, sistema: {}, comandosRapidos: [] };
+let dbInfoServidor = null;
+let dockerProjetoSelecionadoId = '';
+let dockerEstadoCache = null;
 let estatisticas = { tarefasConcluidas: 0, tempoTotalMs: 0, tokensTotais: 0, passagensBastao: 0, iniciadoEm: Date.now() };
 let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
 let chkSelecionadoIdx = 0, projetoDetalheId = '', popUsoModo = 'detalhado', popRecTab = 'recursos';
@@ -209,6 +212,7 @@ function ativarPaneConfig(paneId) {
     if (ativo) $('cfg-bc-atual').textContent = p.dataset.titulo || 'Preferências Base';
   });
   document.querySelector('.cfg-body-scroll')?.classList.toggle('modo-split', paneId === 'pane-agentes');
+  if (paneId === 'pane-workspaces') carregarDockerProjeto();
 }
 
 // Sub-abas internas (Motores IA, Skills, Geral)
@@ -396,6 +400,7 @@ function conecta() {
       if (m.agentProfiles) agentProfiles = m.agentProfiles;
       integracoesStatus = m.integracoesStatus || {};
       if (m.estatisticas) estatisticas = m.estatisticas;
+      if (m.dbInfo) { dbInfoServidor = m.dbInfo; renderizarInfoBancoLocal(); }
       if (m.ipLan) ipLan = m.ipLan;
       if (m.hostname) hostnameLocal = m.hostname;
 
@@ -1380,6 +1385,8 @@ function renderizarTudoConfig() {
   renderizarComandosRapidosConfig();
   renderizarAtalhos($('inp-filtro-atalhos')?.value || '');
   renderizarMobileBeta();
+  renderizarInfoBancoLocal();
+  sincronizarSeletorDocker();
   atualizarPermissaoNotifUI();
 }
 
@@ -4401,6 +4408,9 @@ function abrirEditorInlineProjeto(projId) {
 $('btn-prj-fechar-ed')?.addEventListener('click', () => {
   if ($('prj-inline-editor')) $('prj-inline-editor').style.display = 'none';
 });
+$('btn-prj-docker')?.addEventListener('click', () => {
+  if (projetoDetalheId) abrirDockerParaProjeto(projetoDetalheId, false);
+});
 $('btn-prj-vscode')?.addEventListener('click', () => {
   if (projetoDetalheId) enviar({ t: 'abrirExterno', projetoId: projetoDetalheId, app: 'vscode' });
 });
@@ -6384,9 +6394,224 @@ $('t').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) env
 $('btn-resetar-estado-limpo')?.addEventListener('click', async () => {
   const ok = await pedirConfirmacao(
     'Resetar para estado limpo',
-    'Esta ação limpa todos os projetos, agentes e contas salvos no config.json local (os arquivos reais das suas pastas no disco não serão alterados). Continuar?'
+    'Esta ação limpa todos os projetos, agentes, contas e históricos salvos no banco SQLite local (ayllu.db). Os arquivos reais das suas pastas no disco não serão alterados. Continuar?'
   );
   if (ok) enviar({ t: 'resetarEstadoLimpo' });
+});
+
+// ============================================================================
+// BANCO LOCAL (SQLITE) & GERENCIADOR DOCKER POR PROJETO
+// ============================================================================
+
+function renderizarInfoBancoLocal() {
+  const pill = $('cfg-db-info-pill');
+  const desc = $('cfg-db-info-desc');
+  if (!pill || !desc || !dbInfoServidor) return;
+  const modo = String(dbInfoServidor.journalMode || 'wal').toUpperCase();
+  const t = dbInfoServidor.tabelas || {};
+  pill.textContent = `SQLite · ${modo} · v${dbInfoServidor.schemaVersion || 1}`;
+  desc.innerHTML = `<code>${esc(dbInfoServidor.path || 'ayllu.db')}</code> · ${t.projects || 0} projeto(s), ${t.agents || 0} agente(s), ${t.chat_messages || 0} mensagem(ns) e ${t.tasks_runs || 0} execução(ões).`;
+}
+
+function sincronizarSeletorDocker() {
+  const sel = $('dk-proj-sel');
+  if (!sel) return;
+  if (!projetos.length) {
+    sel.innerHTML = '<option value="">Nenhum projeto fundado</option>';
+    sel.disabled = true;
+    dockerProjetoSelecionadoId = '';
+    return;
+  }
+  sel.disabled = false;
+  if (!dockerProjetoSelecionadoId || !projetos.some(p => p.id === dockerProjetoSelecionadoId)) {
+    dockerProjetoSelecionadoId = projetoAtivoId || projetos[0].id;
+  }
+  sel.innerHTML = projetos.map(p => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('');
+  sel.value = dockerProjetoSelecionadoId;
+}
+
+function atualizarBadgeDocker(st) {
+  const badge = $('dk-status-badge');
+  const sub = $('dk-status-sub');
+  if (!badge || !sub) return;
+  if (!st) {
+    badge.className = 'dk-badge';
+    badge.textContent = 'Verificando Docker…';
+    return;
+  }
+  if (st.rodando) {
+    badge.className = 'dk-badge ok';
+    badge.textContent = `Docker ativo${st.versaoDocker ? ' · v' + st.versaoDocker : ''}`;
+    const comp = st.versaoCompose ? ` · Compose ${st.versaoCompose}` : '';
+    sub.textContent = `${st.containersAtivos || 0} container(s) em execução no host${comp}.`;
+  } else if (st.instalado) {
+    badge.className = 'dk-badge warn';
+    badge.textContent = 'Docker parado';
+    sub.textContent = st.mensagem || 'Docker instalado, mas o daemon não está em execução.';
+  } else {
+    badge.className = 'dk-badge';
+    badge.textContent = 'Docker não instalado';
+    sub.textContent = st.mensagem || 'Docker não instalado no sistema (opcional para usar o Ayllu).';
+  }
+}
+
+function renderizarDockerProjeto(info) {
+  const body = $('dk-projeto-body');
+  if (!body) return;
+  const st = info?.dockerStatus || null;
+  atualizarBadgeDocker(st);
+
+  if (!projetos.length || !dockerProjetoSelecionadoId) {
+    body.innerHTML = '<div class="dk-empty">Funde um projeto em um dos 6 quarteirões acima para detectar <code>docker-compose.yml</code>, gerar templates de PostgreSQL/Redis ou controlar containers locais.</div>';
+    return;
+  }
+
+  const proj = projetos.find(p => p.id === dockerProjetoSelecionadoId);
+  const temCompose = Boolean(info?.temCompose);
+  const dockerAtivo = Boolean(st?.rodando);
+
+  if (!temCompose) {
+    body.innerHTML = `
+      <div class="dk-actions-row">
+        <div class="dk-empty">Nenhum <code>docker-compose.yml</code> encontrado em <b>${esc(proj?.nome || 'projeto')}</b>. Gere um template pronto em 1 clique:</div>
+        <div class="dk-btns">
+          <button class="cfg-btn" type="button" data-dk-gen="postgres">Gerar PostgreSQL 17</button>
+          <button class="cfg-btn" type="button" data-dk-gen="redis">Gerar Redis 7</button>
+          <button class="cfg-btn-primary" type="button" data-dk-gen="postgres-redis">Gerar Postgres + Redis</button>
+        </div>
+      </div>`;
+    body.querySelectorAll('[data-dk-gen]').forEach(btn => {
+      btn.onclick = () => gerarComposeProjeto(dockerProjetoSelecionadoId, btn.dataset.dkGen);
+    });
+    return;
+  }
+
+  const containers = Array.isArray(info?.containers) ? info.containers : [];
+  const disabledAttr = dockerAtivo ? '' : 'disabled title="Inicie o Docker no sistema para executar esta ação"';
+
+  const listaHtml = !dockerAtivo
+    ? '<div class="dk-empty" style="margin-top:10px">Arquivo detectado, mas o daemon Docker não está ativo neste computador. Quando o Docker estiver rodando, os containers aparecerão aqui.</div>'
+    : (containers.length
+        ? `<div class="dk-container-list">${containers.map(c => {
+            const up = /running|up/i.test(c.estado || c.status);
+            return `<div class="dk-container-row">
+              <div class="dk-container-meta">
+                <b>${esc(c.servico || c.nome)}</b>
+                <small>${esc(c.imagem || 'imagem local')}${c.portas ? ' · ' + esc(c.portas) : ''}</small>
+              </div>
+              <span class="dk-badge ${up ? 'ok' : ''}">${esc(c.status || c.estado || 'parado')}</span>
+            </div>`;
+          }).join('')}</div>`
+        : '<div class="dk-empty" style="margin-top:10px">Nenhum container criado para este compose ainda. Clique em <b>Subir (up -d)</b> para iniciar os serviços.</div>');
+
+  body.innerHTML = `
+    <div class="dk-actions-row">
+      <div class="dk-empty">Compose detectado em <b>${esc(proj?.nome || '')}</b>: <code>${esc(info.arquivoCompose || 'docker-compose.yml')}</code></div>
+      <div class="dk-btns">
+        <button class="cfg-btn-primary" type="button" id="btn-dk-up" ${disabledAttr}>Subir (up -d)</button>
+        <button class="cfg-btn" type="button" id="btn-dk-down" ${disabledAttr}>Parar (down)</button>
+        <button class="cfg-btn" type="button" id="btn-dk-logs" ${disabledAttr}>Ver logs</button>
+      </div>
+    </div>
+    ${listaHtml}`;
+
+  $('btn-dk-up')?.addEventListener('click', () => executarAcaoDocker('up'));
+  $('btn-dk-down')?.addEventListener('click', () => executarAcaoDocker('down'));
+  $('btn-dk-logs')?.addEventListener('click', () => carregarLogsDocker());
+}
+
+async function carregarDockerProjeto() {
+  sincronizarSeletorDocker();
+  const badge = $('dk-status-badge');
+  if (badge) { badge.className = 'dk-badge'; badge.textContent = 'Verificando Docker…'; }
+  try {
+    const qs = dockerProjetoSelecionadoId ? `?projetoId=${encodeURIComponent(dockerProjetoSelecionadoId)}` : '';
+    const res = await fetch(`/api/docker/containers${qs}`);
+    const data = await res.json();
+    dockerEstadoCache = data;
+    renderizarDockerProjeto(data);
+  } catch (err) {
+    atualizarBadgeDocker({ instalado: false, rodando: false, mensagem: 'Não foi possível consultar o status do Docker agora.' });
+  }
+}
+
+async function executarAcaoDocker(acao) {
+  if (!dockerProjetoSelecionadoId) return;
+  const btn = $(acao === 'up' ? 'btn-dk-up' : 'btn-dk-down');
+  if (btn) { btn.disabled = true; btn.textContent = acao === 'up' ? 'Subindo…' : 'Parando…'; }
+  try {
+    const res = await fetch(`/api/docker/${acao}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projetoId: dockerProjetoSelecionadoId })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      atualizarIndicadorSave(data.erro || `Falha ao executar docker compose ${acao}.`, 'erro');
+    } else if ($('dk-status-sub')) {
+      $('dk-status-sub').textContent = acao === 'up' ? 'Containers iniciados com sucesso.' : 'Containers encerrados.';
+    }
+    renderizarDockerProjeto(data);
+  } catch (err) {
+    atualizarIndicadorSave('Erro de comunicação ao operar Docker: ' + err.message, 'erro');
+    await carregarDockerProjeto();
+  }
+}
+
+async function carregarLogsDocker() {
+  if (!dockerProjetoSelecionadoId) return;
+  const wrap = $('dk-logs-wrap');
+  const pre = $('dk-logs-pre');
+  if (wrap) wrap.style.display = 'block';
+  if (pre) pre.textContent = 'Carregando logs do docker compose…';
+  try {
+    const res = await fetch(`/api/docker/logs?projetoId=${encodeURIComponent(dockerProjetoSelecionadoId)}&tail=120`);
+    const data = await res.json();
+    if (pre) pre.textContent = data.ok ? (data.logs || '(sem logs recentes)') : (data.erro || 'Não foi possível obter logs.');
+  } catch (err) {
+    if (pre) pre.textContent = 'Erro ao carregar logs: ' + err.message;
+  }
+}
+
+async function gerarComposeProjeto(projetoId, preset) {
+  try {
+    const res = await fetch('/api/docker/gerar-compose', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projetoId, preset })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      atualizarIndicadorSave(data.erro || 'Não foi possível gerar docker-compose.yml.', 'erro');
+      return;
+    }
+    await carregarDockerProjeto();
+    if ($('dk-status-sub')) $('dk-status-sub').textContent = `docker-compose.yml (${preset}) criado na pasta do projeto.`;
+  } catch (err) {
+    atualizarIndicadorSave('Erro ao gerar compose: ' + err.message, 'erro');
+  }
+}
+
+function abrirDockerParaProjeto(projetoId, abrirConfig = true) {
+  if (projetoId) dockerProjetoSelecionadoId = projetoId;
+  if (abrirConfig) alternarSuperficie('config', 'pane-workspaces');
+  else carregarDockerProjeto();
+  setTimeout(() => {
+    $('cfg-docker-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 80);
+}
+
+$('dk-proj-sel')?.addEventListener('change', e => {
+  dockerProjetoSelecionadoId = e.target.value;
+  if ($('dk-logs-wrap')) $('dk-logs-wrap').style.display = 'none';
+  carregarDockerProjeto();
+});
+$('btn-dk-refresh')?.addEventListener('click', () => carregarDockerProjeto());
+$('btn-dk-fechar-logs')?.addEventListener('click', () => {
+  if ($('dk-logs-wrap')) $('dk-logs-wrap').style.display = 'none';
+});
+$('btn-chat-docker')?.addEventListener('click', () => {
+  abrirDockerParaProjeto(projetoAtivoId || '', true);
 });
 
 $('par').onclick = async () => {

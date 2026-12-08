@@ -6,3 +6,6 @@ dist/
 projeto/
 projetos/
 *.log
+ayllu.db
+ayllu.db-wal
+ayllu.db-shm
