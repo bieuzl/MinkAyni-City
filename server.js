@@ -22,6 +22,18 @@ import {
   backupImportBodySchema,
   formatarErroZod
 } from './build-ts/src/security/validators.js';
+import {
+  resolverCaminhoSeguro,
+  estaDentroDeSeguro,
+  validarCwdProjetoSeguro,
+  obterRaizesSensiveisSistema
+} from './build-ts/src/security/pathGuard.js';
+import {
+  analisarComandoDestrutivo,
+  tokenizarComandoSeguro,
+  GerenciadorAprovacaoComandos
+} from './build-ts/src/security/commandGuard.js';
+import { criarCofreSegredos } from './build-ts/src/security/secretVault.js';
 
 const VERSAO = 'v2.0.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -51,16 +63,18 @@ function resolverDiretorioDados() {
 
 const DATA_DIR = resolverDiretorioDados();
 const CFG_PATH = path.join(DATA_DIR, 'config.json');
+const RAIZES_BLOQUEADAS_PROJETO = obterRaizesSensiveisSistema([DATA_DIR]);
+const RAIZES_BLOQUEADAS_NOTAS_FALLBACK = obterRaizesSensiveisSistema();
+
+const vault = criarCofreSegredos({
+  dataDir: DATA_DIR,
+  masterKeyHex: process.env.AYLLU_VAULT_KEY
+});
+delete process.env.AYLLU_VAULT_KEY;
 
 function estaDentroDe(alvo, base) {
-  const b = path.resolve(base);
-  const a = path.resolve(alvo);
-  if (process.platform === 'win32') {
-    const relWin = path.relative(b.toLowerCase(), a.toLowerCase());
-    return relWin === '' || (!relWin.startsWith('..') && !path.isAbsolute(relWin));
-  }
-  const rel = path.relative(b, a);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const blockedRoots = path.resolve(base) === path.resolve(PUB_DIR) ? [] : RAIZES_BLOQUEADAS_PROJETO;
+  return estaDentroDeSeguro(alvo, base, { blockedRoots });
 }
 
 const DEFAULTS_AMBIENTE = {
@@ -619,7 +633,8 @@ const db = abrirBancoAyllu({
   dataDir: DATA_DIR,
   legacyConfigPath: CFG_PATH,
   seedConfigPath: path.join(ROOT, 'config.json'),
-  criarConfigPadrao: criarConfigLimpa
+  criarConfigPadrao: criarConfigLimpa,
+  vault
 });
 
 let cfg = db.carregarConfigCompleta();
@@ -814,11 +829,15 @@ function normalizarSeguranca(raw = {}) {
   };
 }
 const seg = () => normalizarSeguranca(cfg.seguranca);
+const aprovacoesCmd = new GerenciadorAprovacaoComandos(120_000);
+
+function analisarComando(textoCmd) {
+  return analisarComandoDestrutivo(textoCmd, seg().bloquearDestrutivos ? seg().padroesBloqueados : []);
+}
 
 function verificarComandoDestrutivo(textoCmd) {
-  if (!seg().bloquearDestrutivos) return '';
-  const low = String(textoCmd || '').toLowerCase();
-  return seg().padroesBloqueados.find(p => low.includes(p.toLowerCase())) || '';
+  const analise = analisarComando(textoCmd);
+  return analise.destrutivo ? (analise.motivo || analise.regra) : '';
 }
 
 const DEFAULTS_AGENTES_CFG = {
@@ -1888,9 +1907,13 @@ const ad = {
       if (MOTORES_SISTEMA_BLOQUEADOS.has(cmdExec)) {
         return no(new Error(`"${cmdExec}" é ferramenta de sistema e não pode ser usada como motor de IA`));
       }
+      const cwdCheck = validarCwdProjetoSeguro(cwdAlvo, DATA_DIR);
+      if (!cwdCheck.ok || !cwdCheck.cwd) {
+        return no(new Error(cwdCheck.erro || 'Diretorio de trabalho do projeto invalido ou nao autorizado.'));
+      }
       const bloq = verificarComandoDestrutivo(`${cmdExec} ${finalArgs.slice(0, -1).join(' ')}`);
-      if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (padrão: "${bloq}")`));
-      const c = spawnSeguro(bin, finalArgs, { cwd: cwdAlvo, env: finalEnv });
+      if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (${bloq})`));
+      const c = spawnSeguro(bin, finalArgs, { cwd: cwdCheck.cwd, env: finalEnv });
       filhos.add(c);
       let o = '', e = '';
       const matar = () => c.kill();
@@ -2015,11 +2038,13 @@ function salvarArquivosProjeto(rt, texto) {
   for (const [, bruto, conteudo] of texto.matchAll(/```(?:arquivo|file):([^\r\n`]+)\r?\n([\s\S]*?)```/gi)) {
     const rel = bruto.trim().replace(/^[/\\]+/, '');
     if (!rel) continue;
-    const dest = path.resolve(rt.WD, rel), relLimpo = path.relative(rt.WD, dest), raiz = relLimpo.split(path.sep)[0];
-    if (!relLimpo || relLimpo.startsWith('..') || path.isAbsolute(relLimpo) || raiz === '.git' || raiz === '.ayllu') continue;
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, conteudo);
-    salvos.push(relLimpo);
+    const guard = resolverCaminhoSeguro(rel, rt.WD, { blockedRoots: RAIZES_BLOQUEADAS_PROJETO });
+    if (!guard.ok || !guard.realPath || !guard.relPath) continue;
+    const raiz = guard.relPath.split(path.sep)[0];
+    if (raiz === '.git' || raiz === '.ayllu') continue;
+    fs.mkdirSync(path.dirname(guard.realPath), { recursive: true });
+    fs.writeFileSync(guard.realPath, conteudo);
+    salvos.push(guard.relPath);
   }
   return salvos;
 }
@@ -2176,11 +2201,42 @@ async function executarPedidoProjeto(rt, item, sig) {
       fs.writeFileSync(path.join(rt.ARQ_ARTEFATOS, nomeArtSalvo), `# Entrega · ${rt.nome}\n- Agente: ${r.a.nome}\n- Pedido: ${texto}\n\n${r.texto}`);
     }
 
-    if (flux().verificacaoPosEntrega && flux().comandoPosEntrega) {
-      const partesCmd = flux().comandoPosEntrega.split(/\s+/).filter(Boolean);
-      if (partesCmd.length) {
-        const saidaVerif = await sh(rt.WD, partesCmd[0], partesCmd.slice(1));
-        registrarAtividade(rt, `Verificação pós-entrega (${partesCmd[0]}): ${(saidaVerif || 'concluída').trim().slice(0, 90)}`, 'sistema', 'info');
+    const cmdPosEfetivo = String(rt.comandoPosEntrega || flux().comandoPosEntrega || '').trim();
+    if (flux().verificacaoPosEntrega && cmdPosEfetivo) {
+      const cwdVerif = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
+      const analisePos = analisarComando(cmdPosEfetivo);
+      if (!cwdVerif.ok || !cwdVerif.cwd) {
+        registrarAtividade(rt, `Verificação pós-entrega bloqueada: ${cwdVerif.erro}`, 'sistema', 'warn');
+      } else if (analisePos.destrutivo || seg().aprovarComandosTerminal) {
+        const motivoPos = analisePos.destrutivo
+          ? `Comando pós-entrega destrutivo bloqueado (${analisePos.motivo})`
+          : 'Aprovação manual de comandos está ativada nas configurações de Segurança.';
+        const pendApr = aprovacoesCmd.solicitar({
+          comando: cmdPosEfetivo,
+          cwd: cwdVerif.cwd,
+          projetoId: rt.id,
+          sessaoId: 'pos-entrega',
+          origem: 'pos-entrega',
+          motivo: motivoPos
+        });
+        registrarAtividade(rt, `[Segurança] ${motivoPos} Aguardando aprovação manual (${pendApr.approvalId}).`, 'sistema', 'warn');
+        send({
+          t: 'aprovarComandoTerminal',
+          approvalId: pendApr.approvalId,
+          projetoId: rt.id,
+          sessaoId: 'pos-entrega',
+          origem: 'pos-entrega',
+          comando: cmdPosEfetivo,
+          destrutivo: analisePos.destrutivo,
+          motivo: motivoPos,
+          expiresAt: pendApr.expiresAt
+        });
+      } else {
+        const partesCmd = tokenizarComandoSeguro(cmdPosEfetivo);
+        if (partesCmd.length) {
+          const saidaVerif = await sh(cwdVerif.cwd, partesCmd[0], partesCmd.slice(1));
+          registrarAtividade(rt, `Verificação pós-entrega (${partesCmd[0]}): ${(saidaVerif || 'concluída').trim().slice(0, 90)}`, 'sistema', 'info');
+        }
       }
     }
 
@@ -2628,7 +2684,8 @@ async function tratarApiHttp(q, r, urlObj) {
       if (!parsed.success) {
         return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
       }
-      const dados = 'config' in parsed.data && parsed.data.config ? parsed.data.config : parsed.data;
+      const dadosBrutos = 'config' in parsed.data && parsed.data.config ? parsed.data.config : parsed.data;
+      const dados = vault.mesclarRedacted(dadosBrutos, cfg);
       cfg = { ...criarConfigLimpa(), ...dados };
       cfg.ambiente = normalizarAmbiente(cfg.ambiente);
       cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
@@ -2672,11 +2729,13 @@ async function tratarApiHttp(q, r, urlObj) {
       if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
       const rt = PROJETOS.get(parsed.data.projetoId);
       if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-      const compose = detectarComposeNoProjeto(rt.WD);
+      const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
+      if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
+      const compose = detectarComposeNoProjeto(cwdDk.cwd);
       if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
       const status = await obterStatusDocker();
       if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
-      const res = await execDocker(['compose', 'up', '-d'], rt.WD, 90000);
+      const res = await execDocker(['compose', 'up', '-d'], cwdDk.cwd, 90000);
       const info = await listarContainersProjeto(rt);
       return responderJson(r, res.ok ? 200 : 500, {
         ok: res.ok,
@@ -2697,11 +2756,13 @@ async function tratarApiHttp(q, r, urlObj) {
       if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
       const rt = PROJETOS.get(parsed.data.projetoId);
       if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-      const compose = detectarComposeNoProjeto(rt.WD);
+      const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
+      if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
+      const compose = detectarComposeNoProjeto(cwdDk.cwd);
       if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
       const status = await obterStatusDocker();
       if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
-      const res = await execDocker(['compose', 'down'], rt.WD, 60000);
+      const res = await execDocker(['compose', 'down'], cwdDk.cwd, 60000);
       const info = await listarContainersProjeto(rt);
       return responderJson(r, res.ok ? 200 : 500, {
         ok: res.ok,
@@ -2725,13 +2786,15 @@ async function tratarApiHttp(q, r, urlObj) {
     const { projetoId, tail, service } = parsed.data;
     const rt = PROJETOS.get(projetoId);
     if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-    const compose = detectarComposeNoProjeto(rt.WD);
+    const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
+    if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
+    const compose = detectarComposeNoProjeto(cwdDk.cwd);
     if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
     const status = await obterStatusDocker();
     if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
     const args = ['compose', 'logs', '--no-color', '--tail', String(tail)];
     if (service) args.push(service);
-    const res = await execDocker(args, rt.WD, 15000);
+    const res = await execDocker(args, cwdDk.cwd, 15000);
     return responderJson(r, res.ok ? 200 : 500, {
       ok: res.ok,
       logs: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim().slice(-16000),
@@ -2747,13 +2810,16 @@ async function tratarApiHttp(q, r, urlObj) {
       const { projetoId, preset, sobrescrever } = parsed.data;
       const rt = PROJETOS.get(projetoId);
       if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-      const existente = detectarComposeNoProjeto(rt.WD);
+      const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
+      if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
+      const existente = detectarComposeNoProjeto(cwdDk.cwd);
       if (existente && !sobrescrever) {
         return responderJson(r, 409, { ok: false, erro: `Já existe ${existente.arquivo} na pasta do projeto.` });
       }
       const conteudo = gerarTemplateCompose(preset, rt.nome);
-      const destino = path.join(rt.WD, 'docker-compose.yml');
-      if (!estaDentroDe(destino, rt.WD)) return responderJson(r, 400, { ok: false, erro: 'Caminho de destino inválido.' });
+      const guardDest = resolverCaminhoSeguro('docker-compose.yml', cwdDk.cwd, { blockedRoots: RAIZES_BLOQUEADAS_PROJETO });
+      if (!guardDest.ok || !guardDest.realPath) return responderJson(r, 400, { ok: false, erro: guardDest.erro || 'Caminho de destino inválido.' });
+      const destino = guardDest.realPath;
       fs.writeFileSync(destino, conteudo, 'utf8');
       persistirConfigDisco();
       snap();
@@ -3262,32 +3328,90 @@ wss.on('connection', (ws, req) => {
       snap();
     } else if (d.t === 'lerArquivo' && typeof d.caminho === 'string') {
       const rt = localizarProjeto(d.projetoId);
-      if (!rt) return;
-      const dest = path.resolve(rt.WD, d.caminho), rel = path.relative(rt.WD, dest);
-      if (!rel || !estaDentroDe(dest, rt.WD) || !fs.existsSync(dest) || fs.statSync(dest).isDirectory()) return;
-      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/${rel.split(path.sep).join('/')}`, conteudo: fs.readFileSync(dest, 'utf8').slice(0, 25000) }));
+      if (!rt || !rt.pastaValida) return;
+      const guard = resolverCaminhoSeguro(d.caminho, rt.WD, { blockedRoots: RAIZES_BLOQUEADAS_PROJETO });
+      if (!guard.ok || !guard.realPath || !guard.relPath || !fs.existsSync(guard.realPath) || fs.statSync(guard.realPath).isDirectory()) return;
+      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/${guard.relPath.split(path.sep).join('/')}`, conteudo: fs.readFileSync(guard.realPath, 'utf8').slice(0, 25000) }));
     } else if (d.t === 'lerArtefato' && typeof d.nome === 'string') {
       const rt = localizarProjeto(d.projetoId);
-      if (!rt) return;
-      const limpo = path.basename(d.nome), full = path.join(rt.ARQ_ARTEFATOS, limpo);
-      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return;
-      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.ayllu/artefatos/${limpo}`, conteudo: fs.readFileSync(full, 'utf8').slice(0, 25000) }));
+      if (!rt || !rt.ARQ_ARTEFATOS) return;
+      const limpo = path.basename(d.nome);
+      const guard = resolverCaminhoSeguro(limpo, rt.ARQ_ARTEFATOS, { blockedRoots: RAIZES_BLOQUEADAS_PROJETO });
+      if (!guard.ok || !guard.realPath || !fs.existsSync(guard.realPath) || !fs.statSync(guard.realPath).isFile()) return;
+      ws.send(JSON.stringify({ t: 'arquivo', caminho: `${rt.nome}/.ayllu/artefatos/${limpo}`, conteudo: fs.readFileSync(guard.realPath, 'utf8').slice(0, 25000) }));
+    } else if (d.t === 'confirmarAprovacaoComando' && typeof d.approvalId === 'string') {
+      const confirmado = aprovacoesCmd.confirmar(d.approvalId);
+      if (!confirmado) {
+        ws.send(JSON.stringify({ t: 'aprovacaoComandoResultado', ok: false, approvalId: d.approvalId, erro: 'Aprovacao invalida, expirada ou ja utilizada.' }));
+        return;
+      }
+      ws.send(JSON.stringify({
+        t: 'aprovacaoComandoResultado',
+        ok: true,
+        approvalId: confirmado.approvalId,
+        projetoId: confirmado.projetoId,
+        sessaoId: confirmado.sessaoId,
+        origem: confirmado.origem,
+        comando: confirmado.comando
+      }));
+    } else if (d.t === 'rejeitarAprovacaoComando' && typeof d.approvalId === 'string') {
+      aprovacoesCmd.rejeitar(d.approvalId);
+      ws.send(JSON.stringify({ t: 'aprovacaoComandoResultado', ok: false, rejeitada: true, approvalId: d.approvalId }));
     } else if (d.t === 'executarTerminal' && typeof d.comando === 'string') {
-      const rt = localizarProjeto(d.projetoId);
-      const cwdExec = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
+      const rt = d.projetoId ? PROJETOS.get(d.projetoId) : localizarProjeto('');
       const sessaoId = String(d.sessaoId || 'console');
       const linha = d.comando.trim();
       if (!linha) return;
-      const bloq = verificarComandoDestrutivo(linha);
-      if (bloq) {
-        ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: `[Segurança] Comando bloqueado pelo padrão "${bloq}".\n` }));
+
+      // Falha fechado: nunca usa AYLLU_DATA_DIR como cwd quando nao ha projeto valido
+      const cwdCheck = validarCwdProjetoSeguro(rt && rt.pastaValida ? rt.WD : '', DATA_DIR);
+      if (!cwdCheck.ok || !cwdCheck.cwd || !rt) {
+        const msgErro = cwdCheck.erro || 'Nenhum projeto valido selecionado para o terminal.';
+        ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: `[Segurança] ${msgErro}\n` }));
+        ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'done', codigo: 1 }));
         return;
       }
-      const tokens = linha.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)?.map(s => s.replace(/^["']|["']$/g, '')) || [];
+      const cwdExec = cwdCheck.cwd;
+
+      const analise = analisarComando(linha);
+      const exigeAprovacao = analise.destrutivo || seg().aprovarComandosTerminal;
+      if (exigeAprovacao) {
+        const approvalId = typeof d.approvalId === 'string' ? d.approvalId.trim() : '';
+        const autorizado = approvalId && aprovacoesCmd.consumir(approvalId, linha, cwdExec, rt.id);
+        if (!autorizado) {
+          const motivo = analise.destrutivo
+            ? `Comando destrutivo detectado (${analise.motivo})`
+            : 'Aprovação explícita de comandos no terminal está ativada.';
+          const pendApr = aprovacoesCmd.solicitar({
+            comando: linha,
+            cwd: cwdExec,
+            projetoId: rt.id,
+            sessaoId,
+            origem: 'terminal',
+            motivo
+          });
+          ws.send(JSON.stringify({
+            t: 'aprovarComandoTerminal',
+            approvalId: pendApr.approvalId,
+            projetoId: rt.id,
+            sessaoId,
+            origem: 'terminal',
+            comando: linha,
+            destrutivo: analise.destrutivo,
+            motivo,
+            expiresAt: pendApr.expiresAt
+          }));
+          ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: `[Segurança] ${motivo} Confirmação obrigatória pendente (${pendApr.approvalId}).\n` }));
+          ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'done', codigo: 126 }));
+          return;
+        }
+      }
+
+      const tokens = tokenizarComandoSeguro(linha);
       if (!tokens.length) return;
       const [cmdRaw, ...args] = tokens;
       const bin = procurarBinarioNoSistema(cmdRaw) || cmdRaw;
-      if (rt) registrarAtividade(rt, `Terminal: ${linha.slice(0, 90)}`, 'voce', 'info');
+      registrarAtividade(rt, `Terminal: ${linha.slice(0, 90)}`, 'voce', 'info');
       try {
         const proc = spawnSeguro(bin, args, { cwd: cwdExec, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
         filhos.add(proc);
@@ -3315,7 +3439,6 @@ wss.on('connection', (ws, req) => {
       ws.send(JSON.stringify({ t: 'recursosSistema', ...coletarRecursosSistema() }));
     } else if (d.t === 'listarNotasMd') {
       const rt = localizarProjeto(d.projetoId);
-      const baseDir = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
       const itens = [];
       const addSeMd = (full, rel, origem) => {
         try {
@@ -3343,7 +3466,7 @@ wss.on('connection', (ws, req) => {
         const dirNotas = path.join(DATA_DIR, 'notas');
         if (fs.existsSync(dirNotas)) {
           for (const e of fs.readdirSync(dirNotas, { withFileTypes: true })) {
-            if (e.isFile() && /\.md$/i.test(e.name)) addSeMd(path.join(dirNotas, e.name), `notas/${e.name}`, 'nota');
+            if (e.isFile() && /\.md$/i.test(e.name)) addSeMd(path.join(dirNotas, e.name), e.name, 'nota');
           }
         }
       }
@@ -3351,36 +3474,46 @@ wss.on('connection', (ws, req) => {
       ws.send(JSON.stringify({ t: 'listaNotasMd', tabId: String(d.tabId || ''), base: rt?.nome || 'Ayllu', itens }));
     } else if (d.t === 'lerNotaMd' && typeof d.caminho === 'string') {
       const rt = localizarProjeto(d.projetoId);
-      const baseDir = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
-      const dest = path.resolve(baseDir, d.caminho);
-      if (!estaDentroDe(dest, baseDir) || !/\.md$/i.test(dest) || !fs.existsSync(dest) || !fs.statSync(dest).isFile()) {
-        ws.send(JSON.stringify({ t: 'notaMdConteudo', tabId: String(d.tabId || ''), ok: false, erro: 'Arquivo Markdown não encontrado.' }));
+      const emProjeto = Boolean(rt && rt.pastaValida && rt.WD);
+      const baseDir = emProjeto ? rt.WD : path.join(DATA_DIR, 'notas');
+      if (!emProjeto) fs.mkdirSync(baseDir, { recursive: true });
+      const relLimpo = emProjeto ? d.caminho : d.caminho.replace(/^notas[/\\]/, '');
+      const guard = resolverCaminhoSeguro(relLimpo, baseDir, {
+        blockedRoots: emProjeto ? RAIZES_BLOQUEADAS_PROJETO : RAIZES_BLOQUEADAS_NOTAS_FALLBACK
+      });
+      if (!guard.ok || !guard.realPath || !guard.relPath || !/\.md$/i.test(guard.realPath) || !fs.existsSync(guard.realPath) || !fs.statSync(guard.realPath).isFile()) {
+        ws.send(JSON.stringify({ t: 'notaMdConteudo', tabId: String(d.tabId || ''), ok: false, erro: guard.erro || 'Arquivo Markdown não encontrado.' }));
         return;
       }
-      const rel = path.relative(baseDir, dest).split(path.sep).join('/');
-      ws.send(JSON.stringify({ t: 'notaMdConteudo', tabId: String(d.tabId || ''), ok: true, caminho: rel, nome: path.basename(dest), conteudo: fs.readFileSync(dest, 'utf8').slice(0, 120000) }));
+      const rel = guard.relPath.split(path.sep).join('/');
+      ws.send(JSON.stringify({ t: 'notaMdConteudo', tabId: String(d.tabId || ''), ok: true, caminho: rel, nome: path.basename(guard.realPath), conteudo: fs.readFileSync(guard.realPath, 'utf8').slice(0, 120000) }));
     } else if (d.t === 'salvarNotaMd' && typeof d.conteudo === 'string') {
       const rt = localizarProjeto(d.projetoId);
-      const baseDir = (rt && rt.pastaValida && rt.WD) ? rt.WD : DATA_DIR;
-      const defaultDir = (rt && rt.pastaValida && rt.WD) ? path.join('.ayllu', 'notas') : 'notas';
+      const emProjeto = Boolean(rt && rt.pastaValida && rt.WD);
+      const baseDir = emProjeto ? rt.WD : path.join(DATA_DIR, 'notas');
+      if (!emProjeto) fs.mkdirSync(baseDir, { recursive: true });
+      const defaultDir = emProjeto ? path.join('.ayllu', 'notas') : '';
       let rel = String(d.caminho || '').trim();
+      if (!emProjeto) rel = rel.replace(/^notas[/\\]/, '');
       if (!rel) {
         const nomeLimpo = String(d.nome || 'nota').trim().replace(/[^a-zA-Z0-9._-]/g, '-').replace(/^-+|-+$/g, '') || 'nota';
         const comExt = /\.md$/i.test(nomeLimpo) ? nomeLimpo : `${nomeLimpo}.md`;
-        rel = path.join(defaultDir, comExt);
+        rel = defaultDir ? path.join(defaultDir, comExt) : comExt;
       } else if (!/\.md$/i.test(rel)) {
         rel += '.md';
       }
-      const dest = path.resolve(baseDir, rel);
-      if (!estaDentroDe(dest, baseDir)) {
-        ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: false, erro: 'Caminho fora do diretório permitido.' }));
+      const guard = resolverCaminhoSeguro(rel, baseDir, {
+        blockedRoots: emProjeto ? RAIZES_BLOQUEADAS_PROJETO : RAIZES_BLOQUEADAS_NOTAS_FALLBACK
+      });
+      if (!guard.ok || !guard.realPath || !guard.relPath) {
+        ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: false, erro: guard.erro || 'Caminho fora do diretório permitido.' }));
         return;
       }
       try {
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, d.conteudo, 'utf8');
-        const relFinal = path.relative(baseDir, dest).split(path.sep).join('/');
-        ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: true, caminho: relFinal, nome: path.basename(dest) }));
+        fs.mkdirSync(path.dirname(guard.realPath), { recursive: true });
+        fs.writeFileSync(guard.realPath, d.conteudo, 'utf8');
+        const relFinal = guard.relPath.split(path.sep).join('/');
+        ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: true, caminho: relFinal, nome: path.basename(guard.realPath) }));
       } catch (err) {
         ws.send(JSON.stringify({ t: 'notaMdSalva', tabId: String(d.tabId || ''), ok: false, erro: err.message }));
       }
@@ -3389,11 +3522,6 @@ wss.on('connection', (ws, req) => {
     } else if (d.t === 'definirManterAtivo') {
       const v = ['ativado', 'agente', 'desativado'].includes(d.valor) ? d.valor : 'agente';
       cfg.sistema = { ...sis(), manterAtivo: v };
-      persistirConfigDisco();
-      snap();
-    } else if (d.t === 'definirIluminacao') {
-      const v = ['auto', 'manha', 'tarde', 'noite'].includes(d.valor) ? d.valor : 'auto';
-      cfg.sistema = { ...sis(), iluminacao: v };
       persistirConfigDisco();
       snap();
     } else if (d.t === 'atualizarProjeto' && d.projetoId) {

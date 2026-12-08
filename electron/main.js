@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, safeStorage, session, shell } from 'electron';
 import { gerarTokenSessao, montarHeaderCsp } from '../build-ts/src/security/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -85,18 +87,45 @@ function registrarIpcSeguranca() {
   });
 }
 
+function obterOuCriarChaveMestraVault(userDataDir) {
+  fs.mkdirSync(userDataDir, { recursive: true });
+  const vaultFile = path.join(userDataDir, 'vault.key.enc');
+  if (!safeStorage.isEncryptionAvailable()) {
+    console.warn('[Ayllu Desktop] safeStorage indisponivel nesta sessao do SO; fallback seguro do secretVault sera utilizado.');
+    return '';
+  }
+  if (fs.existsSync(vaultFile)) {
+    try {
+      const encBuf = fs.readFileSync(vaultFile);
+      const dec = safeStorage.decryptString(encBuf).trim();
+      if (/^[0-9a-fA-F]{64}$/.test(dec)) return dec;
+    } catch (err) {
+      console.warn('[Ayllu Desktop] Falha ao decifrar vault.key.enc; regenerando chave mestra protegida:', err.message);
+    }
+  }
+  const novaHex = crypto.randomBytes(32).toString('hex');
+  const encBuf = safeStorage.encryptString(novaHex);
+  fs.writeFileSync(vaultFile, encBuf, { mode: 0o600 });
+  try { fs.chmodSync(vaultFile, 0o600); } catch {}
+  return novaHex;
+}
+
 async function iniciarBackendEmbutido() {
   const userDataDir = app.getPath('userData');
   portaAtiva = await encontrarPortaLivre(4760);
   origemLocalAtiva = `http://127.0.0.1:${portaAtiva}`;
+  const vaultKeyHex = obterOuCriarChaveMestraVault(userDataDir);
 
   process.env.AYLLU_PACKAGED = '1';
   process.env.AYLLU_DATA_DIR = userDataDir;
   process.env.AYLLU_PORT = String(portaAtiva);
   process.env.AYLLU_ELECTRON_IMPORT = '1';
   delete process.env.AYLLU_SESSION_TOKEN;
+  if (vaultKeyHex) process.env.AYLLU_VAULT_KEY = vaultKeyHex;
+  else delete process.env.AYLLU_VAULT_KEY;
 
   serverModule = await import('../server.js');
+  delete process.env.AYLLU_VAULT_KEY;
   const info = await serverModule.iniciarServidorAyllu(portaAtiva, { sessionToken });
   console.log(`[Ayllu Desktop] Backend pronto em ${info.url} (dados: ${info.dataDir})`);
   return info;

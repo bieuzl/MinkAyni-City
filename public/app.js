@@ -548,6 +548,26 @@ async function conecta() {
         if (buf.length > 400) buf.splice(0, buf.length - 400);
       }
       fwAtualizarTerminalSaida(sid);
+    } else if (m.t === 'aprovarComandoTerminal' && m.approvalId) {
+      const titulo = m.destrutivo ? 'Confirmar comando potencialmente destrutivo' : 'Aprovar execução no terminal';
+      const corpo = `${m.motivo || 'Confirmação de segurança obrigatória.'}\n\nComando:\n${m.comando}\n\nDeseja autorizar esta execução única?`;
+      pedirConfirmacao(titulo, corpo).then(ok => {
+        if (ok) {
+          enviar({ t: 'confirmarAprovacaoComando', approvalId: m.approvalId });
+        } else {
+          enviar({ t: 'rejeitarAprovacaoComando', approvalId: m.approvalId });
+        }
+      });
+    } else if (m.t === 'aprovacaoComandoResultado') {
+      if (m.ok && m.approvalId && m.comando) {
+        enviar({
+          t: 'executarTerminal',
+          projetoId: m.projetoId || projetoAtivoId,
+          sessaoId: m.sessaoId || 'console',
+          comando: m.comando,
+          approvalId: m.approvalId
+        });
+      }
     } else if (m.t === 'listaNotasMd') {
       fwReceberListaNotas(m);
     } else if (m.t === 'notaMdConteudo') {

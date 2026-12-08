@@ -43,7 +43,6 @@
       "db/**/*",
       "server.js",
       "public/**/*",
-      "config.json",
       "build/icon.png",
       "package.json",
       "node_modules/**/*"

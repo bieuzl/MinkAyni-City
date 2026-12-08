@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { criarCofreSegredos } from '../build-ts/src/security/secretVault.js';
 
 const SCHEMA_VERSION = 1;
 
@@ -22,8 +23,9 @@ function detectarStackProjeto(dir) {
   return tags;
 }
 
-export function abrirBancoAyllu({ dataDir, legacyConfigPath, seedConfigPath, criarConfigPadrao }) {
+export function abrirBancoAyllu({ dataDir, legacyConfigPath, seedConfigPath, criarConfigPadrao, vault = null }) {
   fs.mkdirSync(dataDir, { recursive: true });
+  const cofre = vault || criarCofreSegredos({ dataDir });
   const dbPath = path.join(dataDir, 'ayllu.db');
   const db = new DatabaseSync(dbPath);
 
@@ -167,7 +169,8 @@ export function abrirBancoAyllu({ dataDir, legacyConfigPath, seedConfigPath, cri
   `);
   const stmtGetAllSettings = db.prepare('SELECT key, value_json FROM settings');
 
-  function salvarConfigCompleta(cfg) {
+  function salvarConfigCompleta(cfgBruta) {
+    const { valor: cfg } = cofre.cifrarObjetoConfig(cfgBruta || {});
     const now = Date.now();
     const chavesSettings = [
       'porta', 'checkpointGit', 'prefixoCommit', 'permitirEscritaApi', 'modoRevisaoPadrao', 'notificacoesAtivas',
@@ -379,7 +382,15 @@ export function abrirBancoAyllu({ dataDir, legacyConfigPath, seedConfigPath, cri
     if (Object.keys(provs).length) base.integracoes = provs;
     base.mcps = mcps;
 
-    return base;
+    const { valor: decifrada, encontrouTextoPuro } = cofre.decifrarObjetoConfig(base);
+    if (encontrouTextoPuro) {
+      try {
+        salvarConfigCompleta(decifrada);
+      } catch (err) {
+        console.warn('[Ayllu SecretVault] Aviso ao reencriptar segredos legados no ayllu.db:', err.message);
+      }
+    }
+    return decifrada;
   }
 
   // Migração automática sem perda de dados: se banco está vazio e há config.json legado, importa tudo!
@@ -516,6 +527,7 @@ export function abrirBancoAyllu({ dataDir, legacyConfigPath, seedConfigPath, cri
   return {
     db,
     dbPath,
+    vault: cofre,
     migradoDeJson,
     carregarConfigCompleta,
     salvarConfigCompleta,
