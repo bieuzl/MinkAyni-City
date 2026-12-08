@@ -115,6 +115,26 @@ body.config-aberta #topbar {
   background: #09090b;
   backdrop-filter: none;
 }
+body.electron-mac #topbar {
+  padding-left: 84px;
+  -webkit-app-region: drag;
+}
+body.electron-mac #topbar button,
+body.electron-mac #topbar select,
+body.electron-mac #topbar input,
+body.electron-mac #topbar a {
+  -webkit-app-region: no-drag;
+}
+body.electron-mac .cfg-sidebar {
+  padding-top: 38px;
+}
+.brand-mark {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 5px;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
 .tb-left, .tb-center, .toolbar {
   display: flex;
   align-items: center;

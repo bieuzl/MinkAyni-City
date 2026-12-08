@@ -2248,8 +2248,18 @@ async function abrirPastaNoApp(wdAlvo, app) {
 // SERVIDOR HTTP + WEBSOCKET
 // ============================================================================
 
-const MIMES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' };
-const porta = cfg.porta, origens = [`http://127.0.0.1:${porta}`, `http://localhost:${porta}`];
+const MIMES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon'
+};
+let porta = Number(process.env.AYLLU_PORT) || cfg.porta || 4760;
+const origensPermitidas = () => [`http://127.0.0.1:${porta}`, `http://localhost:${porta}`];
 
 const srv = http.createServer((q, r) => {
   let urlPath = '/';
@@ -2268,7 +2278,7 @@ const srv = http.createServer((q, r) => {
   r.end(fs.readFileSync(full));
 });
 
-const wss = new WebSocketServer({ server: srv, verifyClient: i => origens.includes(i.origin) });
+const wss = new WebSocketServer({ server: srv, verifyClient: i => origensPermitidas().includes(i.origin) });
 wss.on('connection', ws => {
   clients.add(ws);
   ws.on('close', () => clients.delete(ws));
@@ -2875,5 +2885,52 @@ wss.on('connection', ws => {
   });
 });
 
-Promise.all([escanearClisSistema(), escanearIntegracoesSistema(), atualizarGitInfoCidade()]).then(() => snap());
-srv.listen(porta, '127.0.0.1', () => console.log(`Ayllu ${VERSAO} em http://127.0.0.1:${porta}`));
+export function iniciarServidorAyllu(portaOverride = null) {
+  if (portaOverride) porta = Number(portaOverride);
+  return new Promise((resolve, reject) => {
+    const onErr = (err) => reject(err);
+    srv.once('error', onErr);
+    srv.listen(porta, '127.0.0.1', () => {
+      srv.off('error', onErr);
+      console.log(`Ayllu ${VERSAO} em http://127.0.0.1:${porta}`);
+      Promise.all([escanearClisSistema(), escanearIntegracoesSistema(), atualizarGitInfoCidade()]).then(() => snap());
+      resolve({ porta, url: `http://127.0.0.1:${porta}`, dataDir: DATA_DIR, cfgPath: CFG_PATH });
+    });
+  });
+}
+
+export async function encerrarServidorAyllu() {
+  for (const rt of PROJETOS.values()) {
+    try { rt.fila.length = 0; rt.abortAtual?.abort(new Cancelado()); } catch {}
+    Object.values(rt.A).forEach(a => { try { a.ctrl?.abort(); } catch {} });
+  }
+  for (const rec of instalacoesAtivas.values()) {
+    try { rec.cancelado = true; rec.proc?.kill(); } catch {}
+  }
+  instalacoesAtivas.clear();
+  for (const c of filhos) {
+    try { c.kill(); } catch {}
+  }
+  filhos.clear();
+  for (const ws of clients) {
+    try { ws.terminate(); } catch {}
+  }
+  clients.clear();
+  await new Promise(resolve => {
+    try { wss.close(() => resolve()); } catch { resolve(); }
+  });
+  await new Promise(resolve => {
+    if (!srv.listening) return resolve();
+    try { srv.close(() => resolve()); } catch { resolve(); }
+  });
+}
+
+if (process.env.AYLLU_ELECTRON_IMPORT !== '1') {
+  iniciarServidorAyllu().catch(err => {
+    console.error('Falha ao iniciar servidor Ayllu:', err);
+    process.exit(1);
+  });
+  const sairLimpo = () => encerrarServidorAyllu().finally(() => process.exit(0));
+  process.on('SIGTERM', sairLimpo);
+  process.on('SIGINT', sairLimpo);
+}
