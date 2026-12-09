@@ -18,6 +18,9 @@ describe('Guards de Caminho Anti-Symlink e Comandos Destrutivos (pathGuard + com
   let projDir;
   let outsideDir;
   let dataDir;
+  const windows = process.platform === 'win32';
+  const dirSistema = windows ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : '/etc';
+  const arquivoSistema = windows ? 'cmd.exe' : 'hosts';
 
   before(() => {
     baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-test-guards-'));
@@ -29,22 +32,23 @@ describe('Guards de Caminho Anti-Symlink e Comandos Destrutivos (pathGuard + com
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(path.join(outsideDir, 'segredo.txt'), 'TOP_SECRET', 'utf8');
     fs.writeFileSync(path.join(dataDir, 'ayllu.db'), 'SQLITE_FAKE', 'utf8');
-    fs.symlinkSync(outsideDir, path.join(projDir, 'link-fora'));
-    fs.symlinkSync(dataDir, path.join(projDir, 'link-data'));
-    fs.symlinkSync('/etc', path.join(projDir, 'link-etc'));
+    const tipoLink = windows ? 'junction' : 'dir';
+    fs.symlinkSync(outsideDir, path.join(projDir, 'link-fora'), tipoLink);
+    fs.symlinkSync(dataDir, path.join(projDir, 'link-data'), tipoLink);
+    fs.symlinkSync(dirSistema, path.join(projDir, 'link-sistema'), tipoLink);
   });
 
   after(() => {
     fs.rmSync(baseDir, { recursive: true, force: true });
   });
 
-  it('bloqueia path traversal (..), symlinks para fora do projeto, /etc e AYLLU_DATA_DIR', () => {
+  it('bloqueia path traversal (..), links para fora do projeto, pastas do sistema e AYLLU_DATA_DIR', () => {
     const opts = { blockedRoots: [dataDir] };
 
     assert.equal(resolverCaminhoSeguro(path.join(projDir, '..', 'fora', 'segredo.txt'), projDir, opts).ok, false);
     assert.equal(estaDentroDeSeguro(path.join(projDir, 'link-fora', 'segredo.txt'), projDir, opts), false);
     assert.equal(resolverCaminhoSeguro(path.join(projDir, 'link-fora', 'novo-arquivo.txt'), projDir, opts).ok, false);
-    assert.equal(resolverCaminhoSeguro(path.join(projDir, 'link-etc', 'hosts'), projDir, opts).ok, false);
+    assert.equal(resolverCaminhoSeguro(path.join(projDir, 'link-sistema', arquivoSistema), projDir, opts).ok, false);
     assert.equal(resolverCaminhoSeguro(path.join(projDir, 'link-data', 'ayllu.db'), projDir, opts).ok, false);
     assert.equal(resolverCaminhoSeguro(path.join(projDir, 'null\0byte.txt'), projDir, opts).ok, false);
 
@@ -59,9 +63,7 @@ describe('Guards de Caminho Anti-Symlink e Comandos Destrutivos (pathGuard + com
     assert.equal(validarCwdProjetoSeguro(null, dataDir).ok, false);
     assert.equal(validarCwdProjetoSeguro(dataDir, dataDir).ok, false);
     assert.equal(validarCwdProjetoSeguro(path.join(projDir, 'link-data'), dataDir).ok, false);
-    if (process.platform !== 'win32') {
-      assert.equal(validarCwdProjetoSeguro('/etc', dataDir).ok, false);
-    }
+    assert.equal(validarCwdProjetoSeguro(dirSistema, dataDir).ok, false);
 
     const ok = validarCwdProjetoSeguro(projDir, dataDir);
     assert.equal(ok.ok, true);

@@ -2,15 +2,23 @@ name: CI & Docker Validation
 
 on:
   push:
-    branches:
-      - main
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   verify:
-    name: Typecheck, Tests, Audit & Docker Health
-    runs-on: ubuntu-latest
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
 
     steps:
       - name: Checkout repository
@@ -28,48 +36,93 @@ jobs:
       - name: TypeScript typecheck
         run: npm run typecheck
 
-      - name: Build TypeScript modules
-        run: npm run build:ts
-
       - name: Run automated security and regression tests
         run: npm test
 
-      - name: Production dependency vulnerability audit
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit dependencies
+        if: runner.os == 'Linux'
+        run: npm audit --audit-level=high
 
-      - name: Build Docker image and validate /api/health
+  docker-validate:
+    name: Docker validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        shell: bash
+        run: |
+          if [[ -f docker-compose.yml ]]; then
+            docker compose -f docker-compose.yml config --quiet
+          fi
+
+      - name: Build Docker image
+        run: docker build -t ayllu:ci-test .
+
+      - name: Check container health and SQLite persistence
+        shell: bash
         run: |
           set -euo pipefail
-          docker build -t ayllu:ci-test .
 
           CONTAINER_NAME="ayllu-ci-test"
           VOLUME_NAME="ayllu-ci-data"
+          BASE_URL="http://127.0.0.1:4760"
+          PROBE_ID="ci-$(openssl rand -hex 12)"
+          AYLLU_SESSION_TOKEN="$(openssl rand -hex 32)"
+          export AYLLU_SESSION_TOKEN
+          echo "::add-mask::$AYLLU_SESSION_TOKEN"
+          AUTH_HEADER="x-ayllu-token: $AYLLU_SESSION_TOKEN"
+
           cleanup() {
+            local status=$?
+            if (( status != 0 )); then
+              docker inspect --format '{{json .State.Health}}' "$CONTAINER_NAME" || true
+              docker logs "$CONTAINER_NAME" || true
+            fi
             docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
             docker volume rm -f "$VOLUME_NAME" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
+          wait_for_health() {
+            for (( attempt = 1; attempt <= 60; attempt++ )); do
+              if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$CONTAINER_NAME")" == healthy ]] &&
+                curl --fail --silent --show-error --max-time 5 "$BASE_URL/api/health" |
+                jq --exit-status '.ok == true' >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "Timed out waiting for Docker HEALTHCHECK and /api/health." >&2
+            return 1
+          }
+
+          check_persistence() {
+            docker exec "$CONTAINER_NAME" test -s /data/ayllu.db
+            curl --fail --silent --show-error --max-time 10 --header "$AUTH_HEADER" "$BASE_URL/api/db/info" |
+              jq --exit-status '.ok == true and .path == "/data/ayllu.db" and .tabelas.projects == 1' >/dev/null
+            curl --fail --silent --show-error --max-time 10 --header "$AUTH_HEADER" "$BASE_URL/api/backup/export" |
+              jq --exit-status --arg id "$PROBE_ID" 'any(.config.projetos[]; .id == $id and .nome == "CI persistence probe")' >/dev/null
+          }
+
           docker volume create "$VOLUME_NAME" >/dev/null
           docker run -d \
             --name "$CONTAINER_NAME" \
             -p 127.0.0.1:4760:4760 \
-            -v "${VOLUME_NAME}:/data" \
+            --env AYLLU_SESSION_TOKEN \
+            --mount "type=volume,source=$VOLUME_NAME,target=/data" \
             ayllu:ci-test
 
-          READY=0
-          for i in $(seq 1 30); do
-            BODY="$(curl -fsS http://127.0.0.1:4760/api/health 2>/dev/null || true)"
-            if [ "$BODY" = '{"ok":true}' ]; then
-              echo "Docker healthcheck OK on attempt ${i}: ${BODY}"
-              READY=1
-              break
-            fi
-            sleep 1
-          done
+          wait_for_health
+          jq --null-input --arg id "$PROBE_ID" '{projetos: [{id: $id, lote: 0, nome: "CI persistence probe"}]}' |
+            curl --fail --silent --show-error --max-time 10 --header "$AUTH_HEADER" \
+              --header 'Content-Type: application/json' --data-binary @- "$BASE_URL/api/backup/import" |
+            jq --exit-status '.ok == true' >/dev/null
+          check_persistence
 
-          if [ "$READY" -ne 1 ]; then
-            echo "ERROR: Container failed /api/health check"
-            docker logs "$CONTAINER_NAME" || true
-            exit 1
-          fi
+          docker restart "$CONTAINER_NAME"
+          wait_for_health
+          check_persistence
