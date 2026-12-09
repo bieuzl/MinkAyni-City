@@ -11,9 +11,9 @@ import {
   criarCofreSegredos,
   ehValorEncriptado
 } from '../build-ts/src/security/secretVault.js';
-import { abrirBancoAyllu } from '../db/database.js';
+import { abrirBancoAyllu } from '../build-ts/src/db/database.js';
 
-describe('Cofre AES-256-GCM e Persistencia SQLite WAL (secretVault + db/database.js)', () => {
+describe('Cofre AES-256-GCM e Persistencia SQLite WAL (secretVault + database.ts)', () => {
   let tmpDir;
   let vaultKeyHex;
 

@@ -91,7 +91,7 @@ npm run build:win
 ## Arquitetura & Persistência Local
 
 - **Backend:** Node.js ESM (`server.js`) com HTTP + REST API (`/api/health`, `/api/db/info`, `/api/backup/*`, `/api/docker/*`) + WebSocket em `127.0.0.1` (ou `0.0.0.0` via `AYLLU_HOST` no Docker).
-- **Banco Embutido:** `db/database.js` usando `node:sqlite` nativo em modo `WAL` (sem módulos C++ nativos para compilar no macOS/Windows):
+- **Banco Embutido:** `src/db/database.ts` usando `node:sqlite` nativo em modo `WAL` (sem módulos C++ nativos para compilar no macOS/Windows):
   - **macOS Desktop:** `~/Library/Application Support/Ayllu/ayllu.db`
   - **Windows Desktop:** `%APPDATA%\Ayllu\ayllu.db`
   - **Docker:** `/data/ayllu.db` (volume `ayllu_data`)

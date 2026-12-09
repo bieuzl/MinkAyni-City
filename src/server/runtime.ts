@@ -3,6 +3,7 @@ import { DIRETRIZES_SETOR, PORTES_VALIDOS, gerarSalasPorPorte } from '../config/
 import { criarEstadoConfig } from '../config/settings.js';
 import type { prepararArmazenamento } from '../config/storage.js';
 import { objetoConfig } from '../config/values.js';
+import type { BancoAyllu } from '../db/database.js';
 import type { criarLogger } from '../logging/logger.js';
 import { criarHandlerApi } from '../routes/index.js';
 import { criarAdaptadoresIa } from '../services/ai-adapters.js';
@@ -22,7 +23,7 @@ import { criarTerminalIntegrado } from '../services/terminal.js';
 type BancoRuntime = Parameters<typeof criarHandlerApi>[0]['db']
   & Parameters<typeof criarRuntimeProjetos>[0]['db']
   & Parameters<typeof criarOrquestradorProjetos>[0]['db']
-  & { limparHistorico: () => void };
+  & Pick<BancoAyllu, 'limparHistorico'>;
 
 interface DependenciasServidor {
   appVersion: string;
@@ -51,7 +52,7 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
   });
   const { PROJETOS, CONTAS, sincronizarCidade, persistirConfigDisco, localizarProjeto } = projetos;
   sincronizarCidade();
-  persistirConfigDisco();
+  projetos.sincronizarArquivosMcp();
 
   const executorCli = criarExecutorCli({ homeDir, dataDir, avisar: logger.warn, obterExtraPath: () => amb().extraPathCli });
   const { pararFilhos, contarFilhos, executarCliTexto: sh } = executorCli;

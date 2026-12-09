@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import packageInfo from './package.json' with { type: 'json' };
-import { abrirBancoAyllu } from './db/database.js';
+import { abrirBancoAyllu } from './build-ts/src/db/database.js';
 import { criarConfigLimpa } from './build-ts/src/config/settings.js';
 import { prepararArmazenamento } from './build-ts/src/config/storage.js';
 import { criarLogger } from './build-ts/src/logging/logger.js';

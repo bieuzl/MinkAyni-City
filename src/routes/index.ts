@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { BancoAyllu } from '../db/database.js';
 import { consultarAtualizacoes } from '../updates.js';
 import { criarRotasBackup, type DependenciasBackup } from './backup.js';
 import { criarRotasDiagnostico } from './diagnostics.js';
@@ -11,9 +12,7 @@ interface DependenciasApi extends DependenciasBackup {
   appVersion: string;
   dataDir: string;
   config: Parameters<typeof criarRotasDiagnostico>[0]['config'];
-  db: DependenciasBackup['db'] & {
-    listarExecucoesTarefas: (projetoId: string, limite: number) => unknown[];
-  };
+  db: DependenciasBackup['db'] & Pick<BancoAyllu, 'listarExecucoesTarefas'>;
   docker: DependenciasDocker;
 }
 

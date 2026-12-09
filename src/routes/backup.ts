@@ -1,13 +1,11 @@
 import { sanitizarSegredosRecursivo } from '../security/auth.js';
 import { backupImportBodySchema, formatarErroZod } from '../security/validators.js';
+import type { BancoAyllu } from '../db/database.js';
 import { lerJsonBody, responderJson, type RotasApi } from './http.js';
 
 export interface DependenciasBackup {
   versao: string;
-  db: {
-    carregarConfigCompleta: () => unknown;
-    obterResumoBanco: () => object;
-  };
+  db: Pick<BancoAyllu, 'carregarConfigCompleta' | 'obterResumoBanco'>;
   importarConfigBackup: (dadosBrutos: unknown) => void;
 }
 
@@ -31,8 +29,7 @@ export function criarRotasBackup({ versao, db, importarConfigBackup }: Dependenc
         if (!parsed.success) {
           return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
         }
-        const dadosBrutos = 'config' in parsed.data && parsed.data.config ? parsed.data.config : parsed.data;
-        importarConfigBackup(dadosBrutos);
+        importarConfigBackup(parsed.data.config ?? parsed.data);
         return responderJson(r, 200, { ok: true, db: db.obterResumoBanco() });
       } catch (err) {
         return responderJson(r, 400, { ok: false, erro: (err as Error).message });

@@ -26,7 +26,6 @@ RUN mkdir -p /data && chown -R node:node /data /app
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/build-ts ./build-ts
 COPY --chown=node:node package.json server.js ./
-COPY --chown=node:node db ./db
 COPY --chown=node:node public ./public
 
 USER node

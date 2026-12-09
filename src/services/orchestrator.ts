@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { BancoAyllu } from '../db/database.js';
 import { Cancelado, Limite, type criarAdaptadoresIa } from './ai-adapters.js';
 import type { criarExecutorCli } from './cli-runner.js';
 import { gitInicializado, type criarServicoGit } from './git.js';
@@ -38,20 +39,6 @@ interface OpcoesFluxo {
   verificacaoPosEntrega?: boolean;
 }
 
-interface ExecucaoTarefa {
-  id: string;
-  projectId: string;
-  prompt: string;
-  status: 'running' | 'discarded' | 'completed' | 'cancelled' | 'failed';
-  createdAt: number;
-  finishedAt?: number;
-  duracaoMs?: number;
-  agenteId?: string;
-  agenteNome?: string;
-  arquivos?: string[];
-  entregaArquivo?: string;
-}
-
 interface DependenciasOrquestrador {
   PROJETOS: ReadonlyMap<string, ProjetoRuntime>;
   CONTAS: Readonly<Record<string, ContaRuntime>>;
@@ -71,10 +58,7 @@ interface DependenciasOrquestrador {
   dataDir: string;
   blockedRoots: string[];
   persistirConfigDisco: () => void;
-  db: {
-    registrarMensagemChat: (item: { projectId: string; autor: string; sala: string; tipo: string; mensagem: string; hora: string }) => void;
-    registrarExecucaoTarefa: (execucao: ExecucaoTarefa) => void;
-  };
+  db: Pick<BancoAyllu, 'registrarMensagemChat' | 'registrarExecucaoTarefa'>;
   send: (evento: { t: string } & Record<string, unknown>) => void;
   snap: () => void;
 }

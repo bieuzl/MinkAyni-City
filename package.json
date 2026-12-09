@@ -43,7 +43,6 @@
     "files": [
       "electron/**/*",
       "build-ts/**/*",
-      "db/**/*",
       "server.js",
       "public/**/*",
       "build/icon.png",

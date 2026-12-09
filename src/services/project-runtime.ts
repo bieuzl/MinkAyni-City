@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { gerarEquipePorPorte } from '../config/project-presets.js';
+import type { BancoAyllu } from '../db/database.js';
 import type { GitInfo } from './git.js';
 import { carregarEstadoProjeto, resolverPastaReal, validarPastaExistente } from './project-files.js';
 import { cancelarFilaProjeto, type EstadoFilaProjeto } from './project-queue.js';
@@ -170,10 +171,7 @@ export interface ConfigCidade {
 
 interface DependenciasRuntime {
   obterConfig: () => ConfigCidade;
-  db: {
-    listarMensagensChat: (projetoId: string, projetoNome: string, limite: number) => LogProjeto[];
-    salvarConfigCompleta: (cfg: ConfigCidade) => void;
-  };
+  db: Pick<BancoAyllu, 'listarMensagensChat' | 'salvarConfigCompleta'>;
   estatisticas: EstatisticasProjetos;
   skillsLista: () => Skill[];
   mcpsLista: () => McpConfig[];
@@ -372,11 +370,15 @@ export function criarRuntimeProjetos({
       passagensBastao: estatisticas.passagensBastao
     };
     db.salvarConfigCompleta(cfg);
+    sincronizarArquivosMcp(cfg.mcps);
+  }
+
+  function sincronizarArquivosMcp(mcps = mcpsLista()) {
     // Exportar .ayllu/mcps.json em cada edifício para motores CLI compatíveis
     for (const rt of PROJETOS.values()) {
       if (!rt.pastaValida || !rt.HB) continue;
       try {
-        const ativos = cfg.mcps.filter(m => m.ativo && (m.escopo === 'global' || m.escopo === rt.id));
+        const ativos = mcps.filter(m => m.ativo && (m.escopo === 'global' || m.escopo === rt.id));
         const mcpServers: Record<string, McpExportado> = {};
         for (const m of ativos) {
           mcpServers[m.id] = m.transporte === 'http'
@@ -455,6 +457,7 @@ export function criarRuntimeProjetos({
     PROJETOS,
     CONTAS,
     sincronizarCidade,
+    sincronizarArquivosMcp,
     persistirConfigDisco,
     localizarProjeto,
     localizarAgenteGlobal,
