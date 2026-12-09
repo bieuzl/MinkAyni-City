@@ -7,6 +7,8 @@ import packageInfo from './package.json' with { type: 'json' };
 import { abrirBancoAyllu } from './db/database.js';
 import { criarConfigLimpa } from './build-ts/src/config/settings.js';
 import { prepararArmazenamento } from './build-ts/src/config/storage.js';
+import { criarLogger } from './build-ts/src/logging/logger.js';
+import { registrarFalhasFatais } from './build-ts/src/logging/fatal-errors.js';
 import { responderJson } from './build-ts/src/routes/index.js';
 import { criarRuntimeServidor } from './build-ts/src/server/runtime.js';
 import {
@@ -24,6 +26,13 @@ export { gerarEquipePorPorte, gerarSalasPorPorte } from './build-ts/src/config/p
 const APP_VERSION = packageInfo.version;
 const VERSAO = `v${APP_VERSION}`;
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+let logger = criarLogger({ dataDir: process.env.AYLLU_DATA_DIR || ROOT });
+let encerrarNoProcesso;
+const falhaFatal = process.env.AYLLU_ELECTRON_IMPORT !== '1' ? registrarFalhasFatais({
+  logger: { error: (mensagem, metadados) => logger.error(mensagem, metadados) },
+  encerrar: async () => encerrarNoProcesso?.(),
+  sair: codigo => process.exit(codigo)
+}) : null;
 const armazenamento = prepararArmazenamento(ROOT);
 const {
   dataDir: DATA_DIR,
@@ -32,6 +41,7 @@ const {
   vault,
   estaDentroDe
 } = armazenamento;
+logger = criarLogger({ dataDir: DATA_DIR });
 
 const db = abrirBancoAyllu({
   dataDir: DATA_DIR,
@@ -40,6 +50,7 @@ const db = abrirBancoAyllu({
   criarConfigPadrao: criarConfigLimpa,
   vault
 });
+encerrarNoProcesso = db.fechar;
 
 const conexoes = criarConexoesWs();
 const runtime = criarRuntimeServidor({
@@ -126,6 +137,7 @@ const wss = new WebSocketServer({
 wss.on('connection', criarHandlersWs({ runtime, conexoes, obterSessao }));
 
 let servidorEncerrado = false;
+let encerramentoServidor;
 
 export function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
   servidorEncerrado = false;
@@ -140,6 +152,7 @@ export function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
       srv.off('error', onErr);
       const urlExibida = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${porta}`;
       console.log(`Ayllu ${VERSAO} em ${urlExibida} (SQLite: ${db.dbPath})`);
+      logger.info('Servidor iniciado', { host: HOST, porta });
       runtime.atualizarEstadoInicial()
         .then(() => { if (!servidorEncerrado) runtime.snap(); })
         .catch(() => {});
@@ -149,6 +162,10 @@ export function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
 }
 
 export async function encerrarServidorAyllu() {
+  return encerramentoServidor ??= encerrarRecursos();
+}
+
+async function encerrarRecursos() {
   servidorEncerrado = true;
   runtime.encerrarProcessos();
   conexoes.encerrar();
@@ -168,12 +185,11 @@ export async function encerrarServidorAyllu() {
   db.fechar();
 }
 
-if (process.env.AYLLU_ELECTRON_IMPORT !== '1') {
-  iniciarServidorAyllu().catch(err => {
-    console.error('Falha ao iniciar servidor Ayllu:', err);
-    process.exit(1);
-  });
-  const sairLimpo = () => encerrarServidorAyllu().finally(() => process.exit(0));
+if (falhaFatal) {
+  encerrarNoProcesso = encerrarServidorAyllu;
+  iniciarServidorAyllu().catch(err => falhaFatal('startup', err));
+  const sairLimpo = () => encerrarServidorAyllu()
+    .then(() => process.exit(process.exitCode ?? 0), err => falhaFatal('uncaughtException', err));
   process.on('SIGTERM', sairLimpo);
   process.on('SIGINT', sairLimpo);
 }

@@ -4,6 +4,8 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
+import { criarLogger } from '../build-ts/src/logging/logger.js';
+import { registrarFalhasFatais } from '../build-ts/src/logging/fatal-errors.js';
 import { gerarTokenSessao, montarHeaderCsp } from '../build-ts/src/security/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -11,6 +13,8 @@ const APP_ROOT = path.resolve(__dirname, '..');
 
 // Garante nome oficial "Ayllu" para ~/Library/Application Support/Ayllu (macOS) e %APPDATA%\Ayllu (Windows)
 app.setName('Ayllu');
+const dataDir = process.env.AYLLU_DATA_DIR ? path.resolve(process.env.AYLLU_DATA_DIR) : app.getPath('userData');
+const logger = criarLogger({ dataDir, arquivo: 'electron' });
 
 function encontrarPortaLivre(portaInicial = 4760, maxTentativas = 60) {
   return new Promise((resolve, reject) => {
@@ -50,6 +54,7 @@ let serverModule = null;
 let portaAtiva = 4760;
 let origemLocalAtiva = 'http://127.0.0.1:4760';
 let encerrando = false;
+let encerramento;
 let cspRegistrada = false;
 const sessionToken = gerarTokenSessao();
 
@@ -108,7 +113,7 @@ function obterOuCriarChaveMestraVault(userDataDir) {
   fs.mkdirSync(userDataDir, { recursive: true });
   const vaultFile = path.join(userDataDir, 'vault.key.enc');
   if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('[Ayllu Desktop] safeStorage indisponivel nesta sessao do SO; fallback seguro do secretVault sera utilizado.');
+    logger.warn('safeStorage indisponível; usando o fallback do cofre local');
     return '';
   }
   if (fs.existsSync(vaultFile)) {
@@ -117,7 +122,7 @@ function obterOuCriarChaveMestraVault(userDataDir) {
       const dec = safeStorage.decryptString(encBuf).trim();
       if (/^[0-9a-fA-F]{64}$/.test(dec)) return dec;
     } catch (err) {
-      console.warn('[Ayllu Desktop] Falha ao decifrar vault.key.enc; regenerando chave mestra protegida:', err.message);
+      logger.warn('Falha ao decifrar vault.key.enc; regenerando chave mestra protegida', { erro: err });
     }
   }
   const novaHex = crypto.randomBytes(32).toString('hex');
@@ -128,13 +133,12 @@ function obterOuCriarChaveMestraVault(userDataDir) {
 }
 
 async function iniciarBackendEmbutido() {
-  const userDataDir = app.getPath('userData');
   portaAtiva = await encontrarPortaLivre(4760);
   origemLocalAtiva = `http://127.0.0.1:${portaAtiva}`;
-  const vaultKeyHex = obterOuCriarChaveMestraVault(userDataDir);
+  const vaultKeyHex = obterOuCriarChaveMestraVault(dataDir);
 
   process.env.AYLLU_PACKAGED = '1';
-  process.env.AYLLU_DATA_DIR = userDataDir;
+  process.env.AYLLU_DATA_DIR = dataDir;
   process.env.AYLLU_PORT = String(portaAtiva);
   process.env.AYLLU_ELECTRON_IMPORT = '1';
   delete process.env.AYLLU_SESSION_TOKEN;
@@ -145,6 +149,7 @@ async function iniciarBackendEmbutido() {
   delete process.env.AYLLU_VAULT_KEY;
   const info = await serverModule.iniciarServidorAyllu(portaAtiva, { sessionToken });
   console.log(`[Ayllu Desktop] Backend pronto em ${info.url} (dados: ${info.dataDir})`);
+  logger.info('Backend embarcado iniciado', { porta: info.porta });
   return info;
 }
 
@@ -176,6 +181,37 @@ function criarJanelaPrincipal(urlLocal) {
 
   win.once('ready-to-show', () => win.show());
 
+  let recuperandoRenderer = false;
+  async function recuperarJanela() {
+    if (encerrando || recuperandoRenderer || win.isDestroyed()) return;
+    recuperandoRenderer = true;
+    try {
+      win.show();
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'error',
+        title: 'Ayllu',
+        message: 'A interface do Ayllu foi interrompida.',
+        detail: 'Recarregue a janela para continuar ou feche o aplicativo.',
+        buttons: ['Recarregar', 'Fechar'],
+        defaultId: 0,
+        cancelId: 1
+      });
+      if (encerrando || win.isDestroyed()) return;
+      if (response === 0) await win.loadURL(urlLocal);
+      else win.close();
+    } catch (erro) {
+      logger.error('Falha ao recuperar a janela do Ayllu', { erro });
+    } finally {
+      recuperandoRenderer = false;
+    }
+  }
+
+  win.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
+    if (reason === 'clean-exit') return;
+    logger.error('Renderer encerrado inesperadamente', { evento: 'render-process-gone', reason, exitCode });
+    void recuperarJanela();
+  });
+
   // Abre apenas URLs http/https validas no navegador padrao do sistema; sempre nega novas janelas Electron
   win.webContents.setWindowOpenHandler(({ url }) => {
     const parsed = extrairUrlHttpSegura(url);
@@ -198,23 +234,26 @@ function criarJanelaPrincipal(urlLocal) {
     }
   });
 
-  win.loadURL(urlLocal);
+  win.loadURL(urlLocal).catch(erro => {
+    if (encerrando || win.isDestroyed()) return;
+    logger.error('Falha ao carregar a janela do Ayllu', { erro });
+    return recuperarJanela();
+  });
   win.on('closed', () => { janelaPrincipal = null; });
   return win;
 }
 
 async function encerrarTudo() {
-  if (encerrando) return;
   encerrando = true;
-  if (serverModule?.encerrarServidorAyllu) {
-    try { await serverModule.encerrarServidorAyllu(); } catch {}
-  }
+  return encerramento ??= Promise.resolve().then(() => serverModule?.encerrarServidorAyllu())
+    .catch(erro => logger.error('Falha ao encerrar backend embarcado', { erro }));
 }
 
 const lockOk = app.requestSingleInstanceLock();
 if (!lockOk) {
   app.quit();
 } else {
+  const falhaFatal = registrarFalhasFatais({ logger, encerrar: encerrarTudo, sair: codigo => app.exit(codigo) });
   app.on('second-instance', () => {
     if (janelaPrincipal) {
       if (janelaPrincipal.isMinimized()) janelaPrincipal.restore();
@@ -233,13 +272,11 @@ if (!lockOk) {
       if (process.env.AYLLU_SMOKE_TEST === '1') {
         setTimeout(async () => {
           await encerrarTudo();
-          app.exit(0);
+          app.exit(process.exitCode ?? 0);
         }, 2500);
       }
     } catch (err) {
-      console.error('[Ayllu Desktop] Erro fatal ao iniciar:', err);
-      await encerrarTudo();
-      app.exit(1);
+      falhaFatal('startup', err);
     }
   });
 
@@ -253,7 +290,7 @@ if (!lockOk) {
     if (!encerrando) {
       e.preventDefault();
       await encerrarTudo();
-      app.exit(0);
+      app.exit(process.exitCode ?? 0);
     }
   });
 
