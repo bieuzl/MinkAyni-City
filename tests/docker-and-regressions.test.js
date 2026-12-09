@@ -61,9 +61,15 @@ describe('Schemas Zod, Docker execDocker e Regressao do Hotfix P0 (salvarContasI
   let porta;
   let sessionToken;
   let serverMod;
+  let pastaDocker;
 
   before(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-test-reg-'));
+    pastaDocker = path.join(tmpDir, 'docker-fixture');
+    fs.mkdirSync(pastaDocker);
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+      ambiente: { extraPathCli: pastaDocker }
+    }));
     porta = await encontrarPortaLivre();
     sessionToken = gerarTokenSessao();
     process.env.AYLLU_DATA_DIR = tmpDir;
@@ -108,15 +114,46 @@ describe('Schemas Zod, Docker execDocker e Regressao do Hotfix P0 (salvarContasI
     assert.equal(salvarContasIaPayloadSchema.safeParse({ contas: [{ id: 'A', adapter: 'cli' }] }).success, true);
   });
 
-  it('execDocker usa montarEnvCli() sem ReferenceError em GET /api/docker/status', async () => {
-    const src = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-    assert.equal(src.includes('envComPathCli'), false, 'Helper obsoleto envComPathCli nao deve existir no server.js');
-    assert.ok(src.includes('env: montarEnvCli()'), 'execDocker deve usar montarEnvCli()');
+  it('GET /api/docker/status passa o PATH configurado aos processos de Docker e Compose', async t => {
+    const nomeVariavelNode = 'AYLLU_TEST_DOCKER_NODE';
+    const valorAnterior = process.env[nomeVariavelNode];
+    process.env[nomeVariavelNode] = process.execPath;
+    t.after(() => {
+      if (valorAnterior === undefined) delete process.env[nomeVariavelNode];
+      else process.env[nomeVariavelNode] = valorAnterior;
+    });
+    assert.ok(!String(process.env.PATH).split(path.delimiter).includes(pastaDocker));
+
+    fs.writeFileSync(path.join(pastaDocker, 'docker-fixture.cjs'), `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const comando = process.argv[2];
+      if (comando !== 'info' && comando !== 'compose') process.exit(1);
+      fs.writeFileSync(path.join(__dirname, comando + '.path'), process.env.PATH || '');
+      console.log(comando === 'info'
+        ? JSON.stringify({ ServerVersion: '26.0.0-fixture', ContainersRunning: 2 })
+        : '2.0.0-fixture');
+    `);
+    const windows = process.platform === 'win32';
+    const executavel = path.join(pastaDocker, windows ? 'docker.cmd' : 'docker');
+    fs.writeFileSync(executavel, windows
+      ? '@"%AYLLU_TEST_DOCKER_NODE%" "%~dp0docker-fixture.cjs" %*\r\n'
+      : '#!/bin/sh\nexec "$AYLLU_TEST_DOCKER_NODE" "${0%/*}/docker-fixture.cjs" "$@"\n',
+    { mode: 0o755 });
 
     const res = await getJson({ port: porta, reqPath: '/api/docker/status', token: sessionToken });
     assert.equal(res.status, 200);
     assert.equal(res.json.ok, true);
-    assert.equal(typeof res.json.instalado, 'boolean');
+    assert.equal(res.json.binario, executavel);
+    assert.equal(res.json.instalado, true);
+    assert.equal(res.json.rodando, true);
+    assert.equal(res.json.versaoDocker, '26.0.0-fixture');
+    assert.equal(res.json.versaoCompose, '2.0.0-fixture');
+    assert.equal(res.json.containersAtivos, 2);
+    for (const comando of ['info', 'compose']) {
+      const pathRecebido = fs.readFileSync(path.join(pastaDocker, comando + '.path'), 'utf8');
+      assert.equal(pathRecebido.split(path.delimiter)[0], pastaDocker);
+    }
   });
 
   it('Regressao Hotfix P0: salvarContasIa rejeita git/motores de sistema e persiste CLI de IA sem corromper autoSalvarConfig', async () => {

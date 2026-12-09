@@ -7,21 +7,15 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import packageInfo from './package.json' with { type: 'json' };
 import { abrirBancoAyllu } from './db/database.js';
-import { consultarAtualizacoes } from './build-ts/src/updates.js';
+import { criarHandlerApi, responderJson } from './build-ts/src/routes/index.js';
 import {
   gerarTokenSessao,
   verificarRequisicaoHttp,
   verificarHandshakeWs,
   selecionarSubprotocoloWs,
-  sanitizarSegredosRecursivo,
   montarHeaderCsp
 } from './build-ts/src/security/auth.js';
 import {
-  dockerProjetoBodySchema,
-  dockerContainersQuerySchema,
-  dockerLogsQuerySchema,
-  dockerGerarComposeBodySchema,
-  backupImportBodySchema,
   salvarContasIaPayloadSchema,
   formatarErroZod
 } from './build-ts/src/security/validators.js';
@@ -2632,225 +2626,37 @@ function verificarOrigemWs(info) {
   return verificarHandshakeWs(info, { porta, hostBind: HOST, sessionToken });
 }
 
-function responderJson(r, status, payload) {
-  r.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff'
-  });
-  r.end(JSON.stringify(payload));
+function importarConfigBackup(dadosBrutos) {
+  const dados = vault.mesclarRedacted(dadosBrutos, cfg);
+  cfg = { ...criarConfigLimpa(), ...dados };
+  cfg.ambiente = normalizarAmbiente(cfg.ambiente);
+  cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
+  cfg.fluxos = normalizarFluxos(cfg.fluxos);
+  cfg.perfisCli = normalizarPerfisCli(cfg.perfisCli);
+  sincronizarCidade();
+  persistirConfigDisco();
+  snap();
 }
 
-function lerJsonBody(q, maxBytes = 1024 * 1024) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let total = 0;
-    q.on('data', c => {
-      total += c.length;
-      if (total > maxBytes) { reject(new Error('Payload excede o limite permitido.')); q.destroy(); return; }
-      chunks.push(c);
-    });
-    q.on('end', () => {
-      if (!chunks.length) return resolve({});
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-      catch { reject(new Error('JSON inválido no corpo da requisição.')); }
-    });
-    q.on('error', reject);
-  });
-}
-
-async function tratarApiHttp(q, r, urlObj) {
-  const pathname = urlObj.pathname;
-  const metodo = (q.method || 'GET').toUpperCase();
-
-  if (pathname === '/api/health' && metodo === 'GET') {
-    return responderJson(r, 200, { ok: true });
+const tratarApiHttp = criarHandlerApi({
+  appVersion: APP_VERSION,
+  versao: VERSAO,
+  db,
+  importarConfigBackup,
+  docker: {
+    dataDir: DATA_DIR,
+    raizesBloqueadas: RAIZES_BLOQUEADAS_PROJETO,
+    projetos: PROJETOS,
+    localizarProjeto,
+    obterStatusDocker,
+    listarContainersProjeto,
+    detectarComposeNoProjeto,
+    execDocker,
+    gerarTemplateCompose,
+    persistirConfigDisco,
+    snap
   }
-
-  if (pathname === '/api/db/info' && metodo === 'GET') {
-    return responderJson(r, 200, {
-      ok: true,
-      ...db.obterResumoBanco(),
-      execucoesRecentes: db.listarExecucoesTarefas('', 20)
-    });
-  }
-
-  if (pathname === '/api/updates/check' && metodo === 'GET') {
-    const { status, payload } = await consultarAtualizacoes(APP_VERSION);
-    return responderJson(r, status, payload);
-  }
-
-  if (pathname === '/api/backup/export' && metodo === 'GET') {
-    const configSanitizada = sanitizarSegredosRecursivo(db.carregarConfigCompleta());
-    return responderJson(r, 200, {
-      ok: true,
-      versao: VERSAO,
-      exportedAt: new Date().toISOString(),
-      segredosMascarados: true,
-      config: configSanitizada
-    });
-  }
-
-  if (pathname === '/api/backup/import' && metodo === 'POST') {
-    try {
-      const body = await lerJsonBody(q, 2 * 1024 * 1024);
-      const parsed = backupImportBodySchema.safeParse(body);
-      if (!parsed.success) {
-        return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
-      }
-      const dadosBrutos = 'config' in parsed.data && parsed.data.config ? parsed.data.config : parsed.data;
-      const dados = vault.mesclarRedacted(dadosBrutos, cfg);
-      cfg = { ...criarConfigLimpa(), ...dados };
-      cfg.ambiente = normalizarAmbiente(cfg.ambiente);
-      cfg.confirmacoes = normalizarConfirmacoes(cfg.confirmacoes);
-      cfg.fluxos = normalizarFluxos(cfg.fluxos);
-      cfg.perfisCli = normalizarPerfisCli(cfg.perfisCli);
-      sincronizarCidade();
-      persistirConfigDisco();
-      snap();
-      return responderJson(r, 200, { ok: true, db: db.obterResumoBanco() });
-    } catch (err) {
-      return responderJson(r, 400, { ok: false, erro: err.message });
-    }
-  }
-
-  if (pathname === '/api/docker/status' && metodo === 'GET') {
-    const status = await obterStatusDocker();
-    return responderJson(r, 200, { ok: true, ...status });
-  }
-
-  if (pathname === '/api/docker/containers' && metodo === 'GET') {
-    const parsed = dockerContainersQuerySchema.safeParse({
-      projetoId: urlObj.searchParams.get('projetoId') || ''
-    });
-    if (!parsed.success) {
-      return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
-    }
-    const projetoId = parsed.data.projetoId;
-    const rt = projetoId ? PROJETOS.get(projetoId) : localizarProjeto('');
-    if (!rt) {
-      const status = await obterStatusDocker();
-      return responderJson(r, 200, { ok: true, projetoId: '', temCompose: false, arquivoCompose: '', containers: [], dockerStatus: status });
-    }
-    const info = await listarContainersProjeto(rt);
-    return responderJson(r, 200, { ok: true, ...info });
-  }
-
-  if (pathname === '/api/docker/up' && metodo === 'POST') {
-    try {
-      const body = await lerJsonBody(q);
-      const parsed = dockerProjetoBodySchema.safeParse(body);
-      if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
-      const rt = PROJETOS.get(parsed.data.projetoId);
-      if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-      const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
-      if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
-      const compose = detectarComposeNoProjeto(cwdDk.cwd);
-      if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
-      const status = await obterStatusDocker();
-      if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
-      const res = await execDocker(['compose', 'up', '-d'], cwdDk.cwd, 90000);
-      const info = await listarContainersProjeto(rt);
-      return responderJson(r, res.ok ? 200 : 500, {
-        ok: res.ok,
-        stdout: res.stdout.slice(-4000),
-        stderr: res.stderr.slice(-4000),
-        erro: res.ok ? '' : (res.stderr || 'Falha ao subir containers.').trim().slice(0, 400),
-        ...info
-      });
-    } catch (err) {
-      return responderJson(r, 400, { ok: false, erro: err.message });
-    }
-  }
-
-  if (pathname === '/api/docker/down' && metodo === 'POST') {
-    try {
-      const body = await lerJsonBody(q);
-      const parsed = dockerProjetoBodySchema.safeParse(body);
-      if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
-      const rt = PROJETOS.get(parsed.data.projetoId);
-      if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-      const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
-      if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
-      const compose = detectarComposeNoProjeto(cwdDk.cwd);
-      if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
-      const status = await obterStatusDocker();
-      if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
-      const res = await execDocker(['compose', 'down'], cwdDk.cwd, 60000);
-      const info = await listarContainersProjeto(rt);
-      return responderJson(r, res.ok ? 200 : 500, {
-        ok: res.ok,
-        stdout: res.stdout.slice(-4000),
-        stderr: res.stderr.slice(-4000),
-        erro: res.ok ? '' : (res.stderr || 'Falha ao parar containers.').trim().slice(0, 400),
-        ...info
-      });
-    } catch (err) {
-      return responderJson(r, 400, { ok: false, erro: err.message });
-    }
-  }
-
-  if (pathname === '/api/docker/logs' && metodo === 'GET') {
-    const parsed = dockerLogsQuerySchema.safeParse({
-      projetoId: urlObj.searchParams.get('projetoId') || '',
-      tail: urlObj.searchParams.get('tail') ?? 100,
-      service: urlObj.searchParams.get('service') || ''
-    });
-    if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
-    const { projetoId, tail, service } = parsed.data;
-    const rt = PROJETOS.get(projetoId);
-    if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-    const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
-    if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
-    const compose = detectarComposeNoProjeto(cwdDk.cwd);
-    if (!compose) return responderJson(r, 400, { ok: false, erro: 'Nenhum arquivo docker-compose.yml encontrado na pasta do projeto.' });
-    const status = await obterStatusDocker();
-    if (!status.rodando) return responderJson(r, 503, { ok: false, erro: status.mensagem, dockerStatus: status });
-    const args = ['compose', 'logs', '--no-color', '--tail', String(tail)];
-    if (service) args.push(service);
-    const res = await execDocker(args, cwdDk.cwd, 15000);
-    return responderJson(r, res.ok ? 200 : 500, {
-      ok: res.ok,
-      logs: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim().slice(-16000),
-      erro: res.ok ? '' : (res.stderr || 'Falha ao ler logs.').trim().slice(0, 400)
-    });
-  }
-
-  if (pathname === '/api/docker/gerar-compose' && metodo === 'POST') {
-    try {
-      const body = await lerJsonBody(q);
-      const parsed = dockerGerarComposeBodySchema.safeParse(body);
-      if (!parsed.success) return responderJson(r, 400, { ok: false, erro: formatarErroZod(parsed.error) });
-      const { projetoId, preset, sobrescrever } = parsed.data;
-      const rt = PROJETOS.get(projetoId);
-      if (!rt || !rt.pastaValida) return responderJson(r, 404, { ok: false, erro: 'Projeto não encontrado ou pasta inválida.' });
-      const cwdDk = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
-      if (!cwdDk.ok || !cwdDk.cwd) return responderJson(r, 403, { ok: false, erro: cwdDk.erro });
-      const existente = detectarComposeNoProjeto(cwdDk.cwd);
-      if (existente && !sobrescrever) {
-        return responderJson(r, 409, { ok: false, erro: `Já existe ${existente.arquivo} na pasta do projeto.` });
-      }
-      const conteudo = gerarTemplateCompose(preset, rt.nome);
-      const guardDest = resolverCaminhoSeguro('docker-compose.yml', cwdDk.cwd, { blockedRoots: RAIZES_BLOQUEADAS_PROJETO });
-      if (!guardDest.ok || !guardDest.realPath) return responderJson(r, 400, { ok: false, erro: guardDest.erro || 'Caminho de destino inválido.' });
-      const destino = guardDest.realPath;
-      fs.writeFileSync(destino, conteudo, 'utf8');
-      persistirConfigDisco();
-      snap();
-      return responderJson(r, 200, {
-        ok: true,
-        arquivo: 'docker-compose.yml',
-        caminho: destino,
-        preset,
-        conteudo
-      });
-    } catch (err) {
-      return responderJson(r, 400, { ok: false, erro: err.message });
-    }
-  }
-
-  return responderJson(r, 404, { ok: false, erro: 'Endpoint não encontrado.' });
-}
+});
 
 const srv = http.createServer((q, r) => {
   let urlObj;
