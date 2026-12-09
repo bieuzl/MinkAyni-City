@@ -8,7 +8,12 @@ import { WebSocketServer } from 'ws';
 import packageInfo from './package.json' with { type: 'json' };
 import { abrirBancoAyllu } from './db/database.js';
 import { criarExecutorCli, ehExecutavel, execFileSeguro } from './build-ts/src/services/cli-runner.js';
-import { Cancelado, Limite, criarAdaptadoresIa } from './build-ts/src/services/ai-adapters.js';
+import { criarAdaptadoresIa } from './build-ts/src/services/ai-adapters.js';
+import { criarServicoGit } from './build-ts/src/services/git.js';
+import { criarOrquestradorProjetos } from './build-ts/src/services/orchestrator.js';
+import { limparEstadoProjeto } from './build-ts/src/services/project-files.js';
+import { cancelarFilaProjeto } from './build-ts/src/services/project-queue.js';
+import { cancelarExecucoesProjeto, criarRuntimeProjetos } from './build-ts/src/services/project-runtime.js';
 import { criarHandlerApi, responderJson } from './build-ts/src/routes/index.js';
 import {
   gerarTokenSessao,
@@ -1007,33 +1012,8 @@ function buscarSessoesCidade(termo) {
   return res;
 }
 
-const CONTAS = {};
-const PROJETOS = new Map(); // projId -> runtime isolado
-const clients = new Set(), pend = new Map(), instalacoesAtivas = new Map();
-let revSeq = 0, clisDetectadas = [];
-
-function resolverPastaReal(pastaBruta) {
-  const txt = String(pastaBruta || '').trim();
-  if (!txt) return '';
-  const exp = (txt.startsWith('~/') || txt.startsWith('~\\')) ? path.join(HOME_DIR, txt.slice(2))
-    : txt.startsWith('$HOME/') ? path.join(HOME_DIR, txt.slice(6))
-    : /^%USERPROFILE%[\\/]/i.test(txt) ? path.join(HOME_DIR, txt.slice(14))
-    : txt;
-  return path.resolve(DATA_DIR, exp);
-}
-
-function validarPastaExistente(pastaBruta) {
-  const abs = resolverPastaReal(pastaBruta);
-  if (!abs) throw new Error('Informe o caminho de uma pasta local existente no computador.');
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
-    throw new Error(`Pasta não encontrada no disco: ${abs}`);
-  }
-  const guard = validarCwdProjetoSeguro(abs, DATA_DIR);
-  if (!guard.ok) {
-    throw new Error(guard.erro || 'Pasta bloqueada por política de segurança.');
-  }
-  return guard.cwd || abs;
-}
+const clients = new Set(), instalacoesAtivas = new Map();
+let clisDetectadas = [];
 
 function contaEstaPronta(c) {
   if (!c || !c.adapter || c.adapter === 'demo') return false;
@@ -1055,203 +1035,26 @@ function algumaIaConectada() {
   return Object.values(CONTAS).some(contaEstaPronta);
 }
 
-function normalizarSalaNoProjeto(a, salasMap) {
-  if (a.papel === 'lider') return 'presidencia';
-  if (a.sala === 'presidencia' || !salasMap[a.sala]) {
-    if (a.papel === 'engenheiro-de-prompt' && salasMap.prompt) return 'prompt';
-    if (a.papel === 'engenheiro-de-prompt' && salasMap.frontend) return 'frontend';
-    if (a.papel === 'revisor' && salasMap.qa) return 'qa';
-    return 'core';
-  }
-  return a.sala;
-}
-
-function carregarEstadoProjeto(rt) {
-  rt.estado = { objetivo: '', feitos: [], ultimo: '' };
-  if (!fs.existsSync(rt.ARQ_ESTADO)) return;
-  const txt = fs.readFileSync(rt.ARQ_ESTADO, 'utf8');
-  rt.estado.objetivo = txt.match(/^Objetivo:\s*(.*)$/m)?.[1] ?? '';
-  rt.estado.ultimo = txt.match(/^Último pedido:\s*(.*)$/m)?.[1] ?? '';
-  const secao = txt.match(/## Feito\n([\s\S]*?)(?:\n## |\nÚltimo pedido:|$)/)?.[1] ?? '';
-  rt.estado.feitos = secao.split('\n').filter(l => l.startsWith('- ') && l !== '- (nada ainda)').map(l => l.slice(2));
-}
-
-function sincronizarCidade() {
-  // 1. Contas globais da cidade (nunca permite git/gh/node como motor de IA)
-  const idsContas = new Set();
-  for (const c of (cfg.contas || [])) {
-    if (!c || !c.adapter || c.adapter === 'demo') continue;
-    if (c.adapter === 'cli' && MOTORES_SISTEMA_BLOQUEADOS.has(String(c.comando || '').trim())) {
-      continue;
-    }
-    idsContas.add(c.id);
-    const ant = CONTAS[c.id];
-    CONTAS[c.id] = { temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0, ...c, tokensUsados: ant ? ant.tokensUsados : 0 };
-  }
-  for (const id of Object.keys(CONTAS)) if (!idsContas.has(id)) delete CONTAS[id];
-
-  // 2. Edifícios / Projetos independentes em cada lote (0..5)
-  const lotesOcupados = new Set();
-  const idsVivos = new Set();
-
-  for (let i = 0; i < cfg.projetos.length; i++) {
-    const pCfg = cfg.projetos[i];
-    const id = String(pCfg.id || `proj-${i}`).replace(/[^a-zA-Z0-9_-]/g, '');
-    pCfg.id = id;
-    let lote = Math.max(0, Math.min(5, Math.floor(Number(pCfg.lote ?? i))));
-    while (lotesOcupados.has(lote) && lote < 6) lote++;
-    if (lotesOcupados.has(lote)) continue;
-    lotesOcupados.add(lote);
-    pCfg.lote = lote;
-
-    const porte = PORTES_VALIDOS.has(pCfg.porte) ? pCfg.porte : 'sede';
-    pCfg.porte = porte;
-    pCfg.nome = String(pCfg.nome || `Projeto ${lote + 1}`).slice(0, 60);
-    pCfg.pasta = String(pCfg.pasta || '').trim();
-
-    const salasArr = gerarSalasPorPorte(porte);
-    pCfg.salas = salasArr;
-    if (!Array.isArray(pCfg.agentes)) pCfg.agentes = [];
-
-    const WD = resolverPastaReal(pCfg.pasta);
-    const pastaValida = Boolean(WD && fs.existsSync(WD) && fs.statSync(WD).isDirectory());
-    const HB = WD ? path.join(WD, '.ayllu') : '';
-    const ARQ_ESTADO = HB ? path.join(HB, 'estado.md') : '';
-    const ARQ_ARTEFATOS = HB ? path.join(HB, 'artefatos') : '';
-    const DIR_WORKTREES = HB ? path.join(HB, 'worktrees') : '';
-    if (pastaValida && ARQ_ARTEFATOS) {
-      try { fs.mkdirSync(ARQ_ARTEFATOS, { recursive: true }); } catch {}
-    }
-
-    let rt = PROJETOS.get(id);
-    const mudouPasta = !rt || rt.WD !== WD;
-    if (!rt) {
-      rt = {
-        id,
-        A: {},
-        SALAS: {},
-        estado: { objetivo: '', feitos: [], ultimo: '' },
-        logs: db.listarMensagensChat(id, pCfg.nome, 80),
-        fila: [],
-        rodando: false,
-        abortAtual: null,
-        revisaoAtiva: null,
-        ultimoDev: null,
-        worktreesCache: []
-      };
-      PROJETOS.set(id, rt);
-    }
-
-    rt.lote = lote;
-    rt.nome = pCfg.nome;
-    rt.cor = pCfg.cor || ['#eab308', '#3b82f6', '#10b981', '#f97316', '#ec4899', '#8b5cf6'][lote % 6];
-    rt.pasta = pCfg.pasta;
-    rt.pastaValida = pastaValida;
-    rt.porte = porte;
-    rt.comandoSetup = String(pCfg.comandoSetup || '').slice(0, 200);
-    rt.comandoPosEntrega = String(pCfg.comandoPosEntrega || '').slice(0, 200);
-    rt.checkpointGit = Boolean(pCfg.checkpointGit ?? cfg.checkpointGit);
-    rt.WD = WD;
-    rt.HB = HB;
-    rt.ARQ_ESTADO = ARQ_ESTADO;
-    rt.ARQ_ARTEFATOS = ARQ_ARTEFATOS;
-    rt.DIR_WORKTREES = DIR_WORKTREES;
-
-    rt.SALAS = {};
-    for (const s of salasArr) rt.SALAS[s.id] = s;
-
-    const idsAgVivos = new Set();
-    let jaLider = false;
-    for (const a of pCfg.agentes) {
-      if (!String(a.id).startsWith(id + '_')) a.id = `${id}_${a.id}`;
-      if (a.papel === 'lider') {
-        if (jaLider) a.papel = 'codador';
-        else jaLider = true;
-      }
-      a.sala = normalizarSalaNoProjeto(a, rt.SALAS);
-      idsAgVivos.add(a.id);
-      const ant = rt.A[a.id];
-      rt.A[a.id] = {
-        usados: ant ? ant.usados : 0,
-        estado: ant ? ant.estado : 'ocioso',
-        acordaEm: ant ? ant.acordaEm : null,
-        ctrl: ant ? ant.ctrl : null,
-        mudancaEm: ant ? ant.mudancaEm : Date.now(),
-        duracaoUltimaMs: ant ? ant.duracaoUltimaMs : 0,
-        statusTipo: ant ? ant.statusTipo : 'idle',
-        statusTexto: ant ? ant.statusTexto : 'Aguardando instruções',
-        ultimaEntrega: ant ? ant.ultimaEntrega : '',
-        ...a,
-        projetoId: id,
-        sala: normalizarSalaNoProjeto(a, rt.SALAS)
-      };
-    }
-    for (const aid of Object.keys(rt.A)) {
-      if (!idsAgVivos.has(aid)) {
-        rt.A[aid].ctrl?.abort();
-        delete rt.A[aid];
-      }
-    }
-
-    if (mudouPasta) carregarEstadoProjeto(rt);
-    idsVivos.add(id);
-  }
-
-  for (const [id, rt] of PROJETOS.entries()) {
-    if (!idsVivos.has(id)) {
-      rt.abortAtual?.abort(new Cancelado());
-      Object.values(rt.A).forEach(a => a.ctrl?.abort());
-      PROJETOS.delete(id);
-    }
-  }
-}
-
-function persistirConfigDisco() {
-  for (const pCfg of cfg.projetos) {
-    const rt = PROJETOS.get(pCfg.id);
-    if (!rt) continue;
-    pCfg.agentes = Object.values(rt.A).map(a => ({
-      id: a.id,
-      nome: a.nome,
-      papel: a.papel,
-      especializacao: a.especializacao || '',
-      sala: a.sala,
-      conta: a.conta,
-      adapter: a.adapter || '',
-      modelo: a.modelo || '',
-      limite: a.limite || 0,
-      resetMin: a.resetMin ?? 5,
-      modoLimite: a.modoLimite === 'personalizado' ? 'personalizado' : 'herdar',
-      descansoAutoRateLimit: a.descansoAutoRateLimit !== false,
-      promptSistema: a.promptSistema || '',
-      skills: Array.isArray(a.skills) ? [...a.skills] : [],
-      visual: a.visual
-    }));
-  }
-  cfg.skills = skillsLista();
-  cfg.mcps = mcpsLista();
-  cfg.contas = Object.values(CONTAS).map(({ tokensUsados, ...c }) => c);
-  cfg.estatisticas = {
-    tarefasConcluidas: estatisticas.tarefasConcluidas,
-    tempoTotalMs: estatisticas.tempoTotalMs,
-    tokensTotais: estatisticas.tokensTotais,
-    passagensBastao: estatisticas.passagensBastao
-  };
-  db.salvarConfigCompleta(cfg);
-  // Exportar .ayllu/mcps.json em cada edifício para motores CLI compatíveis
-  for (const rt of PROJETOS.values()) {
-    try {
-      const ativos = cfg.mcps.filter(m => m.ativo && (m.escopo === 'global' || m.escopo === rt.id));
-      const mcpServers = {};
-      for (const m of ativos) {
-        mcpServers[m.id] = m.transporte === 'http'
-          ? { url: m.url, env: m.env }
-          : { command: m.comando, args: m.args, env: m.env };
-      }
-      fs.writeFileSync(path.join(rt.HB, 'mcps.json'), JSON.stringify({ mcpServers }, null, 2));
-    } catch {}
-  }
-}
+const {
+  PROJETOS,
+  CONTAS,
+  sincronizarCidade,
+  persistirConfigDisco,
+  localizarProjeto,
+  localizarAgenteGlobal,
+  validarPastaExistente
+} = criarRuntimeProjetos({
+  obterConfig: () => cfg,
+  db,
+  estatisticas,
+  skillsLista,
+  mcpsLista,
+  gerarSalasPorPorte,
+  portesValidos: PORTES_VALIDOS,
+  motoresBloqueados: MOTORES_SISTEMA_BLOQUEADOS,
+  homeDir: HOME_DIR,
+  dataDir: DATA_DIR
+});
 
 sincronizarCidade();
 persistirConfigDisco();
@@ -1271,6 +1074,10 @@ const {
   contarFilhos,
   executarCliTexto: sh
 } = executorCli;
+
+const git = criarServicoGit(sh);
+const { atualizarGitInfoProjeto, iniciarGitProjeto, reverterCheckpoint } = git;
+const atualizarGitInfoCidade = () => git.atualizarGitInfoCidade(PROJETOS.values());
 
 async function escanearClisSistema() {
   const mapa = perfis();
@@ -1356,115 +1163,11 @@ clisDetectadas = CATALOGO_CLIS.map(item => {
   };
 });
 
-function listarArquivosDir(baseDir, dir = baseDir, lista = []) {
-  if (!fs.existsSync(dir)) return lista;
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (ent.name === '.git' || ent.name === '.ayllu' || ent.name === 'node_modules') continue;
-    const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) listarArquivosDir(baseDir, full, lista);
-    else lista.push(path.relative(baseDir, full));
-    if (lista.length >= 80) break;
-  }
-  return lista;
-}
-
-function listarInstrucoesProjeto(rt) {
-  return ['AGENTS.md', 'CLAUDE.md', '.ayllu/estado.md'].map(arquivo => {
-    const full = path.join(rt.WD, arquivo);
-    try {
-      if (fs.existsSync(full) && fs.statSync(full).isFile()) return { arquivo, existe: true, bytes: fs.statSync(full).size };
-    } catch {}
-    return { arquivo, existe: false, bytes: 0 };
-  });
-}
-
-function listarArtefatosProjeto(rt) {
-  if (!fs.existsSync(rt.ARQ_ARTEFATOS)) return [];
-  try {
-    return fs.readdirSync(rt.ARQ_ARTEFATOS, { withFileTypes: true })
-      .filter(e => e.isFile() && !e.name.startsWith('.'))
-      .map(e => {
-        const st = fs.statSync(path.join(rt.ARQ_ARTEFATOS, e.name));
-        return { nome: e.name, bytes: st.size, criadoEm: new Date(st.mtimeMs).toISOString(), _m: st.mtimeMs };
-      })
-      .sort((a, b) => b._m - a._m)
-      .slice(0, 20)
-      .map(({ _m, ...r }) => r);
-  } catch { return []; }
-}
-
 // ============================================================================
 // TELEMETRIA & SNAPSHOT GLOBAL DA CIDADE
 // ============================================================================
 
 const send = o => clients.forEach(c => c.readyState === 1 && c.send(JSON.stringify(o)));
-const limiteEfetivo = a => (a.modoLimite === 'personalizado' ? Number(a.limite || 0) : Number(orq().tetoTokensPadrao || 0));
-const cooldownEfetivoMin = a => (a.modoLimite === 'personalizado' ? Math.max(1, Number(a.resetMin ?? 5)) : Math.max(1, Number(orq().cooldownMinPadrao ?? 5)));
-const autoRateLimitEfetivo = a => (a.modoLimite === 'personalizado' ? a.descansoAutoRateLimit !== false : orq().descansoAutoRateLimit !== false);
-const energia = a => {
-  const lim = limiteEfetivo(a);
-  return lim > 0 ? Math.max(0, Math.round(100 - (a.usados / lim) * 100)) : 100;
-};
-
-const pubAgente = a => ({
-  id: a.id,
-  projetoId: a.projetoId,
-  nome: a.nome,
-  papel: a.papel,
-  especializacao: a.especializacao || '',
-  sala: a.sala,
-  conta: a.conta,
-  adapterProprio: a.adapter || '',
-  modeloProprio: a.modelo || '',
-  promptSistema: a.promptSistema || '',
-  skills: Array.isArray(a.skills) ? [...a.skills] : [],
-  estado: a.estado,
-  energia: energia(a),
-  usados: a.usados,
-  limite: a.limite || 0,
-  limiteEfetivo: limiteEfetivo(a),
-  resetMin: a.resetMin ?? 5,
-  modoLimite: a.modoLimite === 'personalizado' ? 'personalizado' : 'herdar',
-  descansoAutoRateLimit: a.descansoAutoRateLimit !== false,
-  acordaEm: a.acordaEm,
-  visual: a.visual,
-  mudancaEm: a.mudancaEm,
-  duracaoUltimaMs: a.duracaoUltimaMs,
-  statusTipo: a.statusTipo,
-  statusTexto: a.statusTexto,
-  ultimaEntrega: a.ultimaEntrega
-});
-
-function serializarProjeto(rt) {
-  const agentes = Object.values(rt.A).map(pubAgente);
-  return {
-    id: rt.id,
-    lote: rt.lote,
-    nome: rt.nome,
-    cor: rt.cor,
-    pasta: rt.pasta,
-    porte: rt.porte,
-    comandoSetup: rt.comandoSetup || '',
-    comandoPosEntrega: rt.comandoPosEntrega || '',
-    checkpointGit: rt.checkpointGit,
-    gitInicializado: fs.existsSync(path.join(rt.WD, '.git')),
-    gitInfo: rt.gitInfo || { inicializado: fs.existsSync(path.join(rt.WD, '.git')), branch: '', alterados: [], commits: [] },
-    worktrees: rt.worktreesCache || [],
-    instrucoesDetectadas: listarInstrucoesProjeto(rt),
-    artefatosRecentes: listarArtefatosProjeto(rt),
-    arquivos: listarArquivosDir(rt.WD),
-    salas: Object.values(rt.SALAS),
-    agentes,
-    logs: rt.logs.slice(-60),
-    precisamDeVoce: rt.revisaoAtiva ? 1 : 0,
-    revisaoAtiva: rt.revisaoAtiva,
-    filaTamanho: rt.fila.length,
-    trabalhandoQtd: agentes.filter(a => a.estado === 'trabalhando').length,
-    dormindoQtd: agentes.filter(a => a.estado === 'dormindo').length,
-    estadoProjeto: rt.estado
-  };
-}
-
 const snap = () => {
   const projs = [...PROJETOS.values()].sort((a, b) => a.lote - b.lote).map(serializarProjeto);
   const primeiro = projs[0] || {};
@@ -1517,144 +1220,6 @@ const snap = () => {
   });
 };
 
-function registrarAtividade(rt, msg, agId, tipo = 'info') {
-  const ag = rt.A[agId];
-  const salaNome = ag ? (rt.SALAS[ag.sala]?.nome || ag.sala) : rt.nome;
-  const item = {
-    projetoId: rt.id,
-    projetoNome: rt.nome,
-    h: new Date().toLocaleTimeString('pt-BR'),
-    ts: Date.now(),
-    id: agId || 'sistema',
-    nome: ag ? ag.nome : (agId === 'voce' ? 'Você' : 'Sistema'),
-    conta: ag ? ag.conta : '',
-    salaNome,
-    tipo,
-    msg
-  };
-  rt.logs.push(item);
-  if (rt.logs.length > 180) rt.logs.shift();
-  db.registrarMensagemChat({
-    projectId: rt.id,
-    autor: item.nome,
-    sala: item.salaNome,
-    tipo: item.tipo,
-    mensagem: item.msg,
-    hora: item.h
-  });
-  send({ t: 'log', ...item });
-}
-
-function definirEstado(a, novoEstado, statusTipo, statusTexto) {
-  if (a.estado !== novoEstado) a.mudancaEm = Date.now();
-  a.estado = novoEstado;
-  if (statusTipo) a.statusTipo = statusTipo;
-  if (statusTexto) a.statusTexto = statusTexto;
-}
-
-function dorme(rt, a, motivo = 'recolheu-se ao Dormitório para cooldown', cooldownOverrideMin = null) {
-  if (a.estado === 'dormindo') return;
-  const lim = limiteEfetivo(a);
-  if (lim > 0) a.usados = Math.max(a.usados, lim);
-  const mins = cooldownOverrideMin ? Math.max(1, Number(cooldownOverrideMin)) : cooldownEfetivoMin(a);
-  a.acordaEm = Date.now() + mins * 60000;
-  definirEstado(a, 'dormindo', 'sleep', `Cooldown no Dormitório (${mins} min)`);
-  registrarAtividade(rt, `${a.nome} ${motivo}`, a.id, 'sleep');
-  snap();
-}
-
-function acorda(rt, a, manual = false) {
-  a.usados = 0;
-  a.acordaEm = null;
-  definirEstado(a, 'ocioso', 'idle', 'Aguardando instruções');
-  if (manual) registrarAtividade(rt, `${a.nome} foi acordado manualmente`, a.id, 'ok');
-  snap();
-}
-
-const nivel = (rt, a) => {
-  if (a.estado === 'dormindo' || a.estado === 'trabalhando') return;
-  const e = energia(a);
-  const lim = limiteEfetivo(a);
-  if (lim > 0 && e <= 0) { dorme(rt, a, `atingiu o teto de segurança (${lim.toLocaleString('pt-BR')} tok) e recolheu-se ao Dormitório`); return; }
-  const limEx = Number(orq().limiarExausto ?? 20);
-  const limCa = Number(orq().limiarCansado ?? 50);
-  const novo = e <= limEx ? 'exausto' : e <= limCa ? 'cansado' : 'ocioso';
-  if (a.estado !== novo) a.mudancaEm = Date.now();
-  a.estado = novo;
-  if (novo === 'cansado' && a.statusTipo !== 'ok') {
-    a.statusTipo = 'warn';
-    a.statusTexto = `Pausa para café na Copa (${e}%)`;
-  } else if (novo === 'exausto') {
-    a.statusTipo = 'warn';
-    a.statusTexto = `Exausto (${e}%) · prestes a dormir`;
-  }
-};
-
-const cicloTimer = setInterval(() => {
-  for (const rt of PROJETOS.values()) {
-    for (const a of Object.values(rt.A)) {
-      if (a.estado === 'dormindo' && a.acordaEm && Date.now() >= a.acordaEm) acorda(rt, a, false);
-    }
-    const minLimp = Number(amb().limpezaAutoMin || 0);
-    if (minLimp > 0 && rt.logs.length > 10) {
-      const corte = Date.now() - minLimp * 60000;
-      rt.logs = rt.logs.filter(l => l.ts >= corte);
-    }
-  }
-}, 1000);
-cicloTimer.unref?.();
-
-// ============================================================================
-// CONFIGURAÇÃO EFETIVA DOS MOTORES DE IA
-// ============================================================================
-
-const cfgEfetiva = a => {
-  const c = CONTAS[a.conta] || Object.values(CONTAS)[0] || {};
-  const partes = [];
-  if (a.promptSistema) partes.push(a.promptSistema.trim());
-  const todasSkills = skillsLista();
-  const globais = todasSkills.filter(s => s.ativa && s.global);
-  const idsGlobais = new Set(globais.map(s => s.id));
-  const idsAg = Array.isArray(a.skills) ? a.skills : [];
-  const especificas = todasSkills.filter(s => s.ativa && idsAg.includes(s.id) && !idsGlobais.has(s.id));
-
-  if (globais.length) {
-    partes.push('### Skills Globais Ativas\n' + globais.map(s => `- **${s.titulo}**:\n${s.conteudo}`).join('\n\n'));
-  }
-  if (especificas.length) {
-    partes.push('### Skills Específicas do Agente\n' + especificas.map(s => `- **${s.titulo}**:\n${s.conteudo}`).join('\n\n'));
-  }
-  const mcpsAtivos = mcpsLista().filter(m => m.ativo && (m.escopo === 'global' || m.escopo === a.projetoId));
-  if (mcpsAtivos.length) {
-    partes.push('### Servidores MCP Disponíveis\n' + mcpsAtivos.map(m => `- **${m.nome}** (${m.transporte}${m.descricao ? ' — ' + m.descricao : ''})`).join('\n'));
-  }
-  if (flux().injetarSkillsSetor !== false && DIRETRIZES_SETOR[a.sala]) {
-    partes.push(DIRETRIZES_SETOR[a.sala]);
-  }
-  const promptSis = partes.join('\n\n');
-  const adEf = a.adapter || c.adapter || '';
-  const urlPadrao = adEf === 'gemini'
-    ? 'https://generativelanguage.googleapis.com/v1beta'
-    : (adEf === 'anthropic'
-      ? 'https://api.anthropic.com/v1'
-      : (adEf === 'openai' ? 'https://api.openai.com/v1' : 'http://localhost:11434'));
-  return {
-    contaId: c.id || a.conta || '',
-    cliId: c.cliId || '',
-    adapter: adEf,
-    modelo: a.modelo || c.modelo || '',
-    chaveEnv: a.chaveEnv || c.chaveEnv || (adEf === 'anthropic' ? 'ANTHROPIC_API_KEY' : (adEf === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY')),
-    apiKey: String(a.apiKey || c.apiKey || '').trim(),
-    url: a.url || c.url || urlPadrao,
-    comando: a.comando || c.comando || '',
-    args: a.args || c.args || [],
-    temperatura: a.temperatura ?? c.temperatura ?? 0.3,
-    maxTokens: a.maxTokens ?? c.maxTokens ?? 8192,
-    promptSistema: promptSis,
-    mcpsAtivos
-  };
-};
-
 const ad = criarAdaptadoresIa({
   executorCli,
   perfis: AGENT_PROFILES,
@@ -1664,392 +1229,41 @@ const ad = criarAdaptadoresIa({
   verificarComandoDestrutivo
 });
 
-// ============================================================================
-// EXECUÇÃO PARALELA POR PRÉDIO / PROJETO
-// ============================================================================
+const {
+  serializarProjeto,
+  registrarAtividade,
+  definirEstado,
+  acorda,
+  descansarAgente,
+  ciclarProjetos,
+  enfileirarPedidoProjeto,
+  resolverRevisao
+} = criarOrquestradorProjetos({
+  PROJETOS,
+  CONTAS,
+  obterConfig: () => cfg,
+  orq,
+  flux,
+  seg,
+  estatisticas,
+  skillsLista,
+  mcpsLista,
+  DIRETRIZES_SETOR,
+  ad,
+  git,
+  sh,
+  analisarComando,
+  aprovacoesCmd,
+  dataDir: DATA_DIR,
+  blockedRoots: RAIZES_BLOQUEADAS_PROJETO,
+  persistirConfigDisco,
+  db,
+  send,
+  snap
+});
 
-async function atualizarGitInfoProjeto(rt) {
-  const init = fs.existsSync(path.join(rt.WD, '.git'));
-  if (!init) {
-    rt.gitInfo = { inicializado: false, branch: '', alterados: [], commits: [] };
-    return rt.gitInfo;
-  }
-  const branch = (await sh(rt.WD, 'git', ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() || 'main';
-  const stRaw = await sh(rt.WD, 'git', ['status', '--short']);
-  const alterados = stRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 30);
-  const logRaw = await sh(rt.WD, 'git', ['log', '-n', '8', '--pretty=format:%h|%s|%cr']);
-  const commits = logRaw.split(/\r?\n/).filter(Boolean).map(l => {
-    const [hash, msg, tempo] = l.split('|');
-    return { hash: hash || '', msg: msg || '', tempo: tempo || '' };
-  });
-  rt.gitInfo = { inicializado: true, branch, alterados, commits };
-  return rt.gitInfo;
-}
-
-async function atualizarGitInfoCidade() {
-  await Promise.all([...PROJETOS.values()].map(rt => atualizarGitInfoProjeto(rt)));
-}
-
-async function rodaNoProjeto(rt, a, p, descCurta, parentSig) {
-  const limEf = limiteEfetivo(a);
-  if (limEf > 0 && energia(a) <= 0) {
-    dorme(rt, a, `atingiu o teto de segurança (${limEf.toLocaleString('pt-BR')} tok) e recolheu-se ao Dormitório`);
-    throw new Limite();
-  }
-  const contaObj = CONTAS[a.conta];
-  if (contaObj?.orcamentoTokens > 0 && contaObj.tokensUsados >= contaObj.orcamentoTokens) {
-    dorme(rt, a, `pausou pois o orçamento da ${contaObj.nome} esgotou`);
-    throw new Limite();
-  }
-
-  const ctrl = new AbortController();
-  const propaga = () => ctrl.abort(parentSig.reason ?? new Cancelado());
-  if (parentSig?.aborted) throw (parentSig.reason ?? new Cancelado());
-  parentSig?.addEventListener('abort', propaga, { once: true });
-
-  const timeoutMs = Math.max(15, Number(orq().timeoutExecucaoSeg || 180)) * 1000;
-  const timer = setTimeout(() => ctrl.abort(new Error(`Timeout (${orq().timeoutExecucaoSeg || 180}s)`)), timeoutMs);
-
-  a.ctrl = ctrl;
-  const inicio = Date.now();
-  const ef = cfgEfetiva(a);
-  definirEstado(a, 'trabalhando', 'work', descCurta);
-  registrarAtividade(rt, descCurta, a.id, 'work');
-  snap();
-  try {
-    const fn = ad[ef.adapter];
-    if (!fn) throw new Error('Nenhuma IA real configurada para esta conta. Conecte um motor em Motores IA.');
-    const r = await fn(p, ctrl.signal, ef, rt.WD);
-    a.usados += r.tokens;
-    if (contaObj) contaObj.tokensUsados += r.tokens;
-    const durMs = Date.now() - inicio;
-    const seg = Math.max(1, Math.round(durMs / 1000));
-    a.duracaoUltimaMs = durMs;
-    estatisticas.tarefasConcluidas += 1;
-    estatisticas.tempoTotalMs += durMs;
-    estatisticas.tokensTotais += r.tokens;
-    a.ultimaEntrega = r.texto.slice(0, 1600);
-    a.statusTipo = 'ok';
-    a.statusTexto = `Concluiu em ${seg}s`;
-    registrarAtividade(rt, `Concluiu em ${seg}s`, a.id, 'ok');
-    return r.texto;
-  } catch (e) {
-    const motivo = ctrl.signal.aborted ? (ctrl.signal.reason ?? new Cancelado()) : e;
-    if (motivo instanceof Limite) {
-      if (autoRateLimitEfetivo(a)) {
-        dorme(rt, a, 'entrou em cooldown automático por rate limit / cota (429)', motivo.retryAfterMin);
-      } else {
-        registrarAtividade(rt, `${a.nome} recebeu rate limit (429) — sinalizando troca de bastão`, a.id, 'warn');
-      }
-    }
-    else if (motivo instanceof Cancelado) { a.statusTipo = 'idle'; a.statusTexto = 'Interrompido · aguardando instruções'; }
-    else { a.statusTipo = 'warn'; a.statusTexto = 'Erro: ' + motivo.message.slice(0, 60); }
-    throw motivo;
-  } finally {
-    clearTimeout(timer);
-    parentSig?.removeEventListener('abort', propaga);
-    a.ctrl = null;
-    if (a.estado === 'trabalhando') {
-      a.estado = 'ocioso';
-      a.mudancaEm = Date.now();
-      nivel(rt, a);
-      if (a.estado !== 'dormindo') snap();
-    }
-  }
-}
-
-const INSTRUCAO_ARQ = '\n\nPara criar ou editar arquivos no projeto, inclua o conteúdo completo em blocos neste formato:\n```arquivo:caminho/relativo.ext\nconteúdo\n```';
-
-function salvarArquivosProjeto(rt, texto) {
-  if (cfg.permitirEscritaApi === false) return [];
-  const salvos = [];
-  for (const [, bruto, conteudo] of texto.matchAll(/```(?:arquivo|file):([^\r\n`]+)\r?\n([\s\S]*?)```/gi)) {
-    const rel = bruto.trim().replace(/^[/\\]+/, '');
-    if (!rel) continue;
-    const guard = resolverCaminhoSeguro(rel, rt.WD, { blockedRoots: RAIZES_BLOQUEADAS_PROJETO });
-    if (!guard.ok || !guard.realPath || !guard.relPath) continue;
-    const raiz = guard.relPath.split(path.sep)[0];
-    if (raiz === '.git' || raiz === '.ayllu') continue;
-    fs.mkdirSync(path.dirname(guard.realPath), { recursive: true });
-    fs.writeFileSync(guard.realPath, conteudo);
-    salvos.push(guard.relPath);
-  }
-  return salvos;
-}
-
-function mdProjeto(rt) {
-  const arqs = listarArquivosDir(rt.WD);
-  return `# Projeto: ${rt.nome}\nObjetivo: ${rt.estado.objetivo}\n## Feito\n${rt.estado.feitos.map(x => '- ' + x).join('\n') || '- (nada ainda)'}\n## Arquivos atuais\n${arqs.map(x => '- ' + x).join('\n') || '- (pasta vazia)'}\nÚltimo pedido: ${rt.estado.ultimo}`;
-}
-
-function lerContextoProjeto(rt) {
-  let ctxExtra = '';
-  if (flux().injetarAgentesMd !== false) {
-    for (const nomeArq of ['AGENTS.md', 'CLAUDE.md']) {
-      const f = path.join(rt.WD, nomeArq);
-      if (fs.existsSync(f)) {
-        try { ctxExtra += `\n## Regras de ${nomeArq}\n${fs.readFileSync(f, 'utf8').slice(0, 8000)}\n`; } catch {}
-      }
-    }
-  }
-  if (orq().incluirArquivosContexto !== false) {
-    const maxBytes = Math.max(2, Number(orq().limiteContextoKb || 24)) * 1024;
-    let acum = '', usado = 0;
-    for (const rel of listarArquivosDir(rt.WD)) {
-      const full = path.join(rt.WD, rel);
-      try {
-        const st = fs.statSync(full);
-        if (st.size > 32768) continue;
-        const txt = fs.readFileSync(full, 'utf8');
-        if (txt.includes('\0')) continue;
-        const b = `\n### ${rel}\n\`\`\`\n${txt}\n\`\`\`\n`;
-        if (usado + b.length > maxBytes) break;
-        acum += b; usado += b.length;
-      } catch {}
-    }
-    if (acum) ctxExtra += `\n## Arquivos existentes\n${acum}`;
-  }
-  return ctxExtra;
-}
-
-function sugerirSalaProjeto(rt, texto, salaAlvo) {
-  if (salaAlvo && salaAlvo !== 'auto' && rt.SALAS[salaAlvo]) return salaAlvo;
-  const t = texto.toLowerCase();
-  for (const r of (orq().regrasRoteamento || [])) {
-    if (!r.palavras || !rt.SALAS[r.sala]) continue;
-    try { if (new RegExp(r.palavras, 'i').test(t)) return r.sala; } catch {}
-  }
-  return 'core';
-}
-
-async function codarNoProjeto(rt, p, de, textoOriginal, opcoes, sig) {
-  const salaPref = sugerirSalaProjeto(rt, textoOriginal, opcoes.salaAlvo);
-  const limEx = Number(orq().limiarExausto ?? 20);
-  for (;;) {
-    const disponiveis = Object.values(rt.A).filter(x => x.papel === 'codador' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
-    if (!disponiveis.length) throw new Error(`Todos os codadores de ${rt.nome} estão dormindo`);
-
-    let candidatos = opcoes.agenteAlvo ? disponiveis.filter(x => x.id === opcoes.agenteAlvo) : [];
-    if (!candidatos.length) candidatos = disponiveis.filter(x => x.sala === salaPref);
-    if (!candidatos.length) {
-      if (orq().fallbackEntreSalas === false) throw new Error(`Setor ${salaPref} sem agentes acordados`);
-      candidatos = disponiveis;
-    }
-
-    const a = candidatos.find(x => energia(x) > limEx) || candidatos[0];
-    send({ t: 'passagem', projetoId: rt.id, de, para: a.id });
-    let txt = p + lerContextoProjeto(rt);
-    if (rt.ultimoDev && rt.ultimoDev !== a) {
-      const partes = [];
-      if (orq().incluirEstadoBriefing !== false) partes.push(mdProjeto(rt));
-      if (orq().incluirGitBriefing !== false && fs.existsSync(path.join(rt.WD, '.git'))) {
-        const qtd = Math.max(1, Math.min(25, Number(orq().commitsBriefing || 5)));
-        partes.push('## Git recente\n' + (await sh(rt.WD, 'git', ['diff', 'HEAD', '--stat'])) + (await sh(rt.WD, 'git', ['log', `-${qtd}`, '--oneline'])));
-      }
-      estatisticas.passagensBastao += 1;
-      registrarAtividade(rt, `Bastão repassado: ${rt.ultimoDev.nome} → ${a.nome}`, a.id, 'warn');
-      send({ t: 'passagem', projetoId: rt.id, de: rt.ultimoDev.id, para: a.id, bastao: true });
-      if (partes.length) txt = partes.join('\n\n') + '\n\nTarefa:\n' + txt;
-    }
-    const ef = cfgEfetiva(a);
-    if (cfg.permitirEscritaApi !== false && ['gemini', 'openai', 'ollama'].includes(ef.adapter)) txt += INSTRUCAO_ARQ;
-    rt.ultimoDev = a;
-    try {
-      return { a, ef, texto: await rodaNoProjeto(rt, a, txt, `Trabalhando em: ${textoOriginal.slice(0, 48)}`, sig) };
-    } catch (e) {
-      if (!(e instanceof Limite)) throw e;
-    }
-  }
-}
-
-async function executarPedidoProjeto(rt, item, sig) {
-  const { texto, modo, salaAlvo, agenteAlvo } = item;
-  const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const iniciadoEm = Date.now();
-  const objAnt = rt.estado.objetivo, ultAnt = rt.estado.ultimo;
-  if (!rt.estado.objetivo) rt.estado.objetivo = texto;
-  rt.estado.ultimo = texto;
-  registrarAtividade(rt, `Pedido recebido: ${texto}`, 'voce', 'info');
-  db.registrarExecucaoTarefa({ id: runId, projectId: rt.id, prompt: texto, status: 'running', createdAt: iniciadoEm });
-
-  const lider = Object.values(rt.A).find(x => x.papel === 'lider');
-  if (lider) {
-    lider.statusTipo = 'work';
-    lider.statusTexto = `Coordenando: ${texto.slice(0, 38)}`;
-    snap();
-  }
-
-  let prompt = texto, autorPrompt = lider ? lider.id : 'lider';
-  if (orq().usarPrompter !== false) {
-    const prompters = Object.values(rt.A).filter(x => x.papel === 'engenheiro-de-prompt' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
-    for (const pe of prompters) {
-      send({ t: 'passagem', projetoId: rt.id, de: autorPrompt, para: pe.id });
-      try {
-        prompt = await rodaNoProjeto(rt, pe, `${mdProjeto(rt)}\n\nPedido: ${texto}`, `Refinando escopo: ${texto.slice(0, 38)}`, sig);
-        autorPrompt = pe.id;
-        break;
-      } catch (e) {
-        if (e instanceof Cancelado) {
-          if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; }
-          rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
-          throw e;
-        }
-        registrarAtividade(rt, `${pe.nome} indisponível; acionando alternativa`, pe.id, 'warn');
-      }
-    }
-  }
-
-  if (modo === 'revisar') {
-    const id = ++revSeq;
-    rt.revisaoAtiva = { id, projetoId: rt.id, projetoNome: rt.nome, prompt, pedidoOriginal: texto };
-    if (lider) { lider.statusTipo = 'warn'; lider.statusTexto = 'Aguardando sua aprovação executiva'; }
-    snap();
-    send({ t: 'revisar', ...rt.revisaoAtiva });
-    prompt = await new Promise(ok => pend.set(id, ok));
-    rt.revisaoAtiva = null;
-    snap();
-    if (prompt === null) {
-      rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
-      if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
-      db.registrarExecucaoTarefa({ id: runId, projectId: rt.id, prompt: texto, status: 'discarded', duracaoMs: Date.now() - iniciadoEm, createdAt: iniciadoEm, finishedAt: Date.now() });
-      if (!sig.aborted) registrarAtividade(rt, 'Prompt descartado pelo usuário', 'voce', 'warn');
-      return;
-    }
-  }
-
-  try {
-    const r = await codarNoProjeto(rt, prompt, autorPrompt, texto, { salaAlvo, agenteAlvo }, sig);
-    const salvos = ['gemini', 'openai', 'ollama'].includes(r.ef.adapter) ? salvarArquivosProjeto(rt, r.texto) : [];
-    let portadorFinal = r.a.id;
-    let nomeArtSalvo = '';
-
-    if (flux().salvarArtefatosHistorico !== false) {
-      const slug = r.a.nome.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      nomeArtSalvo = `${new Date().toISOString().replace(/[:.]/g, '-')}-${slug}.md`;
-      fs.writeFileSync(path.join(rt.ARQ_ARTEFATOS, nomeArtSalvo), `# Entrega · ${rt.nome}\n- Agente: ${r.a.nome}\n- Pedido: ${texto}\n\n${r.texto}`);
-    }
-
-    const cmdPosEfetivo = String(rt.comandoPosEntrega || flux().comandoPosEntrega || '').trim();
-    if (flux().verificacaoPosEntrega && cmdPosEfetivo) {
-      const cwdVerif = validarCwdProjetoSeguro(rt.WD, DATA_DIR);
-      const analisePos = analisarComando(cmdPosEfetivo);
-      if (!cwdVerif.ok || !cwdVerif.cwd) {
-        registrarAtividade(rt, `Verificação pós-entrega bloqueada: ${cwdVerif.erro}`, 'sistema', 'warn');
-      } else if (analisePos.destrutivo || seg().aprovarComandosTerminal) {
-        const motivoPos = analisePos.destrutivo
-          ? `Comando pós-entrega destrutivo bloqueado (${analisePos.motivo})`
-          : 'Aprovação manual de comandos está ativada nas configurações de Segurança.';
-        const pendApr = aprovacoesCmd.solicitar({
-          comando: cmdPosEfetivo,
-          cwd: cwdVerif.cwd,
-          projetoId: rt.id,
-          sessaoId: 'pos-entrega',
-          origem: 'pos-entrega',
-          motivo: motivoPos
-        });
-        registrarAtividade(rt, `[Segurança] ${motivoPos} Aguardando aprovação manual (${pendApr.approvalId}).`, 'sistema', 'warn');
-        send({
-          t: 'aprovarComandoTerminal',
-          approvalId: pendApr.approvalId,
-          projetoId: rt.id,
-          sessaoId: 'pos-entrega',
-          origem: 'pos-entrega',
-          comando: cmdPosEfetivo,
-          destrutivo: analisePos.destrutivo,
-          motivo: motivoPos,
-          expiresAt: pendApr.expiresAt
-        });
-      } else {
-        const partesCmd = tokenizarComandoSeguro(cmdPosEfetivo);
-        if (partesCmd.length) {
-          const saidaVerif = await sh(cwdVerif.cwd, partesCmd[0], partesCmd.slice(1));
-          registrarAtividade(rt, `Verificação pós-entrega (${partesCmd[0]}): ${(saidaVerif || 'concluída').trim().slice(0, 90)}`, 'sistema', 'info');
-        }
-      }
-    }
-
-    if (orq().usarQA !== false) {
-      const revisor = Object.values(rt.A).find(x => x.papel === 'revisor' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
-      if (revisor) {
-        send({ t: 'passagem', projetoId: rt.id, de: r.a.id, para: revisor.id });
-        try {
-          await rodaNoProjeto(rt, revisor, `Revise brevemente a entrega abaixo para "${texto}":\n\n${r.texto.slice(0, 2200)}`, `Inspecionando entrega de ${r.a.nome}`, sig);
-          portadorFinal = revisor.id;
-        } catch (e) { if (e instanceof Cancelado) throw e; }
-      }
-    }
-
-    if (lider) {
-      send({ t: 'passagem', projetoId: rt.id, de: portadorFinal, para: lider.id });
-      lider.statusTipo = 'ok';
-      lider.statusTexto = `Recebeu entrega de ${r.a.nome}`;
-    }
-    const extra = salvos.length ? ` · Arquivos: ${salvos.join(', ')}` : '';
-    registrarAtividade(rt, `Entregue ao Diretor (${r.a.nome})${extra}: ${r.texto.replace(/\s+/g, ' ').slice(0, 160)}`, r.a.id, 'ok');
-    db.registrarExecucaoTarefa({
-      id: runId,
-      projectId: rt.id,
-      prompt: texto,
-      status: 'completed',
-      agenteId: r.a.id,
-      agenteNome: r.a.nome,
-      duracaoMs: Date.now() - iniciadoEm,
-      tokens: Number(r.tokens || 0),
-      arquivos: salvos,
-      entregaArquivo: nomeArtSalvo,
-      createdAt: iniciadoEm,
-      finishedAt: Date.now()
-    });
-    persistirConfigDisco();
-    rt.estado.feitos.push(texto.slice(0, 80));
-    fs.writeFileSync(rt.ARQ_ESTADO, mdProjeto(rt));
-    if ((rt.checkpointGit || cfg.checkpointGit) && fs.existsSync(path.join(rt.WD, '.git'))) {
-      await sh(rt.WD, 'git', ['add', '-A']);
-      await sh(rt.WD, 'git', ['commit', '-m', (cfg.prefixoCommit || 'ayllu: ') + texto.slice(0, 60)]);
-    }
-    snap();
-  } catch (e) {
-    rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
-    if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
-    db.registrarExecucaoTarefa({
-      id: runId,
-      projectId: rt.id,
-      prompt: texto,
-      status: e instanceof Cancelado ? 'cancelled' : 'failed',
-      duracaoMs: Date.now() - iniciadoEm,
-      createdAt: iniciadoEm,
-      finishedAt: Date.now()
-    });
-    throw e;
-  }
-}
-
-async function processarFilaProjeto(rt) {
-  if (rt.rodando) return;
-  rt.rodando = true;
-  while (rt.fila.length) {
-    const item = rt.fila.shift();
-    snap();
-    rt.abortAtual = new AbortController();
-    try { await executarPedidoProjeto(rt, item, rt.abortAtual.signal); }
-    catch (e) { if (!(e instanceof Cancelado)) registrarAtividade(rt, 'Erro: ' + e.message, 'sistema', 'warn'); }
-    finally { rt.abortAtual = null; }
-  }
-  rt.rodando = false;
-  snap();
-}
-
-function localizarProjeto(projetoId) {
-  if (projetoId && PROJETOS.has(projetoId)) return PROJETOS.get(projetoId);
-  return PROJETOS.values().next().value;
-}
-
-function localizarAgenteGlobal(agId) {
-  for (const rt of PROJETOS.values()) {
-    if (rt.A[agId]) return { rt, ag: rt.A[agId] };
-  }
-  return null;
-}
+const cicloTimer = setInterval(() => ciclarProjetos(amb().limpezaAutoMin), 1000);
+cicloTimer.unref?.();
 
 async function abrirPastaNoApp(wdAlvo, app) {
   const mapaEdit = { vscode: ['code', 'Visual Studio Code'], cursor: ['cursor', 'Cursor'], zed: ['zed', 'Zed'] };
@@ -2469,26 +1683,20 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ t: 'avisoSistema', tipo: 'sem-agentes', mensagem: 'Este projeto ainda não possui agentes. Crie sua equipe em Equipes antes de enviar pedidos.' }));
         return;
       }
-      const texto = String(d.texto).trim().slice(0, 4000);
-      if (rt.rodando) registrarAtividade(rt, `Pedido na fila (${rt.fila.length + 1}): ${texto.slice(0, 60)}`, 'voce', 'info');
-      rt.fila.push({
-        texto,
+      enfileirarPedidoProjeto(rt, {
+        texto: String(d.texto).trim().slice(0, 4000),
         modo: d.modo === 'revisar' ? 'revisar' : 'auto',
         salaAlvo: String(d.salaAlvo || 'auto'),
         agenteAlvo: d.agenteAlvo ? String(d.agenteAlvo) : ''
       });
-      snap();
-      processarFilaProjeto(rt);
     } else if (d.t === 'aprovar') {
-      pend.get(d.id)?.(String(d.prompt ?? '').slice(0, 8000)); pend.delete(d.id);
+      resolverRevisao(d.id, String(d.prompt ?? '').slice(0, 8000));
     } else if (d.t === 'descartar') {
-      pend.get(d.id)?.(null); pend.delete(d.id);
+      resolverRevisao(d.id, null);
     } else if (d.t === 'parar') {
       const alvos = d.todos ? [...PROJETOS.values()] : [localizarProjeto(d.projetoId)].filter(Boolean);
       for (const rt of alvos) {
-        rt.fila.length = 0;
-        rt.abortAtual?.abort(new Cancelado());
-        if (rt.revisaoAtiva) { pend.get(rt.revisaoAtiva.id)?.(null); pend.delete(rt.revisaoAtiva.id); rt.revisaoAtiva = null; }
+        cancelarFilaProjeto(rt);
         registrarAtividade(rt, 'Execução interrompida pelo usuário', 'sistema', 'warn');
         send({ t: 'parado', projetoId: rt.id });
       }
@@ -2497,8 +1705,7 @@ wss.on('connection', (ws, req) => {
     } else if (d.t === 'dormir') {
       const par = localizarAgenteGlobal(d.id);
       if (!par || par.ag.papel === 'lider') return;
-      if (par.ag.ctrl) par.ag.ctrl.abort(new Limite());
-      else dorme(par.rt, par.ag, 'foi enviado para descansar (teste do bastão)');
+      descansarAgente(par.rt, par.ag);
     } else if (d.t === 'acordar') {
       const par = localizarAgenteGlobal(d.id);
       if (par) acorda(par.rt, par.ag, true);
@@ -2864,8 +2071,7 @@ wss.on('connection', (ws, req) => {
     } else if (d.t === 'gitInit') {
       const rt = localizarProjeto(d.projetoId);
       if (!rt) return;
-      await sh(rt.WD, 'git', ['init']);
-      await atualizarGitInfoProjeto(rt);
+      await iniciarGitProjeto(rt);
       registrarAtividade(rt, `Repositório Git inicializado em ${rt.pasta}`, 'sistema', 'ok');
       snap();
     } else if (d.t === 'atualizarGit') {
@@ -2876,14 +2082,11 @@ wss.on('connection', (ws, req) => {
     } else if (d.t === 'reverterCheckpoint') {
       const rt = localizarProjeto(d.projetoId);
       if (!rt) return;
-      const gi = await atualizarGitInfoProjeto(rt);
-      if (!gi.inicializado || gi.commits.length < 2) {
+      const alvo = await reverterCheckpoint(rt);
+      if (!alvo) {
         ws.send(JSON.stringify({ t: 'resultadoGit', ok: false, detalhe: 'É necessário ter ao menos 2 commits no repositório para reverter o último checkpoint.' }));
         return;
       }
-      const alvo = gi.commits[0];
-      await sh(rt.WD, 'git', ['reset', '--hard', 'HEAD~1']);
-      await atualizarGitInfoProjeto(rt);
       registrarAtividade(rt, `Checkpoint ${alvo.hash} ("${alvo.msg}") revertido com segurança`, 'sistema', 'warn');
       snap();
       ws.send(JSON.stringify({ t: 'resultadoGit', ok: true, detalhe: `Checkpoint ${alvo.hash} revertido com sucesso.` }));
@@ -2896,8 +2099,7 @@ wss.on('connection', (ws, req) => {
     } else if (d.t === 'limparEstadoProjeto') {
       const rt = localizarProjeto(d.projetoId);
       if (!rt) return;
-      rt.estado = { objetivo: '', feitos: [], ultimo: '' };
-      if (fs.existsSync(rt.ARQ_ESTADO)) fs.unlinkSync(rt.ARQ_ESTADO);
+      limparEstadoProjeto(rt);
       registrarAtividade(rt, 'Memória estado.md reiniciada', 'sistema', 'info');
       snap();
     } else if (d.t === 'lerArquivo' && typeof d.caminho === 'string') {
@@ -3115,11 +2317,7 @@ wss.on('connection', (ws, req) => {
       }
     } else if (d.t === 'resetarEstadoLimpo') {
       try {
-        for (const rt of PROJETOS.values()) {
-          rt.fila.length = 0;
-          rt.abortAtual?.abort(new Cancelado());
-          Object.values(rt.A).forEach(a => a.ctrl?.abort());
-        }
+        for (const rt of PROJETOS.values()) cancelarExecucoesProjeto(rt);
         pararFilhos({ ignorarErros: true });
         cfg = criarConfigLimpa();
         estatisticas.tarefasConcluidas = 0;
@@ -3166,8 +2364,7 @@ export async function encerrarServidorAyllu() {
   servidorEncerrado = true;
   clearInterval(cicloTimer);
   for (const rt of PROJETOS.values()) {
-    try { rt.fila.length = 0; rt.abortAtual?.abort(new Cancelado()); } catch {}
-    Object.values(rt.A).forEach(a => { try { a.ctrl?.abort(); } catch {} });
+    cancelarExecucoesProjeto(rt);
   }
   for (const rec of instalacoesAtivas.values()) {
     try { rec.cancelado = true; rec.proc?.kill(); } catch {}
