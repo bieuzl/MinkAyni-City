@@ -2285,6 +2285,10 @@ body.chat-recolhido #minimapa-card {
   color: #cbd5e1;
   margin-bottom: 6px;
 }
+#mini-zoom-lbl {
+  color: var(--mt);
+  font-size: 10px;
+}
 #c-mini {
   display: block;
   width: 100%;
@@ -2313,6 +2317,11 @@ body.chat-recolhido #minimapa-card {
   border-radius: 50%;
   display: inline-block;
 }
+
+.mini-dot.projeto { background: #bae6fd; }
+.mini-dot.trabalho { background: #34d399; }
+.mini-dot.revisao { background: #fbbf24; }
+.mini-dot.livre { border: 1px dashed #a1a1aa; }
 
 /* Quando o inspetor abre, desloca-se logo abaixo do minimapa */
 #inspetor {
@@ -4962,4 +4971,15 @@ body.config-aberta .fw-fab { right: 16px; bottom: 38px; }
 }
 .project-form-error:empty {
   margin-right: 0;
+}
+
+/* O atlas ocupa o palco inteiro enquanto a barra de projetos continua acessível. */
+body:has(#btn-visao-cidade.ativa) :is(#painel-esq, #painel-cmd, #painel-ativ, #btn-reabrir-esq, #btn-reabrir-chat) {
+  visibility: hidden;
+}
+body:has(#btn-visao-cidade.ativa) #minimapa-card {
+  right: 14px;
+}
+body:has(#btn-visao-cidade.ativa) #minimapa-card :is(.mini-head, .mini-legenda) {
+  display: none;
 }

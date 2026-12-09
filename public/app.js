@@ -16,7 +16,7 @@ injetarIcones(document);
 
 const palco = $('palco'), canvas = $('c'), ctx = canvas.getContext('2d');
 const miniCanvas = $('c-mini'), miniCtx = miniCanvas.getContext('2d');
-let cidade = obterLotesCidade(0);
+let cidade = obterLotesCidade(0, new Map());
 const cacheMapa = criarCacheMapa();
 let projetosPorLote = new Map();
 let geometriasPorLote = new Map();
@@ -47,7 +47,9 @@ let agFiltroTexto = '', agFiltroConta = '', ultimoStatusSave = { txt: '', cls: '
 let inicioOculto = false;
 
 // A câmera usa pixels CSS, independentemente da resolução dos canvases.
-const cam = { x: 0, y: 0, z: 1, alvoX: null, alvoY: null, alvoZ: null };
+const cam = { x: 0, y: 0, z: 1 };
+const movimentoReduzido = window.matchMedia('(prefers-reduced-motion: reduce)');
+let transicaoCamera = null;
 const ZOOM_MAX = 2.2;
 const ZOOM_ABRIR_TELHADO = 0.32;
 let enquadramento = 'inicial';
@@ -58,6 +60,7 @@ const projetoAtivo = () => projetos.find(p => p.id === projetoAtivoId) || projet
 const salasAtivas = () => projetoAtivo()?.salas || [];
 
 function atualizarMalhaCidade() {
+  const anteriores = projetosPorLote;
   projetosPorLote = new Map(projetos.map(p => [p.lote, p]));
   geometriasPorLote = new Map(projetos.map(({ lote, porte }) => {
     const anterior = geometriasPorLote.get(lote);
@@ -66,8 +69,9 @@ function atualizarMalhaCidade() {
   const maiorLote = projetos.reduce((maior, p) => Math.max(maior, p.lote), -1);
   // Mantém o endereço dos projetos e abre outro lote quando todos estão ocupados.
   const qtd = Math.max(6, maiorLote + 1, projetos.length + 1);
-  if (qtd === cidade.lotes.length) return false;
-  cidade = obterLotesCidade(qtd);
+  if (qtd === cidade.lotes.length && projetos.length === anteriores.size &&
+      projetos.every(p => anteriores.get(p.lote)?.porte === p.porte && anteriores.has(p.lote))) return false;
+  cidade = obterLotesCidade(qtd, projetosPorLote);
   return true;
 }
 
@@ -89,16 +93,15 @@ function medirAreaMapa() {
 }
 
 function obterMinZoom() {
-  return Math.min(ZOOM_MAX, 0.96 * Math.min(areaMapa.w / cidade.largura, areaMapa.h / cidade.altura));
+  return Math.max(telaMapa.width / cidade.larguraTotal, telaMapa.height / cidade.alturaTotal);
 }
 
 function limitarCamera(vista = cam) {
   vista.z = Math.max(obterMinZoom(), Math.min(ZOOM_MAX, vista.z));
-  const { x, y, w, h } = areaMapa;
-  const minX = x + w - (cidade.largura + MAP_PAD_X) * vista.z;
-  const maxX = x + MAP_PAD_X * vista.z;
-  const minY = y + h - (cidade.altura + MAP_PAD_Y) * vista.z;
-  const maxY = y + MAP_PAD_Y * vista.z;
+  const minX = telaMapa.width - (cidade.largura + MAP_PAD_X) * vista.z;
+  const maxX = MAP_PAD_X * vista.z;
+  const minY = telaMapa.height - (cidade.altura + MAP_PAD_Y) * vista.z;
+  const maxY = MAP_PAD_Y * vista.z;
   vista.x = minX > maxX ? (minX + maxX) / 2 : Math.max(minX, Math.min(maxX, vista.x));
   vista.y = minY > maxY ? (minY + maxY) / 2 : Math.max(minY, Math.min(maxY, vista.y));
 }
@@ -121,49 +124,59 @@ function caixaCidade() {
 
 function caixaPredio(p) {
   const { predioBox: b } = geometriasPorLote.get(p.lote);
-  return { x: b.x - 42, y: b.y - 48, w: b.w + 84, h: b.h + 104 };
+  return { x: b.x - 42, y: b.y - 104, w: b.w + 84, h: b.h + 224 };
 }
 
-function caixaVistaInicial() {
-  if (!projetos.length) return caixaCidade();
-  let x = Infinity, y = Infinity, fimX = -Infinity, fimY = -Infinity;
-  for (const { lote } of projetos) {
-    const lt = cidade.lotes[lote];
-    x = Math.min(x, lt.x);
-    y = Math.min(y, lt.y);
-    fimX = Math.max(fimX, lt.x + lt.w);
-    fimY = Math.max(fimY, lt.y + lt.h);
+function moverCamera(destino, suave) {
+  if (!suave || movimentoReduzido.matches) {
+    Object.assign(cam, destino);
+    transicaoCamera = null;
+    return;
   }
-  return { x, y, w: fimX - x, h: fimY - y };
+  const x = areaMapa.x + areaMapa.w / 2;
+  const y = areaMapa.y + areaMapa.h / 2;
+  const origemX = (x - cam.x) / cam.z, origemY = (y - cam.y) / cam.z;
+  const destinoX = (x - destino.x) / destino.z, destinoY = (y - destino.y) / destino.z;
+  const distancia = Math.hypot(destinoX - origemX, destinoY - origemY);
+  transicaoCamera = {
+    inicio: performance.now(), duracao: Math.min(900, 360 + distancia * 0.075),
+    origemX, origemY, destinoX, destinoY, origemZ: cam.z, destino
+  };
+}
+
+function atualizarTransicaoCamera(t) {
+  if (!transicaoCamera) return;
+  const { inicio, duracao, origemX, origemY, destinoX, destinoY, origemZ, destino } = transicaoCamera;
+  const p = Math.max(0, Math.min(1, (t - inicio) / duracao));
+  const k = p * p * (3 - 2 * p);
+  cam.z = origemZ + (destino.z - origemZ) * k;
+  cam.x = areaMapa.x + areaMapa.w / 2 - (origemX + (destinoX - origemX) * k) * cam.z;
+  cam.y = areaMapa.y + areaMapa.h / 2 - (origemY + (destinoY - origemY) * k) * cam.z;
+  if (p === 1) moverCamera(destino, false);
 }
 
 function enquadrarMapa(limites, zoomMax, suave) {
   const { x, y, w, h } = areaMapa;
-  const z = Math.min(zoomMax, 0.96 * Math.min(w / limites.w, h / limites.h));
+  const panorama = enquadramento === 'cidade' || enquadramento === 'inicial';
+  const z = panorama ? obterMinZoom() : Math.max(obterMinZoom(), Math.min(zoomMax, 0.96 * Math.min(w / limites.w, h / limites.h)));
   const vista = {
     z,
-    x: x + w / 2 - (limites.x + limites.w / 2) * z,
-    y: y + h / 2 - (limites.y + limites.h / 2) * z
+    x: (panorama ? telaMapa.width / 2 : x + w / 2) - (limites.x + limites.w / 2) * z,
+    y: (panorama ? telaMapa.height / 2 : y + h / 2) - (limites.y + limites.h / 2) * z
   };
   limitarCamera(vista);
-  if (suave) {
-    cam.alvoX = vista.x;
-    cam.alvoY = vista.y;
-    cam.alvoZ = vista.z;
-  } else {
-    Object.assign(cam, vista, { alvoX: null, alvoY: null, alvoZ: null });
-  }
+  moverCamera(vista, suave);
 }
 
 function precisaRecolherChat(limites) {
   const chat = $('painel-cmd').classList;
   return !chat.contains('recolhido') && !chat.contains('expandido') &&
-    0.96 * areaMapa.w / limites.w < ZOOM_ABRIR_TELHADO;
+    0.96 * areaMapa.w / limites.w < 0.48;
 }
 
 function reenquadrarMapa() {
   if (enquadramento === 'cidade') enquadrarMapa(caixaCidade(), ZOOM_MAX, false);
-  else if (enquadramento === 'inicial') enquadrarMapa(caixaVistaInicial(), 0.62, false);
+  else if (enquadramento === 'inicial') enquadrarMapa(caixaCidade(), ZOOM_MAX, false);
   else if (enquadramento === 'predio' && projetoAtivo()) enquadrarMapa(caixaPredio(projetoAtivo()), 1.05, false);
   else limitarCamera();
 }
@@ -212,9 +225,7 @@ function focarAgente(id) {
   const z = Math.max(cam.z, 0.95);
   const vista = { x: areaMapa.x + areaMapa.w / 2 - a.x * z, y: areaMapa.y + areaMapa.h / 2 - a.y * z, z };
   limitarCamera(vista);
-  cam.alvoX = vista.x;
-  cam.alvoY = vista.y;
-  cam.alvoZ = vista.z;
+  moverCamera(vista, true);
   abrirInspetor(id);
   renderizarSidebar();
 }
@@ -528,9 +539,11 @@ async function conecta() {
         if (configServidor.orquestracao?.revisaoPadrao !== undefined) {
           $('rev').checked = Boolean(configServidor.orquestracao.revisaoPadrao);
         }
-        reenquadrarMapa();
+        if (projetoAtivoId) focarPredio(projetoAtivoId, false);
+        else reenquadrarMapa();
       } else if (malhaMudou || ocupacaoMudou) {
-        reenquadrarMapa();
+        if (enquadramento === 'inicial' && projetoAtivoId) focarPredio(projetoAtivoId);
+        else reenquadrarMapa();
       }
 
       sincronizarSeletorProjetosTopbar();
@@ -745,7 +758,7 @@ function sincronizarSeletorProjetosTopbar() {
     if (!projetos.length) {
       const op = document.createElement('option');
       op.value = '';
-      op.textContent = sel.id === 'sel-projeto-chat' ? 'Sem projeto' : `${cidade.lotes.length} lotes livres`;
+      op.textContent = sel.id === 'sel-projeto-chat' ? 'Sem projeto' : `${cidade.visiveis.length - projetosPorLote.size} lotes livres`;
       sel.append(op);
       continue;
     }
@@ -818,6 +831,8 @@ function sincronizarContextoProjetoUI() {
     renderizarFeedChatDiretor();
     return;
   }
+  $('sel-projeto-hud').value = p.id;
+  $('sel-projeto-chat').value = p.id;
   $('painel-esq-titulo').textContent = p.nome;
   $('cmd-titulo-txt').textContent = 'Diretor Geral';
 
@@ -1420,7 +1435,7 @@ function renderizarLotesCidadeSettings() {
   grp.innerHTML = '';
   const nomesPorte = { estudio: 'Estúdio (4 salas · 5 agentes)', agencia: 'Agência (6 salas · 9 agentes)', sede: 'Sede (10 salas · 14 agentes)' };
 
-  for (const lt of cidade.lotes) {
+  for (const lt of cidade.visiveis) {
     const p = projetosPorLote.get(lt.idx);
     const r = document.createElement('div');
     r.className = 'cfg-row';
@@ -6221,6 +6236,21 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
 
   ctx.save();
   ctx.globalAlpha = alpha;
+  if (modoVisaoCidade) {
+    ctx.translate(cx, cy);
+    ctx.scale(1 / cam.z, 1 / cam.z);
+    ctx.font = '600 11px system-ui';
+    const w = Math.min(104, Math.ceil(ctx.measureText(proj.nome).width)) + 16;
+    ctx.fillStyle = '#24382f';
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -11, w, 21, 4);
+    ctx.fill();
+    ctx.fillStyle = '#fff4d4';
+    ctx.textAlign = 'center';
+    ctx.fillText(proj.nome, 0, 4, w - 12);
+    ctx.restore();
+    return;
+  }
   const wCard = 360, hCard = 78;
   ctx.fillStyle = 'rgba(15, 18, 25, 0.94)';
   ctx.beginPath(); ctx.roundRect(cx - wCard / 2, cy - hCard / 2, wCard, hCard, 12); ctx.fill();
@@ -6240,7 +6270,7 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
   ctx.restore();
 }
 
-function desenharTrafegoCidade(t, solar = null) {
+function desenharTrafegoCidade(t, solar, vista) {
   if (configServidor.simulacao?.mostrarCarros === false) return;
   const night = solar?.night || 0;
   const faixas = cidade.viasHorizontais.flatMap(({ y, h }, i) => i % 2 === 0 ? [
@@ -6252,9 +6282,11 @@ function desenharTrafegoCidade(t, solar = null) {
   ]);
   for (let i = 0; i < faixas.length; i++) {
     const f = faixas[i];
+    if (f.y + 32 < vista.y || f.y - 14 > vista.y + vista.h) continue;
     for (const defasagem of [0, 2200, 4400]) {
       const pos = ((t * f.vel + defasagem + i * 700) % (cidade.largura + 240)) - 120;
       const cx = f.dir > 0 ? pos : (cidade.largura - pos);
+      if (cx + 124 < vista.x || cx - 74 > vista.x + vista.w) continue;
       // Cones de farol branco/quente à frente no crepúsculo e à noite
       if (night > 0.06) {
         ctx.save();
@@ -6379,7 +6411,7 @@ function obterProjecaoMinimapa() {
 }
 
 let ultimaPorcentagemZoom;
-function renderizarMinimapa(t) {
+function renderizarMinimapa() {
   const { w, h, escala, x, y } = obterProjecaoMinimapa();
   miniCtx.setTransform(dprMapa, 0, 0, dprMapa, 0, 0);
   miniCtx.fillStyle = '#20391a';
@@ -6395,37 +6427,15 @@ function renderizarMinimapa(t) {
   miniCtx.fillStyle = '#272b33';
   for (const via of cidade.viasHorizontais) miniCtx.fillRect(0, via.y * escala, cidade.largura * escala, via.h * escala);
   for (const via of cidade.viasVerticais) miniCtx.fillRect(via.x * escala, 0, via.w * escala, cidade.altura * escala);
-  miniCtx.fillStyle = '#4d7745';
-  for (const praca of cidade.pracas) miniCtx.fillRect(praca.x * escala, praca.y * escala, praca.w * escala, praca.h * escala);
-
-  const pulso = (Math.sin(t / 220) + 1) / 2;
-
-  for (const lt of cidade.lotes) {
-    const p = projetosPorLote.get(lt.idx);
-    const lx = lt.x * escala, ly = lt.y * escala, lw = lt.w * escala, lh = lt.h * escala;
-    if (p) {
-      const geom = geometriasPorLote.get(p.lote);
-      const pb = geom.predioBox;
-      const bx = pb.x * escala, by = pb.y * escala, bw = pb.w * escala, bh = pb.h * escala;
-      let cor = '#475569';
-      if (p.precisamDeVoce > 0) cor = pulso > 0.5 ? '#fbbf24' : '#d97706';
-      else if (p.trabalhandoQtd > 0) cor = pulso > 0.5 ? '#34d399' : '#059669';
-
-      miniCtx.fillStyle = cor;
-      miniCtx.fillRect(bx, by, bw, bh);
-      if (p.id === projetoAtivoId && !modoVisaoCidade) {
-        miniCtx.strokeStyle = '#ffffff';
-        miniCtx.lineWidth = 1.4;
-        miniCtx.strokeRect(bx - 1, by - 1, bw + 2, bh + 2);
-      }
-    } else {
-      miniCtx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
-      miniCtx.lineWidth = 1;
-      miniCtx.setLineDash([3, 3]);
-      miniCtx.strokeRect(lx + 1, ly + 1, Math.max(1, lw - 2), Math.max(1, lh - 2));
-      miniCtx.setLineDash([]);
-    }
+  miniCtx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+  miniCtx.lineWidth = 1;
+  miniCtx.setLineDash([2, 2]);
+  for (const lt of cidade.visiveis) {
+    if (projetosPorLote.has(lt.idx)) continue;
+    const terreno = cidade.parcelas.get(lt.idx);
+    miniCtx.strokeRect(terreno.x * escala, terreno.y * escala, terreno.w * escala, terreno.h * escala);
   }
+  miniCtx.setLineDash([]);
 
   // Interseção da área visível da câmera com os limites do minimapa.
   const vx = ((areaMapa.x - cam.x) / cam.z) * escala;
@@ -6437,6 +6447,12 @@ function renderizarMinimapa(t) {
   miniCtx.strokeStyle = '#fde047';
   miniCtx.lineWidth = 1.2;
   if (fimX > inicioX && fimY > inicioY) miniCtx.strokeRect(inicioX, inicioY, fimX - inicioX, fimY - inicioY);
+  // Os marcadores ficam acima do contorno da câmera e mantêm o tamanho em pixels CSS.
+  for (const p of projetos) {
+    if (p.id !== projetoAtivoId) desenharMarcadorProjeto(p, escala);
+  }
+  const ativo = projetoAtivo();
+  if (ativo) desenharMarcadorProjeto(ativo, escala);
   miniCtx.restore();
   const pctZoom = `${Math.round(cam.z * 100)}%`;
   if (pctZoom !== ultimaPorcentagemZoom) {
@@ -6446,21 +6462,65 @@ function renderizarMinimapa(t) {
   }
 }
 
-miniCanvas.addEventListener('click', e => {
+function posicaoMarcadorProjeto(lote, escala) {
+  return { x: (lote.x + lote.w / 2) * escala, y: (lote.y + lote.h / 2) * escala };
+}
+
+function desenharMarcadorProjeto(projeto, escala) {
+  const ativo = projeto.id === projetoAtivoId;
+  const { x, y } = posicaoMarcadorProjeto(cidade.lotes[projeto.lote], escala);
+  miniCtx.beginPath();
+  miniCtx.arc(x, y, ativo ? 5.5 : 4.5, 0, Math.PI * 2);
+  miniCtx.fillStyle = projeto.precisamDeVoce > 0 ? '#fbbf24' : projeto.trabalhandoQtd > 0 ? '#34d399' : '#bae6fd';
+  miniCtx.fill();
+  miniCtx.strokeStyle = '#172332';
+  miniCtx.lineWidth = 2;
+  miniCtx.stroke();
+  if (ativo) {
+    miniCtx.beginPath();
+    miniCtx.arc(x, y, 7, 0, Math.PI * 2);
+    miniCtx.strokeStyle = '#fff';
+    miniCtx.lineWidth = 1.4;
+    miniCtx.stroke();
+  }
+}
+
+function loteNoMinimapa(e) {
   const r = miniCanvas.getBoundingClientRect();
   const { x, y, escala } = obterProjecaoMinimapa();
-  const wx = (e.clientX - r.left - miniCanvas.clientLeft - x) / escala;
-  const wy = (e.clientY - r.top - miniCanvas.clientTop - y) / escala;
-  const lt = obterLoteNoPonto(wx, wy, 40);
+  if (escala <= 0) return;
+  const mx = e.clientX - r.left - miniCanvas.clientLeft - x;
+  const my = e.clientY - r.top - miniCanvas.clientTop - y;
+  let maisProximo, distancia = 11;
+  for (const projeto of projetos) {
+    const lote = cidade.lotes[projeto.lote];
+    const marcador = posicaoMarcadorProjeto(lote, escala);
+    const d = Math.hypot(mx - marcador.x, my - marcador.y);
+    if (d < distancia) {
+      maisProximo = lote;
+      distancia = d;
+    }
+  }
+  return maisProximo || obterLoteNoPonto(mx / escala, my / escala);
+}
+
+miniCanvas.addEventListener('pointermove', e => {
+  const lt = loteNoMinimapa(e);
+  miniCanvas.title = lt ? projetosPorLote.get(lt.idx)?.nome || `Fundar projeto no lote ${lt.idx + 1}` : '';
+});
+miniCanvas.addEventListener('click', e => {
+  const lt = loteNoMinimapa(e);
   if (!lt) return;
   const p = projetosPorLote.get(lt.idx);
   if (p) focarPredio(p.id, true);
   else abrirModalConstruirLote(lt.idx);
 });
 
-function obterLoteNoPonto(x, y, margem = 0) {
-  return cidade.lotes.find(lt => x >= lt.x - margem && x <= lt.x + lt.w + margem &&
-    y >= lt.y - margem && y <= lt.y + lt.h + margem);
+function obterLoteNoPonto(x, y) {
+  for (const terreno of cidade.parcelas.values()) {
+    if (x >= terreno.x && x <= terreno.x + terreno.w && y >= terreno.y && y <= terreno.y + terreno.h)
+      return cidade.lotes[terreno.idx];
+  }
 }
 
 function tick(t) {
@@ -6468,17 +6528,7 @@ function tick(t) {
 
   if (!$('aba-config').classList.contains('aberta')) {
     if ((window.devicePixelRatio || 1) !== dprMapa) ajustarCanvas();
-    if (cam.alvoZ !== null) {
-      cam.z += (cam.alvoZ - cam.z) * 0.14;
-      cam.x += (cam.alvoX - cam.x) * 0.14;
-      cam.y += (cam.alvoY - cam.y) * 0.14;
-      if (Math.hypot(cam.alvoX - cam.x, cam.alvoY - cam.y) < 1 && Math.abs(cam.alvoZ - cam.z) < 0.004) {
-        cam.x = cam.alvoX;
-        cam.y = cam.alvoY;
-        cam.z = cam.alvoZ;
-        cam.alvoX = cam.alvoY = cam.alvoZ = null;
-      }
-    }
+    atualizarTransicaoCamera(t);
     limitarCamera();
 
     const centroMundoX = (areaMapa.x + areaMapa.w / 2 - cam.x) / cam.z;
@@ -6489,7 +6539,7 @@ function tick(t) {
     const dpr = dprMapa;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#385d30';
+    ctx.fillStyle = '#47763a';
     ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
 
     ctx.save();
@@ -6503,13 +6553,12 @@ function tick(t) {
     }
     const solar = estadoSolar;
     const tema = document.documentElement.dataset.tema || 'ayllu';
-    const camadas = cacheMapa.obterCamadas(cidade, solar.fase, tema);
+    const camadas = cacheMapa.obterCamadas(cidade, vista, cam.z * dpr, solar.night > 0.04, tema);
 
-    desenharCamadaMapa(ctx, camadas.entorno, vista);
-    desenharCamadaMapa(ctx, camadas.base, vista);
+    for (const tile of camadas.base) desenharCamadaMapa(ctx, tile, vista);
     desenharSombrasDinamicasCidade(ctx, solar, camadas.meta.predios, geometriasPorLote.values(), vista);
 
-    for (const lt of cidade.lotes) {
+    for (const lt of cidade.visiveis) {
       const proj = projetosPorLote.get(lt.idx);
       const visivel = lt.x <= vista.x + vista.w && lt.x + lt.w >= vista.x &&
         lt.y <= vista.y + vista.h && lt.y + lt.h >= vista.y;
@@ -6521,9 +6570,8 @@ function tick(t) {
       const cameraSobreEsteLote = loteSobCamera === lt;
 
       // Ao passear com zoom aberto para outro prédio, seleciona-o automaticamente!
-      if (!arrastando && cam.alvoZ === null && !modoVisaoCidade && cam.z >= 0.40 && cameraSobreEsteLote && projetoAtivoId !== proj.id) {
+      if (!arrastando && !transicaoCamera && !modoVisaoCidade && cam.z >= 0.40 && cameraSobreEsteLote && projetoAtivoId !== proj.id) {
         projetoAtivoId = proj.id;
-        $('sel-projeto-hud').value = proj.id;
         sincronizarContextoProjetoUI();
       }
 
@@ -6550,14 +6598,22 @@ function tick(t) {
         ctx.drawImage(obterCanvasTelhadoPredio(proj.porte), lt.x, lt.y);
         desenharJanelasAcesasFachada(ctx, geom, proj.trabalhandoQtd || 0, t);
         ctx.restore();
-        if (alphaTelhado[proj.id] > 0.35) desenharLetreiroTelhado(proj, geom, alphaTelhado[proj.id]);
+        if (!modoVisaoCidade && alphaTelhado[proj.id] > 0.35) desenharLetreiroTelhado(proj, geom, alphaTelhado[proj.id]);
       }
     }
 
-    desenharTrafegoCidade(t, solar);
+    desenharTrafegoCidade(t, solar, vista);
     desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista);
+    if (modoVisaoCidade) {
+      for (const p of projetos) {
+        const geom = geometriasPorLote.get(p.lote);
+        const b = geom.predioBox;
+        if (b.x + b.w >= vista.x && b.x <= vista.x + vista.w && b.y + b.h >= vista.y && b.y <= vista.y + vista.h)
+          desenharLetreiroTelhado(p, geom, 1);
+      }
+    }
     ctx.restore();
-    renderizarMinimapa(t);
+    renderizarMinimapa();
   }
   requestAnimationFrame(tick);
 }
@@ -6567,7 +6623,7 @@ palco.addEventListener('mousedown', e => {
   if (e.button !== 0) return;
   arrastando = { x: e.clientX, y: e.clientY, camX: cam.x, camY: cam.y };
   moveuDrag = false;
-  cam.alvoX = cam.alvoY = cam.alvoZ = null;
+  transicaoCamera = null;
   palco.classList.add('arrastando');
 });
 window.addEventListener('mousemove', e => {
@@ -6620,7 +6676,6 @@ window.addEventListener('mouseup', e => {
   if (clicado) {
     if (clicado.projetoId !== projetoAtivoId) {
       projetoAtivoId = clicado.projetoId;
-      $('sel-projeto-hud').value = projetoAtivoId;
       sincronizarContextoProjetoUI();
     }
     selecionadoId = clicado.id;
@@ -6636,7 +6691,7 @@ window.addEventListener('mouseup', e => {
 palco.addEventListener('wheel', e => {
   e.preventDefault();
   enquadramento = null;
-  cam.alvoX = cam.alvoY = cam.alvoZ = null;
+  transicaoCamera = null;
   const r = palco.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
   const dy = e.deltaMode === 1 ? e.deltaY * 16 : (e.deltaMode === 2 ? e.deltaY * 120 : e.deltaY);

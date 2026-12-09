@@ -95,14 +95,10 @@ function criarFixtureProjetos(t, mcps = []) {
   return { runtime, cfg, db, estatisticas, persistencias };
 }
 
-test('malha urbana mantém os endereços e expande ruas e quadras de 6 a 12 lotes', () => {
+test('malha urbana preserva os índices na expansão e separa os projetos com entorno e vias', () => {
   const seis = obterLotesCidade(6);
   const nove = obterLotesCidade(9);
   const doze = obterLotesCidade(12);
-  assert.deepEqual(seis.lotes.map(({ x, y }) => [x, y]), [
-    [96, 80], [2322, 80], [4548, 80], [96, 1136], [2322, 1136], [4548, 1136]
-  ]);
-  assert.deepEqual([seis.largura, seis.altura], [6740, 2120]);
   assert.deepEqual(nove.lotes.slice(0, 6), seis.lotes);
   assert.equal(nove.largura, seis.largura);
   assert.ok(nove.altura > seis.altura);
@@ -110,25 +106,42 @@ test('malha urbana mantém os endereços e expande ruas e quadras de 6 a 12 lote
   assert.ok(doze.largura > nove.largura);
   assert.equal(doze.altura, nove.altura);
   assert.equal(obterLotesCidade(1).lotes.length, 6);
-  assert.equal(obterLotesCidade(7).pracas.length, 2);
 
-  for (const qtd of [6, 7, 9, 10, 12]) {
-    const cidade = obterLotesCidade(qtd);
-    assert.equal(cidade.lotes.length, qtd);
-    const quadras = [...cidade.lotes, ...cidade.pracas];
-    for (const [i, lt] of quadras.entries()) {
-      assert.ok(lt.x >= 0 && lt.y >= 0 && lt.x + lt.w <= cidade.largura && lt.y + lt.h <= cidade.altura);
-      for (const via of cidade.viasVerticais) {
-        assert.ok(lt.x + lt.w + 24 <= via.x || via.x + via.w + 24 <= lt.x);
-      }
-      for (const via of cidade.viasHorizontais) {
-        assert.ok(lt.y + lt.h + 26 <= via.y || via.y + via.h + 22 <= lt.y);
-      }
-      for (const outra of quadras.slice(i + 1)) {
-        assert.ok(lt.x + lt.w <= outra.x || outra.x + outra.w <= lt.x ||
-          lt.y + lt.h <= outra.y || outra.y + outra.h <= lt.y);
+  for (const qtd of [6, 7, 9, 10, 12, 30]) {
+    const { lotes, quadras, viasVerticais, viasHorizontais } = obterLotesCidade(qtd);
+    assert.equal(lotes.length, qtd);
+    for (const [i, lt] of lotes.entries()) {
+      assert.equal(lt.idx, i);
+      const quadra = quadras.find(q => q.lote === lt);
+      assert.ok(quadra);
+      assert.ok(quadra.x < lt.x && lt.x + lt.w < quadra.x + quadra.w);
+      assert.ok(quadra.y < lt.y && lt.y + lt.h < quadra.y + quadra.h);
+      for (const outra of lotes.slice(i + 1)) {
+        const a = lt.x < outra.x ? lt : outra;
+        const b = a === lt ? outra : lt;
+        const c = lt.y < outra.y ? lt : outra;
+        const d = c === lt ? outra : lt;
+        const entreX = (x, w) => a.x + a.w <= x && x + w <= b.x;
+        const entreY = (y, h) => c.y + c.h <= y && y + h <= d.y;
+        const separaX = viasVerticais.filter(v => entreX(v.x, v.w)).length >= 2 &&
+          quadras.some(q => !q.lote && entreX(q.x, q.w));
+        const separaY = viasHorizontais.filter(v => entreY(v.y, v.h)).length >= 2 &&
+          quadras.some(q => !q.lote && entreY(q.y, q.h));
+        assert.ok(separaX || separaY, `lotes ${lt.idx} e ${outra.idx}`);
+        if (lt.linha === outra.linha) assert.notEqual(lt.y, outra.y);
+        if (lt.col === outra.col) assert.notEqual(lt.x, outra.x);
       }
     }
+  }
+
+  for (const qtd of [6, 7, 9, 12, 20, 30]) {
+    const ocupados = new Map([[0, { porte: 'sede' }], [3, { porte: 'estudio' }], [qtd-1, { porte: 'agencia' }]]);
+    const cidade = obterLotesCidade(qtd, ocupados);
+    assert.ok(cidade.largura / cidade.altura > 1.30 && cidade.largura / cidade.altura < 1.8);
+    assert.deepEqual(cidade.visiveis.map(lt => lt.idx), [0, 1, 3, qtd - 1]);
+    assert.equal(cidade.livre.idx, 1);
+    assert.deepEqual(cidade.visiveis.at(-1), obterGeometriaPredio(qtd - 1).lote);
+    assert.equal(cidade.quadras.filter(q => q.lote).length, ocupados.size + 1);
   }
 
   const larguraPorPorte = ['estudio', 'agencia', 'sede'].map(porte => {

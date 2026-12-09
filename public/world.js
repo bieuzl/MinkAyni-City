@@ -1457,20 +1457,31 @@ function desenharCanteiroFlores(ctx, x, y, w, h) {
 
 export const LOTE_W = 2096;
 export const LOTE_H = 824;
-export const MAP_PAD_X = 1600;
-export const MAP_PAD_Y = 1040;
+export const MAP_PAD_X = 640;
+export const MAP_PAD_Y = 512;
 const COLUNAS_INICIAIS = 3;
 const LINHAS_INICIAIS = 2;
-const PASSO_X = 2226;
-const PASSO_Y = 1056;
+const QUADRA_PROJETO_W = LOTE_W + 384;
+const QUADRA_PROJETO_H = LOTE_H + 800;
+const QUADRA_ENTORNO_W = 896;
+const QUADRA_ENTORNO_H = 1152;
+const AVENIDA = 152;
+const RUA = 88;
 
-function obterQuadra(linha, col) {
-  return { x: 96 + col * PASSO_X, y: 80 + linha * PASSO_Y, w: LOTE_W, h: LOTE_H, linha, col };
+// O centro tem uma orla larga. As novas fileiras alternam quadras compactas e parques de bairro.
+function alturaQuadra(indice) {
+  if (indice <= 2 * LINHAS_INICIAIS) return indice % 2 ? QUADRA_PROJETO_H : QUADRA_ENTORNO_H;
+  if (indice === 5) return 1160;
+  if (indice === 6) return 320;
+  return indice % 2 ? 1480 : 520;
+}
+
+function origemQuadraProjeto(indice, tamanhoProjeto, tamanhoEntorno) {
+  return tamanhoEntorno + AVENIDA + indice * (tamanhoProjeto + RUA + tamanhoEntorno + AVENIDA);
 }
 
 export function obterLoteCidade(idx) {
-  // A cidade acrescenta uma fileira ao sul e depois uma coluna a leste,
-  // mantendo as coordenadas dos endereços que já existem.
+  // Acrescenta uma fileira ao sul e depois uma coluna a leste, preservando os índices gravados no SQLite.
   let colunas = COLUNAS_INICIAIS, linhas = LINHAS_INICIAIS;
   let restante = idx - colunas * linhas;
   let linha = Math.floor(idx / colunas), col = idx % colunas;
@@ -1490,26 +1501,57 @@ export function obterLoteCidade(idx) {
     restante -= linhas;
     colunas++;
   }
-  const via = ['Av. Norte', 'Blvd. Sul'][linha] || `Av. Sul ${linha}`;
-  return { idx, ...obterQuadra(linha, col), endereco: `${via} · Quadra ${idx + 1}` };
+  const x = origemQuadraProjeto(col, QUADRA_PROJETO_W, QUADRA_ENTORNO_W) + 72 + (idx * 73) % 241;
+  const eixoY = gerarEixoUrbano(linha + 1, alturaQuadra);
+  const y = eixoY.quadras[2 * linha + 1].pos + 56 + (idx * 59) % 181;
+  const via = ['Alameda das Acácias', 'Avenida dos Cafés', 'Distrito das Oficinas'][(linha + col) % 3];
+  return { idx, x, y, w: LOTE_W, h: LOTE_H, linha, col, endereco: `${via} · Quadra ${idx + 1}` };
 }
 
-export function obterLotesCidade(qtdProjetos) {
+function gerarEixoUrbano(qtd, tamanhoQuadra) {
+  const quadras = [], vias = [];
+  let pos = 0;
+  for (let i = 0; i <= qtd * 2; i++) {
+    const deProjeto = i % 2 === 1;
+    const tamanho = tamanhoQuadra(i);
+    quadras.push({ pos, tamanho });
+    pos += tamanho;
+    if (i === qtd * 2) break;
+    const faixa = deProjeto ? RUA : AVENIDA;
+    vias.push({ pos, tamanho: faixa });
+    pos += faixa;
+  }
+  return { quadras, vias, tamanho: pos };
+}
+
+export function obterLotesCidade(qtdProjetos, ocupados) {
   const qtd = Math.max(COLUNAS_INICIAIS * LINHAS_INICIAIS, qtdProjetos);
   const lotes = Array.from({ length: qtd }, (_, idx) => obterLoteCidade(idx));
   const colunas = lotes.reduce((total, lt) => Math.max(total, lt.col + 1), 0);
   const linhas = lotes.reduce((total, lt) => Math.max(total, lt.linha + 1), 0);
-  const largura = 6740 + (colunas - COLUNAS_INICIAIS) * PASSO_X;
-  const altura = 2120 + (linhas - LINHAS_INICIAIS) * PASSO_Y;
-  const viasVerticais = Array.from({ length: colunas - 1 }, (_, col) => ({
-    x: obterQuadra(0, col).x + LOTE_W + 24, w: PASSO_X - LOTE_W - 48
+  const horizontal = gerarEixoUrbano(colunas, i => i % 2 ? QUADRA_PROJETO_W : QUADRA_ENTORNO_W);
+  const vertical = gerarEixoUrbano(linhas, alturaQuadra);
+  const livre = ocupados && lotes.find(lt => !ocupados.has(lt.idx));
+  const visiveis = ocupados ? lotes.filter(lt => ocupados.has(lt.idx) || lt === livre) : lotes;
+  const parcelas = new Map(visiveis.map(lote => {
+    const sp = SPECS_PORTE[ocupados?.get(lote.idx)?.porte] || SPECS_PORTE.sede;
+    const w = lote === livre ? 580 : sp.predioW + 146;
+    const h = lote === livre ? 470 : lote.h;
+    const x = lote === livre ? lote.x + (lote.w - w) / 2 : lote.x + sp.offsetX + 58;
+    return [lote.idx, { idx: lote.idx, x, y: lote.y + (lote.h - h) / 2, w, h }];
   }));
-  const viasHorizontais = Array.from({ length: linhas }, (_, linha) => ({
-    y: 952 + linha * PASSO_Y, h: linha === 0 ? 136 : 96
-  }));
-  const pracas = Array.from({ length: linhas * colunas - qtd }, (_, i) => obterLoteCidade(qtd + i));
+  const lotesPorQuadra = new Map(visiveis.map(lt => [`${2 * lt.linha + 1}:${2 * lt.col + 1}`, lt]));
+  // Cada eixo alterna quarteirões de projetos e de entorno, com uma via de cada lado.
+  const quadras = vertical.quadras.flatMap(({ pos: y, tamanho: h }, linha) =>
+    horizontal.quadras.map(({ pos: x, tamanho: w }, col) => ({
+      x, y, w, h, linha, col, lote: lotesPorQuadra.get(`${linha}:${col}`)
+    }))
+  );
+  const largura = horizontal.tamanho, altura = vertical.tamanho;
   return {
-    lotes, pracas, largura, altura, viasVerticais, viasHorizontais,
+    lotes, visiveis, parcelas, livre, quadras, largura, altura,
+    viasVerticais: horizontal.vias.map(({ pos, tamanho }) => ({ x: pos, w: tamanho })),
+    viasHorizontais: vertical.vias.map(({ pos, tamanho }) => ({ y: pos, h: tamanho })),
     larguraTotal: largura + MAP_PAD_X * 2, alturaTotal: altura + MAP_PAD_Y * 2
   };
 }
@@ -1652,18 +1694,10 @@ export function obterCanvasInteriorPredio(porte = 'sede') {
 }
 
 function desenharJardinsPredio(ctx, sp) {
-  const recuoLateral = sp.offsetX + 120;
-  if (recuoLateral < 300) return;
-
-  const largura = Math.min(240, recuoLateral - 260);
-  const x = Math.round((recuoLateral - largura) / 2);
-  for (const gx of [recuoLateral / 2, LOTE_W - recuoLateral / 2]) {
-    desenharArvore(ctx, gx - 36, 260);
-    desenharArvore(ctx, gx + 36, 560);
+  const centro = sp.offsetX + 130 + sp.predioW / 2;
+  for (const dx of [-160, 160]) {
+    desenharCanteiroFlores(ctx, centro + dx - 48, 74, 96, 16);
   }
-  R(ctx, '#cfc8ba', x, 360, largura, 128);
-  desenharCanteiroFlores(ctx, x + 10, 344, largura - 20, 12);
-  desenharCanteiroFlores(ctx, x + 10, 492, largura - 20, 12);
 }
 
 // Cache de Telhados Arquitetônicos ("Telhado Inteligente" estilo SimCity / The Sims)
@@ -2213,9 +2247,9 @@ export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista
   const { fontes, predios } = camadas.meta;
   // 1. Animação suave de água nas fontes das praças e rotatórias (60fps)
   ctx.save();
-  for (const [i, f] of fontes.entries()) {
+  for (const f of fontes) {
     if (!estaNaVista(f.cx - f.r, f.cy - f.r, f.r * 2, f.r * 2, vista)) continue;
-    const phase = ((t * 0.0008 + i * 0.37) % 1);
+    const phase = (t * 0.0008 + f.cx * 0.013 + f.cy * 0.019) % 1;
     ctx.strokeStyle = `rgba(224, 242, 254, ${(0.55 * (1 - phase)).toFixed(3)})`;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -2237,17 +2271,15 @@ export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista
   // 3. Banho atmosférico contínuo do horário (Amanhecer / Dia / Golden Hour / Crepúsculo / Noite)
   ctx.save();
   ctx.fillStyle = solar.tintColor;
-  const { x, y, w, h } = camadas.entorno;
+  const { x, y, w, h } = vista;
   ctx.fillRect(x, y, w, h);
   ctx.restore();
 
   // 4. Luzes urbanas noturnas e de crepúsculo (janelas orgânicas estáveis + halos aditivos dos postes)
-  if (solar.night > 0.04 && camadas.luzes) {
+  if (camadas.luzes.length) {
     ctx.save();
     ctx.globalAlpha = solar.night;
-    desenharCamadaMapa(ctx, camadas.luzes.janelas, vista);
-    ctx.globalCompositeOperation = 'lighter';
-    desenharCamadaMapa(ctx, camadas.luzes.postes, vista);
+    for (const camada of camadas.luzes) desenharCamadaMapa(ctx, camada, vista);
     ctx.restore();
   }
 }
