@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import packageInfo from './package.json' with { type: 'json' };
 import { abrirBancoAyllu } from './db/database.js';
+import { criarExecutorCli, ehExecutavel, execFileSeguro } from './build-ts/src/services/cli-runner.js';
+import { Cancelado, Limite, criarAdaptadoresIa } from './build-ts/src/services/ai-adapters.js';
 import { criarHandlerApi, responderJson } from './build-ts/src/routes/index.js';
 import {
   gerarTokenSessao,
@@ -972,7 +974,7 @@ function coletarRecursosSistema() {
     ramUsadaMb,
     ramTotalMb: totalMb,
     procMb,
-    filhosAtivos: filhos.size,
+    filhosAtivos: contarFilhos(),
     uptimeSeg: Math.round(process.uptime()),
     portas: [{ porta: cfg.porta, processo: 'Ayllu Server', bind: '127.0.0.1', status: 'ativo' }]
   };
@@ -1007,25 +1009,8 @@ function buscarSessoesCidade(termo) {
 
 const CONTAS = {};
 const PROJETOS = new Map(); // projId -> runtime isolado
-const clients = new Set(), filhos = new Set(), pend = new Map(), instalacoesAtivas = new Map();
+const clients = new Set(), pend = new Map(), instalacoesAtivas = new Map();
 let revSeq = 0, clisDetectadas = [];
-
-class Limite extends Error {
-  constructor(retryAfterMin = null) {
-    super('rate-limit');
-    this.retryAfterMin = retryAfterMin;
-  }
-}
-class Cancelado extends Error {}
-
-function extrairCooldownMinDeErro(texto) {
-  const s = String(texto || '');
-  const mMin = s.match(/(\d+)\s*(?:min|minute)/i);
-  if (mMin) return Math.max(1, Math.min(60, Number(mMin[1])));
-  const mSeg = s.match(/(?:retry[- ]after|try again in|wait|in)\s*:?\s*(\d+)\s*s/i);
-  if (mSeg) return Math.max(1, Math.min(60, Math.ceil(Number(mSeg[1]) / 60)));
-  return null;
-}
 
 function resolverPastaReal(pastaBruta) {
   const txt = String(pastaBruta || '').trim();
@@ -1275,143 +1260,17 @@ persistirConfigDisco();
 // AUTO-DETECÇÃO DE CLIS E UTILITÁRIOS DE SISTEMA
 // ============================================================================
 
-function expandirDirHome(p) {
-  if (!p) return '';
-  if (!HOME_DIR) return p;
-  if (p === '~') return HOME_DIR;
-  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(HOME_DIR, p.slice(2));
-  if (p.startsWith('$HOME/')) return path.join(HOME_DIR, p.slice(6));
-  if (/^%USERPROFILE%[\\/]/i.test(p)) return path.join(HOME_DIR, p.slice(14));
-  return p;
-}
-function listarBinsNvm() {
-  if (!HOME_DIR || process.platform === 'win32') return [];
-  const nvmDir = path.join(HOME_DIR, '.nvm', 'versions', 'node');
-  try {
-    if (!fs.existsSync(nvmDir)) return [];
-    return fs.readdirSync(nvmDir)
-      .sort().reverse()
-      .map(v => path.join(nvmDir, v, 'bin'))
-      .filter(d => fs.existsSync(d));
-  } catch { return []; }
-}
-function obterDiretoriosPath() {
-  const ehWin = process.platform === 'win32';
-  const extras = String(amb().extraPathCli || '')
-    .split(path.delimiter)
-    .map(s => expandirDirHome(s.trim()))
-    .filter(d => d && !(ehWin && d.startsWith('/opt/homebrew')));
-  const fixos = ehWin
-    ? [
-        process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : '',
-        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '',
-        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'bin') : '',
-        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'cursor', 'resources', 'app', 'bin') : '',
-        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Antigravity', 'bin') : '',
-        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.antigravity', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.cargo', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.bun', 'bin') : ''
-      ].filter(Boolean)
-    : [
-        '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin',
-        HOME_DIR ? path.join(HOME_DIR, '.local', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.antigravity', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.gemini', 'antigravity', 'bin') : '',
-        '/Applications/Antigravity.app/Contents/Resources/app/bin',
-        HOME_DIR ? path.join(HOME_DIR, '.npm-global', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.volta', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.asdf', 'shims') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.bun', 'bin') : '',
-        HOME_DIR ? path.join(HOME_DIR, '.cargo', 'bin') : '',
-        ...listarBinsNvm()
-      ].filter(Boolean);
-  const atuais = String(process.env.PATH || '').split(path.delimiter).map(s => s.trim()).filter(Boolean);
-  return [...new Set([...extras, ...fixos, ...atuais])];
-}
-const montarEnvCli = () => ({ ...process.env, PATH: obterDiretoriosPath().join(path.delimiter) });
-
-function escaparArgCmdWin(s) {
-  const txt = String(s ?? '');
-  if (/[\r\n\0]/.test(txt)) throw new Error('Argumento contém caractere de controle inválido');
-  if (!txt) return '""';
-  const esc = txt.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
-  return `"${esc.replace(/([()%!^"<>&|])/g, '^$1')}"`;
-}
-
-function montarInvocacaoSegura(bin, args = []) {
-  const listaArgs = Array.isArray(args) ? args.map(String) : [];
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(String(bin || ''))) {
-    const comspec = process.env.ComSpec || 'cmd.exe';
-    const cmdLine = `"${String(bin).replace(/"/g, '""')}"${listaArgs.length ? ' ' + listaArgs.map(escaparArgCmdWin).join(' ') : ''}`;
-    return { cmd: comspec, args: ['/d', '/s', '/c', `"${cmdLine}"`], optsExtra: { windowsVerbatimArguments: true, windowsHide: true } };
-  }
-  return { cmd: bin, args: listaArgs, optsExtra: process.platform === 'win32' ? { windowsHide: true } : {} };
-}
-
-function execFileSeguro(bin, args, opts, cb) {
-  let inv;
-  try { inv = montarInvocacaoSegura(bin, args); } catch (err) { return cb(err, '', ''); }
-  return execFile(inv.cmd, inv.args, { ...opts, ...inv.optsExtra, shell: false }, cb);
-}
-
-function spawnSeguro(bin, args, opts) {
-  const inv = montarInvocacaoSegura(bin, args);
-  return spawn(inv.cmd, inv.args, { ...opts, ...inv.optsExtra, shell: false });
-}
-
-function ehExecutavel(arq) {
-  try {
-    if (!arq || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) return false;
-    if (process.platform === 'win32') return true;
-    fs.accessSync(arq, fs.constants.X_OK);
-    return true;
-  } catch { return false; }
-}
-function procurarBinarioNoSistema(comando) {
-  const limpo = String(comando || '').trim();
-  if (!limpo) return '';
-  if (path.isAbsolute(limpo)) return ehExecutavel(limpo) ? limpo : '';
-  if (/[/\\]/.test(limpo)) return '';
-  // No Windows, prioriza .exe/.cmd/.bat ANTES de arquivo sem extensão (evita escolher shim POSIX sh do npm)
-  const sufixos = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-  for (const dir of obterDiretoriosPath()) {
-    for (const suf of sufixos) {
-      const c = path.join(dir, limpo + suf);
-      if (ehExecutavel(c)) return c;
-    }
-  }
-  // Fallback nativo: where (Windows) / which (macOS/Linux)
-  if (/^[a-zA-Z0-9._-]+$/.test(limpo)) {
-    try {
-      const finder = process.platform === 'win32' ? 'where' : 'which';
-      const out = execFileSync(finder, [limpo], { encoding: 'utf8', timeout: 1200, env: montarEnvCli(), windowsHide: true });
-      const linhas = String(out || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-      const preferido = process.platform === 'win32'
-        ? (linhas.find(l => /\.(exe|cmd|bat)$/i.test(l) && ehExecutavel(l)) || linhas.find(ehExecutavel))
-        : linhas.find(ehExecutavel);
-      if (preferido) return preferido;
-    } catch {}
-  }
-  return '';
-}
-function extrairVersaoBinario(caminhoBin) {
-  return new Promise(resolve => {
-    execFileSeguro(caminhoBin, ['--version'], { timeout: 2500, env: montarEnvCli() }, (err, stdout, stderr) => {
-      const l = String(stdout || stderr || '').trim().split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
-      resolve(l ? l.slice(0, 120) : (err ? 'instalado' : ''));
-    });
-  });
-}
-function procurarBinarioComAliases(cmdPref, aliases = []) {
-  const cands = [...new Set([cmdPref, ...(aliases || [])].filter(Boolean))];
-  for (const c of cands) {
-    const p = procurarBinarioNoSistema(c);
-    if (p) return { comando: c, caminho: p };
-  }
-  return { comando: cmdPref || aliases[0] || '', caminho: '' };
-}
+const executorCli = criarExecutorCli({ homeDir: HOME_DIR, obterExtraPath: () => amb().extraPathCli });
+const {
+  montarEnvCli,
+  procurarBinarioNoSistema,
+  procurarBinarioComAliases,
+  extrairVersaoBinario,
+  spawnSeguro,
+  pararFilhos,
+  contarFilhos,
+  executarCliTexto: sh
+} = executorCli;
 
 async function escanearClisSistema() {
   const mapa = perfis();
@@ -1746,7 +1605,7 @@ const cicloTimer = setInterval(() => {
 cicloTimer.unref?.();
 
 // ============================================================================
-// ADAPTADORES DE IA (GEMINI, OPENAI-COMPAT, OLLAMA, CLI) — 100% REAIS
+// CONFIGURAÇÃO EFETIVA DOS MOTORES DE IA
 // ============================================================================
 
 const cfgEfetiva = a => {
@@ -1796,152 +1655,18 @@ const cfgEfetiva = a => {
   };
 };
 
-function montarComandoFinalCli(ef, promptFull) {
-  const ac = agCfg();
-  const cmdBase = String(ef.comando || '').trim();
-  const profile = AGENT_PROFILES[ef.cliId]
-    || Object.values(AGENT_PROFILES).find(p => p.bin === cmdBase || (p.aliases || []).includes(cmdBase))
-    || null;
-  const pref = profile ? (ac.preferencias?.[profile.id] || {}) : {};
-  const cmdExec = String(pref.comando || cmdBase || profile?.bin || '').trim();
-  const found = procurarBinarioComAliases(cmdExec, profile?.aliases || []);
-  const bin = found.caminho || cmdExec;
-
-  const permEfetiva = (pref.permissoes && pref.permissoes !== 'herdar') ? pref.permissoes : (ac.permissoesPadrao || 'ask');
-  const permFlags = (profile?.permissionFlags?.[permEfetiva] || []);
-  const modelVal = String(pref.modelo || (ef.modelo && !ef.modelo.endsWith('-cli') ? ef.modelo : '') || '').trim();
-  const modelFlags = (profile?.supportsModel && profile.modelFlag && modelVal) ? [profile.modelFlag, modelVal] : [];
-  const effortVal = String(pref.effort || '').trim();
-  const effortFlags = (profile?.supportsEffort && profile.effortFlag && effortVal) ? [profile.effortFlag, effortVal] : [];
-  const extraArgs = Array.isArray(pref.extraArgs) && pref.extraArgs.length ? pref.extraArgs : [];
-  const promptFlags = Array.isArray(profile?.promptFlag) && profile.promptFlag.length
-    ? profile.promptFlag
-    : (Array.isArray(ef.args) && ef.args.length ? ef.args : ['-p']);
-
-  // Evita duplicar subcomando (ex.: kiro-cli "chat" em full_access + promptFlag "chat")
-  const managed = [...permFlags, ...modelFlags, ...effortFlags, ...extraArgs];
-  const pfLimpo = promptFlags.filter(f => !(f === 'chat' && managed.includes('chat')));
-  const finalArgs = [...managed, ...pfLimpo, promptFull];
-
-  const permEnv = profile?.permissionEnv?.[permEfetiva] || {};
-  const finalEnv = { ...montarEnvCli(), ...permEnv, ...(pref.env || {}) };
-  if (ef.mcpsAtivos?.length) finalEnv.AYLLU_MCPS_JSON = JSON.stringify(ef.mcpsAtivos);
-
-  return { bin, cmdExec, finalArgs, finalEnv };
-}
-
-const ad = {
-  async gemini(a, p, sig, ef) {
-    const chave = String(ef.apiKey || (ef.chaveEnv ? process.env[ef.chaveEnv] : '') || '').trim();
-    if (!chave) throw new Error(`Chave ausente: cole sua API Key na conta ou defina ${ef.chaveEnv || 'GEMINI_API_KEY'} no ambiente`);
-    const modelo = (ef.modelo || 'gemini-2.5-flash').trim();
-    const baseRaw = String(ef.url || '').trim();
-    const base = (baseRaw && /^https?:\/\//i.test(baseRaw) && !baseRaw.includes('localhost:11434')
-      ? baseRaw
-      : 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
-    const body = {
-      contents: [{ parts: [{ text: p }] }],
-      generationConfig: { temperature: Number(ef.temperatura ?? 0.3), maxOutputTokens: Number(ef.maxTokens ?? 8192) }
-    };
-    if (ef.promptSistema) body.systemInstruction = { parts: [{ text: ef.promptSistema }] };
-    const r = await fetch(`${base}/models/${encodeURIComponent(modelo)}:generateContent`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': chave },
-      body: JSON.stringify(body), signal: sig
-    });
-    if (r.status === 429) throw new Limite();
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message ? `Gemini (${r.status}): ${j.error.message}` : `Gemini HTTP ${r.status}`);
-    return { texto: j.candidates?.[0]?.content?.parts?.map(x => x.text).join('') ?? '', tokens: j.usageMetadata?.totalTokenCount ?? Math.ceil(p.length / 4) };
-  },
-  async openai(a, p, sig, ef) {
-    const chave = String(ef.apiKey || (ef.chaveEnv ? process.env[ef.chaveEnv] : '') || '').trim();
-    const base = (ef.url && !ef.url.includes('localhost:11434') ? ef.url : 'https://api.openai.com/v1').replace(/\/+$/, '');
-    const msgs = ef.promptSistema ? [{ role: 'system', content: ef.promptSistema }, { role: 'user', content: p }] : [{ role: 'user', content: p }];
-    const headers = { 'content-type': 'application/json' };
-    if (chave) headers.authorization = `Bearer ${chave}`;
-    const r = await fetch(`${base}/chat/completions`, {
-      method: 'POST', headers,
-      body: JSON.stringify({ model: ef.modelo || 'gpt-4o-mini', messages: msgs, temperature: Number(ef.temperatura ?? 0.3), max_tokens: Number(ef.maxTokens ?? 4096) }),
-      signal: sig
-    });
-    if (r.status === 429) throw new Limite();
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message ? `OpenAI (${r.status}): ${j.error.message}` : `OpenAI HTTP ${r.status}`);
-    return { texto: j.choices?.[0]?.message?.content ?? '', tokens: j.usage?.total_tokens ?? Math.ceil(p.length / 4) };
-  },
-  async anthropic(a, p, sig, ef) {
-    const chave = String(ef.apiKey || (ef.chaveEnv ? process.env[ef.chaveEnv] : '') || '').trim();
-    if (!chave) throw new Error(`Chave ausente: cole sua API Key ou defina ${ef.chaveEnv || 'ANTHROPIC_API_KEY'} no ambiente`);
-    const base = (ef.url && !ef.url.includes('localhost:11434') ? ef.url : 'https://api.anthropic.com/v1').replace(/\/+$/, '');
-    const body = {
-      model: ef.modelo || 'claude-sonnet-4-20250514',
-      max_tokens: Number(ef.maxTokens ?? 4096),
-      temperature: Number(ef.temperatura ?? 0.3),
-      messages: [{ role: 'user', content: p }]
-    };
-    if (ef.promptSistema) body.system = ef.promptSistema;
-    const r = await fetch(`${base}/messages`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': chave, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify(body), signal: sig
-    });
-    if (r.status === 429) throw new Limite();
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message ? `Anthropic (${r.status}): ${j.error.message}` : `Anthropic HTTP ${r.status}`);
-    const txt = (j.content || []).map(x => x.text || '').join('');
-    return { texto: txt, tokens: (j.usage?.input_tokens || 0) + (j.usage?.output_tokens || 0) || Math.ceil(p.length / 4) };
-  },
-  async ollama(a, p, sig, ef) {
-    const body = { model: ef.modelo, prompt: p, stream: false, options: { temperature: Number(ef.temperatura ?? 0.3), num_predict: Number(ef.maxTokens ?? 4096) } };
-    if (ef.promptSistema) body.system = ef.promptSistema;
-    const r = await fetch((ef.url || 'http://localhost:11434').replace(/\/+$/, '') + '/api/generate', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: sig
-    });
-    if (r.status === 429) throw new Limite();
-    if (!r.ok) throw new Error('Ollama HTTP ' + r.status);
-    const j = await r.json();
-    return { texto: j.response ?? '', tokens: (j.eval_count || 0) + (j.prompt_eval_count || 0) };
-  },
-  cli(a, p, sig, ef, cwdAlvo) {
-    return new Promise((ok, no) => {
-      if (sig?.aborted) return no(sig.reason ?? new Cancelado());
-      const promptFull = ef.promptSistema ? `${ef.promptSistema}\n\n${p}` : p;
-      const { bin, cmdExec, finalArgs, finalEnv } = montarComandoFinalCli(ef, promptFull);
-      if (MOTORES_SISTEMA_BLOQUEADOS.has(cmdExec)) {
-        return no(new Error(`"${cmdExec}" é ferramenta de sistema e não pode ser usada como motor de IA`));
-      }
-      const cwdCheck = validarCwdProjetoSeguro(cwdAlvo, DATA_DIR);
-      if (!cwdCheck.ok || !cwdCheck.cwd) {
-        return no(new Error(cwdCheck.erro || 'Diretorio de trabalho do projeto invalido ou nao autorizado.'));
-      }
-      const bloq = verificarComandoDestrutivo(`${cmdExec} ${finalArgs.slice(0, -1).join(' ')}`);
-      if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (${bloq})`));
-      const c = spawnSeguro(bin, finalArgs, { cwd: cwdCheck.cwd, env: finalEnv });
-      filhos.add(c);
-      let o = '', e = '';
-      const matar = () => c.kill();
-      sig?.addEventListener('abort', matar, { once: true });
-      c.stdout.on('data', d => o += d);
-      c.stderr.on('data', d => e += d);
-      c.on('error', err => { sig?.removeEventListener('abort', matar); filhos.delete(c); no(err); });
-      c.on('close', (code, signal) => {
-        sig?.removeEventListener('abort', matar);
-        filhos.delete(c);
-        if (sig?.aborted) return no(sig.reason ?? new Cancelado());
-        if (signal) return no(new Cancelado());
-        if (/quota|rate.?limit|limit reached|429/i.test(e + o.slice(-500))) return no(new Limite(extrairCooldownMinDeErro(e + o.slice(-500))));
-        if (code !== 0) return no(new Error((e || o || `CLI encerrou com código ${code}`).trim().slice(-300)));
-        ok({ texto: o, tokens: Math.ceil((promptFull.length + o.length) / 4) });
-      });
-    });
-  }
-};
+const ad = criarAdaptadoresIa({
+  executorCli,
+  perfis: AGENT_PROFILES,
+  obterConfigAgentes: agCfg,
+  motoresBloqueados: MOTORES_SISTEMA_BLOQUEADOS,
+  dataDir: DATA_DIR,
+  verificarComandoDestrutivo
+});
 
 // ============================================================================
 // EXECUÇÃO PARALELA POR PRÉDIO / PROJETO
 // ============================================================================
-
-const sh = (cwd, c, args) => new Promise(r => execFileSeguro(c, args, { cwd, env: montarEnvCli() }, (e, o) => r(e ? '' : o)));
 
 async function atualizarGitInfoProjeto(rt) {
   const init = fs.existsSync(path.join(rt.WD, '.git'));
@@ -1994,7 +1719,7 @@ async function rodaNoProjeto(rt, a, p, descCurta, parentSig) {
   try {
     const fn = ad[ef.adapter];
     if (!fn) throw new Error('Nenhuma IA real configurada para esta conta. Conecte um motor em Motores IA.');
-    const r = await fn(a, p, ctrl.signal, ef, rt.WD);
+    const r = await fn(p, ctrl.signal, ef, rt.WD);
     a.usados += r.tokens;
     if (contaObj) contaObj.tokensUsados += r.tokens;
     const durMs = Date.now() - inicio;
@@ -2767,7 +2492,7 @@ wss.on('connection', (ws, req) => {
         registrarAtividade(rt, 'Execução interrompida pelo usuário', 'sistema', 'warn');
         send({ t: 'parado', projetoId: rt.id });
       }
-      if (d.todos) filhos.forEach(c => c.kill());
+      if (d.todos) pararFilhos();
       snap();
     } else if (d.t === 'dormir') {
       const par = localizarAgenteGlobal(d.id);
@@ -2927,7 +2652,7 @@ wss.on('connection', (ws, req) => {
           ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: `Conectado · Ollama ativo (${qtd} modelo(s) local)` }));
         } else if (c.adapter === 'gemini' || c.adapter === 'openai' || c.adapter === 'anthropic') {
           const fn = ad[c.adapter];
-          const r = await fn({ nome: 'Teste', papel: 'codador' }, 'Responda apenas: CONECTADO', ctrl.signal, { ...c, maxTokens: 32 }, ROOT);
+          const r = await fn('Responda apenas: CONECTADO', ctrl.signal, { ...c, maxTokens: 32 });
           clearTimeout(tmr);
           ws.send(JSON.stringify({ t: 'resultadoTesteConta', id: c.id, ok: true, ms: Date.now() - ini, detalhe: `Conectado · ${r.texto.trim().slice(0, 90) || (c.modelo || c.adapter)}` }));
         } else {
@@ -3078,19 +2803,16 @@ wss.on('connection', (ws, req) => {
         const proc = spawnSeguro(bin, profile.installSpec.args, { cwd: DATA_DIR, env: montarEnvCli() });
         const rec = { proc, cancelado: false };
         instalacoesAtivas.set(id, rec);
-        filhos.add(proc);
         let out = '', err = '';
         proc.stdout.on('data', chunk => { out += chunk.toString(); });
         proc.stderr.on('data', chunk => { err += chunk.toString(); });
         proc.on('error', e => {
           instalacoesAtivas.delete(id);
-          filhos.delete(proc);
           if (rec.cancelado) send({ t: 'statusInstalacaoCli', id, estado: 'cancelado', detalhe: 'Cancelado' });
           else send({ t: 'statusInstalacaoCli', id, estado: 'erro', detalhe: e.message });
         });
         proc.on('close', async (code, signal) => {
           instalacoesAtivas.delete(id);
-          filhos.delete(proc);
           if (rec.cancelado || signal) {
             send({ t: 'statusInstalacaoCli', id, estado: 'cancelado', detalhe: 'Cancelado' });
             return;
@@ -3266,7 +2988,6 @@ wss.on('connection', (ws, req) => {
       registrarAtividade(rt, `Terminal: ${linha.slice(0, 90)}`, 'voce', 'info');
       try {
         const proc = spawnSeguro(bin, args, { cwd: cwdExec, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
-        filhos.add(proc);
         const tmr = setTimeout(() => { try { proc.kill(); } catch {} }, 30000);
         proc.stdout.on('data', chunk => {
           if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'out', texto: chunk.toString() }));
@@ -3276,12 +2997,10 @@ wss.on('connection', (ws, req) => {
         });
         proc.on('error', err => {
           clearTimeout(tmr);
-          filhos.delete(proc);
           if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'err', texto: `Erro ao executar "${cmdRaw}": ${err.message}\n` }));
         });
         proc.on('close', code => {
           clearTimeout(tmr);
-          filhos.delete(proc);
           if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'terminalSaida', sessaoId, tipo: 'done', codigo: code ?? 0 }));
         });
       } catch (err) {
@@ -3401,7 +3120,7 @@ wss.on('connection', (ws, req) => {
           rt.abortAtual?.abort(new Cancelado());
           Object.values(rt.A).forEach(a => a.ctrl?.abort());
         }
-        filhos.forEach(c => { try { c.kill(); } catch {} });
+        pararFilhos({ ignorarErros: true });
         cfg = criarConfigLimpa();
         estatisticas.tarefasConcluidas = 0;
         estatisticas.tempoTotalMs = 0;
@@ -3454,10 +3173,7 @@ export async function encerrarServidorAyllu() {
     try { rec.cancelado = true; rec.proc?.kill(); } catch {}
   }
   instalacoesAtivas.clear();
-  for (const c of filhos) {
-    try { c.kill(); } catch {}
-  }
-  filhos.clear();
+  pararFilhos({ ignorarErros: true, limpar: true });
   for (const ws of clients) {
     try { ws.terminate(); } catch {}
   }
