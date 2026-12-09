@@ -153,6 +153,15 @@
     .asset-row:hover { background: rgba(255, 255, 255, 0.04); }
     .asset-meta { font-size: 11.5px; color: var(--dim); }
 
+    .install-guide { margin-top: 16px; padding: 16px; }
+    .install-guide h3 { margin: 0; font-size: 14.5px; }
+    .install-step { padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .install-step:last-child { padding-bottom: 0; border-bottom: 0; }
+    .install-step h4 { margin: 0 0 4px; font-size: 13px; }
+    .install-step p { margin: 0; color: var(--muted); font-size: 13px; }
+    .install-step p + p { margin-top: 6px; }
+    .install-step code { color: var(--text); overflow-wrap: anywhere; }
+
     pre {
       margin: 12px 0 0;
       padding: 14px 16px;
@@ -215,10 +224,24 @@
           <span class="asset-meta">macOS .dmg/.zip · Windows .exe · SHA256SUMS.txt</span>
         </a>
       </div>
-      <pre class="mono"># Verificar integridade após baixar (macOS / Linux)
-shasum -a 256 -c SHA256SUMS.txt
-
-# Rodar localmente a partir do código-fonte
+      <div class="assets-box install-guide">
+        <h3>Instalação de versões sem assinatura</h3>
+        <div class="install-step">
+          <h4>Confira a integridade antes de instalar</h4>
+          <p>Baixe o instalador e o <code class="mono">SHA256SUMS.txt</code> da mesma release. Na pasta do download, rode <code class="mono">shasum -a 256 Ayllu-*.dmg</code> no Terminal do macOS ou <code class="mono">Get-FileHash -Algorithm SHA256 .\Ayllu-*.exe</code> no PowerShell do Windows.</p>
+          <p>Prossiga se o hash coincidir com o da linha do mesmo arquivo em <code class="mono">SHA256SUMS.txt</code>.</p>
+        </div>
+        <div class="install-step">
+          <h4>macOS (Gatekeeper)</h4>
+          <p>Abra o <code class="mono">.dmg</code> e arraste o Ayllu para <strong>Aplicativos</strong>. Ao tentar abrir o app, o Gatekeeper pode bloqueá-lo porque esta versão não tem assinatura de desenvolvedor nem notarização da Apple.</p>
+          <p>Abra <strong>Ajustes do Sistema → Privacidade e Segurança</strong> e escolha <strong>Abrir Mesmo Assim</strong>, ou rode <code class="mono">xattr -cr /Applications/Ayllu.app</code> no Terminal e abra o app novamente.</p>
+        </div>
+        <div class="install-step">
+          <h4>Windows (SmartScreen)</h4>
+          <p>Abra o instalador <code class="mono">.exe</code>. Se o SmartScreen mostrar um aviso, clique em <strong>Mais informações → Executar assim mesmo</strong>.</p>
+        </div>
+      </div>
+      <pre class="mono"># Rodar localmente a partir do código-fonte
 git clone https://github.com/bieuzl/ayllu.git &amp;&amp; cd ayllu &amp;&amp; npm install &amp;&amp; npm run electron:dev</pre>
     </section>
 

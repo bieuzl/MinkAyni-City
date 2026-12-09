@@ -123,6 +123,14 @@ jobs:
           name: Ayllu ${{ steps.tag.outputs.name }}
           make_latest: true
           generate_release_notes: true
+          body: |
+            ## Instalação de versões sem assinatura
+
+            **Confira a integridade antes de instalar.** Baixe o instalador e o `SHA256SUMS.txt` da mesma release. Na pasta do download, rode `shasum -a 256 Ayllu-*.dmg` no Terminal do macOS ou `Get-FileHash -Algorithm SHA256 .\Ayllu-*.exe` no PowerShell do Windows. Prossiga se o hash coincidir com o da linha do mesmo arquivo em `SHA256SUMS.txt`.
+
+            **macOS (Gatekeeper).** Abra o `.dmg` e arraste o Ayllu para **Aplicativos**. Ao tentar abrir o app, o Gatekeeper pode bloqueá-lo porque esta versão não tem assinatura de desenvolvedor nem notarização da Apple. Abra **Ajustes do Sistema → Privacidade e Segurança** e escolha **Abrir Mesmo Assim**, ou rode `xattr -cr /Applications/Ayllu.app` no Terminal e abra o app novamente.
+
+            **Windows (SmartScreen).** Abra o instalador `.exe`. Se o SmartScreen mostrar um aviso, clique em **Mais informações → Executar assim mesmo**.
           files: |
             release-assets/*.dmg
             release-assets/*.zip
