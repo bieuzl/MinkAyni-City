@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ehExecutavel, execFileSeguro, type criarExecutorCli } from './cli-runner.js';
+import { ehExecutavel, type criarExecutorCli } from './cli-runner.js';
 import type { ProjetoRuntime } from './project-runtime.js';
 
 interface ResultadoDocker {
@@ -24,14 +24,14 @@ interface ContainerCompose {
 }
 
 interface DependenciasDocker {
-  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioNoSistema'>;
+  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioNoSistema' | 'execFileSeguro'>;
   root: string;
   homeDir: string;
   estaDentroDe: (alvo: string, base: string) => boolean;
 }
 
 export function criarServicoDocker({ executorCli, root, homeDir, estaDentroDe }: DependenciasDocker) {
-  const { montarEnvCli, procurarBinarioNoSistema } = executorCli;
+  const { montarEnvCli, procurarBinarioNoSistema, execFileSeguro } = executorCli;
 
   const ARQUIVOS_COMPOSE = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'];
 

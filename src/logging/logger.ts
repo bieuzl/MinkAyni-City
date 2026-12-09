@@ -66,6 +66,10 @@ function sanitizar(valor: unknown, ancestrais: WeakSet<object>, profundidade: nu
   }
 }
 
+export function sanitizarRegistroLog(registro: unknown): ValorJson {
+  return sanitizar(registro, new WeakSet(), 0);
+}
+
 interface OpcoesLogger {
   dataDir: string;
   arquivo?: 'ayllu' | 'electron';
@@ -98,7 +102,7 @@ export function criarLogger({ dataDir, arquivo = 'ayllu', limiteBytes = LIMITE_B
         nivel,
         origem: arquivo,
         mensagem: sanitizarTexto(mensagem),
-        ...(metadados === undefined ? {} : { metadados: sanitizar(metadados, new WeakSet(), 0) })
+        ...(metadados === undefined ? {} : { metadados: sanitizarRegistroLog(metadados) })
       }) + '\n';
       fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
       rotacionar(Buffer.byteLength(linha));

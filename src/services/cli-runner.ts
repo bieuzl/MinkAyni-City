@@ -1,15 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  execFile,
   execFileSync,
   spawn,
-  type ChildProcess,
   type ChildProcessWithoutNullStreams,
-  type ExecException,
-  type ExecFileOptions,
   type SpawnOptionsWithoutStdio
 } from 'node:child_process';
+import { criarRastreadorProcessos } from './process-tracker.js';
 
 function expandirDirHome(p: string, homeDir: string) {
   if (!p) return '';
@@ -49,21 +46,9 @@ function montarInvocacaoSegura(bin: string, args: readonly string[] = []) {
   return { cmd: bin, args: listaArgs, optsExtra: process.platform === 'win32' ? { windowsHide: true } : {} };
 }
 
-export function execFileSeguro(
-  bin: string,
-  args: readonly string[],
-  opts: Omit<ExecFileOptions, 'encoding' | 'shell'>,
-  cb: (err: (Error & Pick<ExecException, 'code'>) | null, stdout: string, stderr: string) => void
-): ChildProcess | void {
-  let inv;
-  try {
-    inv = montarInvocacaoSegura(bin, args);
-  } catch (err) {
-    cb(err instanceof Error ? err : new Error(String(err)), '', '');
-    return;
-  }
-  return execFile(inv.cmd, inv.args, { ...opts, ...inv.optsExtra, encoding: 'utf8', shell: false }, cb);
-}
+type OpcoesSpawn = Pick<SpawnOptionsWithoutStdio, 'cwd' | 'env'>;
+type OpcoesExec = OpcoesSpawn & { timeout?: number; maxBuffer?: number };
+type ErroExec = Error & { code?: number | string };
 
 export function ehExecutavel(arq: string) {
   try {
@@ -74,10 +59,15 @@ export function ehExecutavel(arq: string) {
   } catch { return false; }
 }
 
-export function criarExecutorCli({ homeDir, obterExtraPath }: {
+export function criarExecutorCli({ homeDir, obterExtraPath, dataDir, avisar }: {
   homeDir: string;
   obterExtraPath: () => string;
+  dataDir?: string;
+  avisar?: (mensagem: string) => void;
 }) {
+  const rastreador = criarRastreadorProcessos(dataDir, avisar);
+  let encerrando = false;
+
   function obterDiretoriosPath() {
     const ehWin = process.platform === 'win32';
     const extras = String(obterExtraPath() || '')
@@ -159,27 +149,72 @@ export function criarExecutorCli({ homeDir, obterExtraPath }: {
     return { comando: cmdPref || aliases[0] || '', caminho: '' };
   }
 
-  const filhos = new Set<ChildProcessWithoutNullStreams>();
-
-  function spawnSeguro(bin: string, args: readonly string[], opts: Pick<SpawnOptionsWithoutStdio, 'cwd' | 'env'>) {
+  function iniciarProcesso(bin: string, args: readonly string[], opts: OpcoesSpawn, limparDescendentes: boolean) {
+    if (encerrando) throw new Error('Executor de CLI em encerramento.');
     const inv = montarInvocacaoSegura(bin, args);
-    const proc = spawn(inv.cmd, inv.args, { ...opts, ...inv.optsExtra, shell: false });
-    filhos.add(proc);
-    const remover = () => { filhos.delete(proc); };
-    proc.once('error', remover);
-    proc.once('close', remover);
+    const { marcador, env } = rastreador.prepararAmbiente(opts.env);
+    const proc = spawn(inv.cmd, inv.args, {
+      ...opts, ...inv.optsExtra, env, shell: false, detached: process.platform !== 'win32'
+    });
+    rastreador.registrar(proc, marcador, limparDescendentes);
     return proc;
   }
 
-  function pararFilhos({ ignorarErros = false, limpar = false } = {}) {
-    for (const proc of filhos) {
-      try {
-        proc.kill();
-      } catch (err) {
-        if (!ignorarErros) throw err;
-      }
+  function spawnSeguro(bin: string, args: readonly string[], opts: OpcoesSpawn) {
+    return iniciarProcesso(bin, args, opts, true);
+  }
+
+  function execFileSeguro(
+    bin: string,
+    args: readonly string[],
+    { timeout = 0, maxBuffer = 1024 * 1024, ...opts }: OpcoesExec,
+    cb: (err: ErroExec | null, stdout: string, stderr: string) => void
+  ) {
+    let proc: ChildProcessWithoutNullStreams;
+    try {
+      proc = iniciarProcesso(bin, args, opts, false);
+    } catch (erro) {
+      cb(erro instanceof Error ? erro : new Error(String(erro)), '', '');
+      return;
     }
-    if (limpar) filhos.clear();
+    let erro: ErroExec | null = null;
+    const parar = (falha: ErroExec) => {
+      if (erro) return;
+      erro = falha;
+      void rastreador.parar(proc);
+    };
+    const timer = timeout > 0 && setTimeout(() => parar(Object.assign(
+      new Error('Tempo limite da CLI excedido.'), { code: 'ETIMEDOUT' }
+    )), timeout);
+    const saida = [proc.stdout, proc.stderr].map(stream => {
+      const partes: Buffer[] = [];
+      let bytes = 0;
+      stream.on('data', (chunk: Buffer) => {
+        const restante = maxBuffer - bytes;
+        if (restante > 0) {
+          const parte = chunk.subarray(0, restante);
+          partes.push(parte);
+          bytes += parte.length;
+        }
+        if (chunk.length > restante) {
+          parar(Object.assign(new Error('Limite de saída da CLI excedido.'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }));
+        }
+      });
+      return () => Buffer.concat(partes).toString('utf8');
+    });
+    proc.once('error', falha => { erro ??= falha; });
+    proc.once('close', (code, signal) => {
+      if (timer) clearTimeout(timer);
+      if (code !== 0 || signal) {
+        erro ??= Object.assign(new Error(`CLI encerrou com ${signal || `código ${code}`}.`), { code: code ?? undefined });
+      }
+      cb(erro, saida[0]?.() ?? '', saida[1]?.() ?? '');
+    });
+  }
+
+  function encerrarFilhos() {
+    encerrando = true;
+    return rastreador.pararTodos();
   }
 
   function executarCliTexto(cwd: string, bin: string, args: readonly string[]): Promise<string> {
@@ -194,8 +229,12 @@ export function criarExecutorCli({ homeDir, obterExtraPath }: {
     procurarBinarioComAliases,
     extrairVersaoBinario,
     spawnSeguro,
-    pararFilhos,
+    execFileSeguro,
+    pararProcesso: rastreador.parar,
+    pararFilhos: rastreador.pararTodos,
+    recuperarOrfaos: rastreador.recuperarOrfaos,
+    encerrarFilhos,
     executarCliTexto,
-    contarFilhos: () => filhos.size
+    contarFilhos: rastreador.contar
   };
 }

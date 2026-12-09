@@ -1,10 +1,10 @@
 import { MOTORES_SISTEMA_BLOQUEADOS } from '../config/agent-profiles.js';
 import type { criarAdaptadoresIa } from './ai-adapters.js';
-import { execFileSeguro, type criarExecutorCli } from './cli-runner.js';
+import type { criarExecutorCli } from './cli-runner.js';
 import type { ContaConfig, ContaRuntime, McpConfig } from './project-runtime.js';
 
 interface DependenciasConexoes {
-  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioNoSistema'>;
+  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioNoSistema' | 'execFileSeguro'>;
   CONTAS: Readonly<Record<string, ContaRuntime>>;
   ad: ReturnType<typeof criarAdaptadoresIa>;
 }
@@ -14,7 +14,7 @@ function mensagemErro(erro: unknown) {
 }
 
 export function criarServicoConexoes({ executorCli, CONTAS, ad }: DependenciasConexoes) {
-  const { montarEnvCli, procurarBinarioNoSistema } = executorCli;
+  const { montarEnvCli, procurarBinarioNoSistema, execFileSeguro } = executorCli;
 
   function contaEstaPronta(c: ContaConfig) {
     if (!c || !c.adapter || c.adapter === 'demo') return false;

@@ -1,6 +1,6 @@
 import { AGENT_PROFILES, CATALOGO_CLIS } from '../config/agent-profiles.js';
 import type { criarEstadoConfig } from '../config/settings.js';
-import { execFileSeguro, type criarExecutorCli } from './cli-runner.js';
+import type { criarExecutorCli } from './cli-runner.js';
 
 interface StatusCliAuth {
   instalado: boolean;
@@ -27,7 +27,10 @@ function mensagemErro(erro: unknown) {
 
 export function criarFerramentasCli({ executorCli, config, dataDir }: DependenciasCli) {
   const { perfis, agCfg } = config;
-  const { montarEnvCli, procurarBinarioNoSistema, procurarBinarioComAliases, extrairVersaoBinario, spawnSeguro, executarCliTexto: sh } = executorCli;
+  const {
+    montarEnvCli, procurarBinarioNoSistema, procurarBinarioComAliases, extrairVersaoBinario,
+    spawnSeguro, execFileSeguro, pararProcesso, executarCliTexto: sh
+  } = executorCli;
   const instalacoesAtivas = new Map<string, { proc: ReturnType<typeof spawnSeguro>; cancelado: boolean }>();
 
   let clisDetectadas = CATALOGO_CLIS.map(item => {
@@ -165,7 +168,7 @@ export function criarFerramentasCli({ executorCli, config, dataDir }: Dependenci
     const rec = instalacoesAtivas.get(id);
     if (rec) {
       rec.cancelado = true;
-      try { rec.proc.kill('SIGTERM'); } catch {}
+      void pararProcesso(rec.proc);
       instalacoesAtivas.delete(id);
       publicar({ id, estado: 'cancelado', detalhe: 'Cancelado' });
     }
@@ -173,7 +176,8 @@ export function criarFerramentasCli({ executorCli, config, dataDir }: Dependenci
 
   function encerrarInstalacoesCli() {
     for (const rec of instalacoesAtivas.values()) {
-      try { rec.cancelado = true; rec.proc.kill(); } catch {}
+      rec.cancelado = true;
+      void pararProcesso(rec.proc);
     }
     instalacoesAtivas.clear();
   }

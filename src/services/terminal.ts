@@ -21,14 +21,14 @@ type EventoTerminal =
     };
 
 interface DependenciasTerminal {
-  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioNoSistema' | 'spawnSeguro'>;
+  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioNoSistema' | 'spawnSeguro' | 'pararProcesso'>;
   config: Pick<ReturnType<typeof criarEstadoConfig>, 'analisarComando' | 'seg' | 'aprovacoesCmd'>;
   dataDir: string;
   registrarAtividade: ReturnType<typeof criarOrquestradorProjetos>['registrarAtividade'];
 }
 
 export function criarTerminalIntegrado({ executorCli, config, dataDir, registrarAtividade }: DependenciasTerminal) {
-  const { montarEnvCli, procurarBinarioNoSistema, spawnSeguro } = executorCli;
+  const { montarEnvCli, procurarBinarioNoSistema, spawnSeguro, pararProcesso } = executorCli;
   const { analisarComando, seg, aprovacoesCmd } = config;
 
   return function executarTerminal(
@@ -90,7 +90,7 @@ export function criarTerminalIntegrado({ executorCli, config, dataDir, registrar
     registrarAtividade(rt, `Terminal: ${linha.slice(0, 90)}`, 'voce', 'info');
     try {
       const proc = spawnSeguro(bin, args, { cwd: cwdExec, env: { ...montarEnvCli(), FORCE_COLOR: '1' } });
-      const tmr = setTimeout(() => { try { proc.kill(); } catch {} }, 30000);
+      const tmr = setTimeout(() => { void pararProcesso(proc); }, 30000);
       proc.stdout.on('data', chunk => {
         emitir({ t: 'terminalSaida', sessaoId, tipo: 'out', texto: chunk.toString() });
       });

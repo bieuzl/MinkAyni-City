@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { consultarAtualizacoes } from '../updates.js';
 import { criarRotasBackup, type DependenciasBackup } from './backup.js';
+import { criarRotasDiagnostico } from './diagnostics.js';
 import { criarRotasDocker, type DependenciasDocker } from './docker.js';
 import { responderJson, type RotasApi } from './http.js';
 
@@ -8,13 +9,15 @@ export { responderJson } from './http.js';
 
 interface DependenciasApi extends DependenciasBackup {
   appVersion: string;
+  dataDir: string;
+  config: Parameters<typeof criarRotasDiagnostico>[0]['config'];
   db: DependenciasBackup['db'] & {
     listarExecucoesTarefas: (projetoId: string, limite: number) => unknown[];
   };
   docker: DependenciasDocker;
 }
 
-export function criarHandlerApi({ appVersion, versao, db, importarConfigBackup, docker }: DependenciasApi) {
+export function criarHandlerApi({ appVersion, versao, dataDir, config, db, importarConfigBackup, docker }: DependenciasApi) {
   const rotas: RotasApi = {
     'GET /api/health': (_q, r) => {
       return responderJson(r, 200, { ok: true });
@@ -33,6 +36,7 @@ export function criarHandlerApi({ appVersion, versao, db, importarConfigBackup, 
       return responderJson(r, status, payload);
     },
     ...criarRotasBackup({ versao, db, importarConfigBackup }),
+    ...criarRotasDiagnostico({ appVersion, dataDir, obterResumoBanco: db.obterResumoBanco, config }),
     ...criarRotasDocker(docker)
   };
 

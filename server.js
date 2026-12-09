@@ -54,7 +54,7 @@ encerrarNoProcesso = db.fechar;
 
 const conexoes = criarConexoesWs();
 const runtime = criarRuntimeServidor({
-  appVersion: APP_VERSION, versao: VERSAO, root: ROOT, armazenamento, db, send: conexoes.send
+  appVersion: APP_VERSION, versao: VERSAO, root: ROOT, armazenamento, db, send: conexoes.send, logger
 });
 const { tratarApiHttp } = runtime;
 
@@ -139,12 +139,14 @@ wss.on('connection', criarHandlersWs({ runtime, conexoes, obterSessao }));
 let servidorEncerrado = false;
 let encerramentoServidor;
 
-export function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
+export async function iniciarServidorAyllu(portaOverride = null, opcoes = {}) {
   servidorEncerrado = false;
   if (portaOverride) porta = Number(portaOverride);
   if (typeof opcoes?.sessionToken === 'string' && opcoes.sessionToken.trim().length >= 32) {
     sessionToken = opcoes.sessionToken.trim();
   }
+  await runtime.recuperarOrfaos();
+  if (servidorEncerrado) throw new Error('Servidor Ayllu em encerramento.');
   return new Promise((resolve, reject) => {
     const onErr = (err) => reject(err);
     srv.once('error', onErr);
@@ -167,7 +169,7 @@ export async function encerrarServidorAyllu() {
 
 async function encerrarRecursos() {
   servidorEncerrado = true;
-  runtime.encerrarProcessos();
+  const encerrarProcessos = runtime.encerrarProcessos();
   conexoes.encerrar();
   await new Promise(resolve => {
     try { wss.close(() => resolve()); } catch { resolve(); }
@@ -182,6 +184,7 @@ async function encerrarRecursos() {
       resolve();
     }
   });
+  await encerrarProcessos;
   db.fechar();
 }
 

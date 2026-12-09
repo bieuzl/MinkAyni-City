@@ -3,6 +3,7 @@ import { DIRETRIZES_SETOR, PORTES_VALIDOS, gerarSalasPorPorte } from '../config/
 import { criarEstadoConfig } from '../config/settings.js';
 import type { prepararArmazenamento } from '../config/storage.js';
 import { objetoConfig } from '../config/values.js';
+import type { criarLogger } from '../logging/logger.js';
 import { criarHandlerApi } from '../routes/index.js';
 import { criarAdaptadoresIa } from '../services/ai-adapters.js';
 import { montarSnapshotCidade } from '../services/city-snapshot.js';
@@ -30,9 +31,10 @@ interface DependenciasServidor {
   armazenamento: ReturnType<typeof prepararArmazenamento>;
   db: BancoRuntime;
   send: Parameters<typeof criarOrquestradorProjetos>[0]['send'];
+  logger: Pick<ReturnType<typeof criarLogger>, 'warn'>;
 }
 
-export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, db, send }: DependenciasServidor) {
+export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, db, send, logger }: DependenciasServidor) {
   const { dataDir, homeDir, vault, raizesBloqueadasProjeto, raizesBloqueadasNotasFallback, estaDentroDe } = armazenamento;
   const config = criarEstadoConfig(db.carregarConfigCompleta, vault);
   const {
@@ -51,7 +53,7 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
   sincronizarCidade();
   persistirConfigDisco();
 
-  const executorCli = criarExecutorCli({ homeDir, obterExtraPath: () => amb().extraPathCli });
+  const executorCli = criarExecutorCli({ homeDir, dataDir, avisar: logger.warn, obterExtraPath: () => amb().extraPathCli });
   const { pararFilhos, contarFilhos, executarCliTexto: sh } = executorCli;
   const git = criarServicoGit(sh);
   const cli = criarFerramentasCli({ executorCli, config, dataDir });
@@ -93,7 +95,7 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
   }
 
   const tratarApiHttp = criarHandlerApi({
-    appVersion, versao, db,
+    appVersion, versao, dataDir, config, db,
     importarConfigBackup: dadosBrutos => {
       config.importarConfigBackup(objetoConfig(dadosBrutos));
       sincronizarCidade();
@@ -124,13 +126,14 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
     return coletarRecursosSistema(obterConfig().porta, contarFilhos());
   }
 
-  function resetarEstadoLimpo() {
+  async function resetarEstadoLimpo() {
     for (const rt of PROJETOS.values()) cancelarExecucoesProjeto(rt);
-    pararFilhos({ ignorarErros: true });
+    const limpeza = pararFilhos();
     config.restaurarConfigLimpa();
     db.limparHistorico();
     sincronizarCidade();
     persistirConfigDisco();
+    await limpeza;
     return cli.escanearClisSistema();
   }
 
@@ -138,13 +141,14 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
     clearInterval(cicloTimer);
     for (const rt of PROJETOS.values()) cancelarExecucoesProjeto(rt);
     cli.encerrarInstalacoesCli();
-    pararFilhos({ ignorarErros: true, limpar: true });
+    return executorCli.encerrarFilhos();
   }
 
   return {
     config, projetos, git, cli, integracoes, notas, conexoesIa, orquestrador,
     executarTerminal, tratarApiHttp, pararFilhos, snap, atualizarGitInfoCidade,
     atualizarEstadoInicial, lerRecursos, resetarEstadoLimpo, encerrarProcessos,
+    recuperarOrfaos: executorCli.recuperarOrfaos,
     raizesBloqueadasProjeto
   };
 }

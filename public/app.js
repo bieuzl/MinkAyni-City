@@ -4175,18 +4175,37 @@ $('btn-limpar-estado').onclick = async () => {
 };
 
 function sincronizarJsonBruto() {}
+function baixarJson(dados, nome) {
+  const a = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
+  a.href = url;
+  a.download = nome;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 $('btn-export-json')?.addEventListener('click', async () => {
   try {
     const res = await fetchApi('/api/backup/export');
     const dados = await res.json();
     if (!res.ok || !dados.ok) throw new Error(dados.erro || `HTTP ${res.status}`);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
-    a.download = 'ayllu-backup.json';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    baixarJson(dados, 'ayllu-backup.json');
   } catch (err) {
     atualizarIndicadorSave('Erro ao exportar backup: ' + err.message, 'erro');
+  }
+});
+$('btn-export-diagnostics')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const res = await fetchApi('/api/diagnostics/export');
+    const dados = await res.json();
+    if (!res.ok || !dados.ok) throw new Error(dados.erro || `HTTP ${res.status}`);
+    baixarJson(dados, `ayllu-diagnostico-${dados.exportedAt.slice(0, 10)}.json`);
+  } catch (err) {
+    atualizarIndicadorSave('Erro ao exportar diagnóstico: ' + err.message, 'erro');
+  } finally {
+    btn.disabled = false;
   }
 });
 $('inp-import-json')?.addEventListener('change', async e => {

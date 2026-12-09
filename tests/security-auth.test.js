@@ -321,6 +321,9 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
     const res = await requisicaoHttpRaw({ port: porta, path: '/', headers: { Host: `127.0.0.1:${porta}` } });
     assert.equal(res.status, 200);
     assert.equal(res.headers['content-security-policy'], montarHeaderCsp(porta));
+    const botao = res.body.match(/<button[^>]*id="btn-export-diagnostics"[^>]*>/)?.[0];
+    assert.ok(botao);
+    assert.doesNotMatch(botao, /\son\w+\s*=/i);
   });
 
   it('GET /api/backup/export com token valido mascara segredos com [REDACTED]', async () => {
@@ -366,6 +369,78 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
     assert.equal(exp.json.segredosMascarados, true);
     assert.ok(!exp.body.includes(segredoReal), 'Export nunca deve conter segredo em texto puro');
     assert.equal(exp.json.config.contas[0].apiKey, '[REDACTED]');
+  });
+
+  it('autentica a exportação de diagnóstico e exclui segredos da configuração e dos logs', async () => {
+    const headers = { Host: `127.0.0.1:${porta}` };
+    const req = { port: porta, path: '/api/diagnostics/export', headers };
+    assert.equal((await requisicaoHttpRaw(req)).status, 401);
+    headers[HEADER_TOKEN_AYLLU] = 'token-incorreto';
+    assert.equal((await requisicaoHttpRaw(req)).status, 401);
+    headers[HEADER_TOKEN_AYLLU] = sessionToken;
+
+    const chave = 'chave-configuracao-sem-prefixo';
+    const token = 'token-integracao-sem-prefixo';
+    const caminhoCli = 'texto-livre-configuracao';
+    const payload = JSON.stringify({
+      contas: [{ id: 'A', nome: 'Provedor', adapter: 'openai', apiKey: chave }],
+      integracoes: { github: { token } },
+      ambiente: { extraPathCli: caminhoCli, autoSalvarConfig: false },
+      seguranca: { aprovarComandosTerminal: true }
+    });
+    const imp = await requisicaoHttpRaw({
+      port: porta, method: 'POST', path: '/api/backup/import', body: payload,
+      headers: { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+    });
+    assert.equal(imp.status, 200);
+
+    const antes = await requisicaoHttpRaw(req);
+    assert.equal(antes.status, 200);
+    assert.deepEqual(antes.json.logs['electron.log'], { status: 'ausente', linhas: [] });
+    const timestamp = '2026-12-09T12:00:00.000Z';
+    const registro = JSON.stringify({
+      timestamp, nivel: 'error', mensagem: 'Falha fatal no processo',
+      metadados: {
+        evento: 'startup',
+        erro: { name: 'Error', code: 'EACCES', message: `x-ayllu-token: ${sessionToken}` },
+        nested: { apiKey: chave, cookie: 'cookie-secreto' }
+      }
+    });
+    const logs = path.join(tmpDir, 'logs');
+    fs.appendFileSync(path.join(logs, 'ayllu.log'), (registro + '\n').repeat(81));
+    fs.writeFileSync(path.join(logs, 'electron.log'), [
+      JSON.stringify({ timestamp, nivel: 'warn', mensagem: 'credencial-livre-sem-rotulo' }),
+      'JSON inválido com chave PEM-privada',
+      JSON.stringify({ timestamp, nivel: 'error', mensagem: 'Renderer encerrado inesperadamente',
+        metadados: { evento: 'render-process-gone', reason: 'crashed', exitCode: 1, sessionToken }
+      })
+    ].join('\n'));
+
+    const res = await requisicaoHttpRaw(req);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['cache-control'], 'no-store');
+    assert.equal(res.json.ambiente.ayllu, packageInfo.version);
+    assert.equal(res.json.ambiente.node, process.versions.node);
+    assert.equal(res.json.ambiente.plataforma, process.platform);
+    assert.equal(res.json.banco.status, 'ok');
+    assert.equal(res.json.banco.engine, 'node:sqlite');
+    assert.equal(res.json.config.ambiente.autoSalvarConfig, false);
+    assert.equal(res.json.config.seguranca.aprovarComandosTerminal, true);
+    assert.equal(res.json.logs['ayllu.log'].linhas.length, 80);
+    assert.deepEqual(res.json.logs['ayllu.log'].linhas.at(-1), {
+      timestamp, nivel: 'error', mensagem: 'Falha fatal no processo', evento: 'startup',
+      classeErro: 'Error', codigoErro: 'EACCES'
+    });
+    assert.deepEqual(res.json.logs['electron.log'].linhas, [
+      { timestamp, nivel: 'warn', mensagem: '[REDACTED]' },
+      { mensagem: '[REDACTED]' },
+      { timestamp, nivel: 'error', mensagem: 'Renderer encerrado inesperadamente',
+        evento: 'render-process-gone', motivo: 'crashed', codigoSaida: 1 }
+    ]);
+    for (const segredo of [sessionToken, chave, token, caminhoCli, tmpDir, 'cookie-secreto',
+      'credencial-livre-sem-rotulo', 'PEM-privada', 'apiKey', 'x-ayllu-token', 'sessionToken']) {
+      assert.ok(!res.body.includes(segredo), 'O pacote contém um campo ou valor sensível');
+    }
   });
 
   it('aceita token por cabeçalho, ignora mensagens inválidas e encerra a conexão ativa', { timeout: 5000 }, async t => {

@@ -45,7 +45,7 @@ interface PreferenciasCli {
 }
 
 interface DependenciasAdaptadores {
-  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioComAliases' | 'spawnSeguro'>;
+  executorCli: Pick<ReturnType<typeof criarExecutorCli>, 'montarEnvCli' | 'procurarBinarioComAliases' | 'spawnSeguro' | 'pararProcesso'>;
   perfis: Readonly<Record<string, PerfilCli>>;
   obterConfigAgentes: () => {
     permissoesPadrao?: string;
@@ -232,14 +232,18 @@ export function criarAdaptadoresIa({
       if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (${bloq})`));
       const c = executorCli.spawnSeguro(bin, finalArgs, { cwd: cwdCheck.cwd, env: finalEnv });
       let o = '', e = '';
-      const matar = () => c.kill();
+      let encerramento: Promise<void> | undefined;
+      const matar = () => { encerramento = executorCli.pararProcesso(c); };
       sig?.addEventListener('abort', matar, { once: true });
       c.stdout.on('data', d => o += d);
       c.stderr.on('data', d => e += d);
       c.on('error', err => { sig?.removeEventListener('abort', matar); no(err); });
-      c.on('close', (code, signal) => {
+      c.on('close', async (code, signal) => {
         sig?.removeEventListener('abort', matar);
-        if (sig?.aborted) return no(sig.reason ?? new Cancelado());
+        if (sig?.aborted) {
+          await encerramento;
+          return no(sig.reason ?? new Cancelado());
+        }
         if (signal) return no(new Cancelado());
         if (/quota|rate.?limit|limit reached|429/i.test(e + o.slice(-500))) return no(new Limite(extrairCooldownMinDeErro(e + o.slice(-500))));
         if (code !== 0) return no(new Error((e || o || `CLI encerrou com código ${code}`).trim().slice(-300)));
