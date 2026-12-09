@@ -1811,18 +1811,18 @@ export function obterCanvasTelhadoPredio(porte = 'sede') {
 }
 
 
-export function desenharJanelasAcesasFachada(ctx, geom, trabalhandoQtd, t) {
-  if (trabalhandoQtd <= 0) return;
+export function desenharJanelasAcesasFachada(ctx, geom, trabalhandoQtd, solar) {
+  if (solar.night < .04) return;
   const { lote, offsetX, offsetY, porte } = geom;
   const sp = SPECS_PORTE[porte] || SPECS_PORTE.sede;
   const bx = lote.x + offsetX + 120, by = lote.y + offsetY + 144, bw = sp.predioW + 20, bh = 624;
   let k = 0;
   for (let wx = bx + 38; wx < bx + bw - 56; wx += 64, k++) {
     if (Math.abs(wx - (bx + (bw >> 1))) < 55) continue;
-    const acesa = ((k + ((t / 600) | 0)) % Math.max(1, 4 - Math.min(3, trabalhandoQtd))) === 0 || k < trabalhandoQtd * 2;
+    const acesa = (k + lote.idx) % Math.max(2, 5 - Math.min(3, trabalhandoQtd)) === 0;
     if (acesa) {
-      R(ctx, '#fde68a', wx + 2, by + bh - 34, 34, 18);
-      R(ctx, '#fef9c3', wx + 5, by + bh - 31, 14, 12);
+      R(ctx, solar.corLuz, wx + 2, by + bh - 34, 34, 18);
+      R(ctx, '#fff2cd', wx + 5, by + bh - 31, 14, 12);
     }
   }
 }
@@ -2156,6 +2156,19 @@ function lerpRgba(c1, c2, t) {
   return `rgba(${Math.round(lerp(c1[0], c2[0], k))},${Math.round(lerp(c1[1], c2[1], k))},${Math.round(lerp(c1[2], c2[2], k))},${lerp(c1[3], c2[3], k).toFixed(3)})`;
 }
 
+// Horários locais e níveis de luz usados pelo ciclo automático.
+const MARCOS_SOLARES = [
+  [5.5, [17, 24, 49, .48], 1, 0],
+  [6.4, [240, 139, 106, .16], .42, .65],
+  [7.5, [244, 206, 157, .05], 0, .1],
+  [12, [24, 39, 60, .03], 0, 0],
+  [15.5, [241, 193, 126, .05], 0, .12],
+  [17.65, [233, 149, 87, .17], .12, .82],
+  [18.25, [195, 118, 108, .23], .28, .58],
+  [18.85, [72, 66, 112, .32], .68, .22],
+  [19.5, [17, 24, 49, .48], 1, 0]
+];
+
 export function obterEstadoSolar(modo = 'auto', agora = new Date()) {
   let horaNum = agora.getHours() + agora.getMinutes() / 60 + agora.getSeconds() / 3600;
   if (modo === 'manha') horaNum = 8.25;
@@ -2166,62 +2179,32 @@ export function obterEstadoSolar(modo = 'auto', agora = new Date()) {
   const mm = String(Math.floor((horaNum % 1) * 60)).padStart(2, '0');
   const horaFmt = `${hh}:${mm}`;
 
-  // Sombras solares: longas para oeste de manhã, curtas ao meio-dia, longas para leste no fim de tarde
-  const diaProgresso = Math.max(0, Math.min(1, (horaNum - 5.5) / 13.5)); // 05:30 -> 19:00
-  const ehDiaSol = horaNum >= 5.5 && horaNum <= 19.25;
-  const sunDx = ehDiaSol ? lerp(-34, 38, diaProgresso) : 14;
-  const sunDy = ehDiaSol ? lerp(20, 10, Math.sin(diaProgresso * Math.PI)) : 16;
+  // Luz e atmosfera interpoladas entre os horários locais de referência.
+  const indice = MARCOS_SOLARES.findIndex(([hora]) => hora > horaNum);
+  const [inicio, fim] = indice > 0 ? MARCOS_SOLARES.slice(indice - 1, indice + 1) : [MARCOS_SOLARES[0], MARCOS_SOLARES[0]];
+  const p = inicio === fim ? 0 : (horaNum - inicio[0]) / (fim[0] - inicio[0]);
+  const suave = p * p * (3 - 2 * p);
+  const [tintaInicial, noiteInicial, douradoInicial] = inicio.slice(1);
+  const [tintaFinal, noiteFinal, douradoFinal] = fim.slice(1);
+  const night = lerp(noiteInicial, noiteFinal, suave);
+  const golden = lerp(douradoInicial, douradoFinal, suave);
+  const tintColor = lerpRgba(tintaInicial, tintaFinal, suave);
+  const fase = horaNum < 5.5 || horaNum >= 19.5 ? 'Noite' :
+    horaNum < 7.5 ? 'Amanhecer' : horaNum < 15.5 ? 'Manhã' :
+      horaNum < 18.25 ? 'Tarde' : 'Entardecer';
 
-  // 5 fases contínuas
-  const cNoite = [10, 15, 34, 0.56];
-  const cAmanhecer = [251, 146, 120, 0.16];
-  const cDia = [15, 23, 42, 0.03];
-  const cTarde = [245, 130, 56, 0.22];
-  const cCrepusculo = [30, 34, 82, 0.42];
-
-  let fase = 'Noite', tintColor = lerpRgba(cNoite, cNoite, 0), night = 1, golden = 0, shadowAlpha = 0.22;
-
-  if (horaNum >= 5.5 && horaNum < 7.5) {
-    // 1. Amanhecer (05:30 - 07:30)
-    const k = (horaNum - 5.5) / 2.0;
-    fase = 'Amanhecer';
-    tintColor = k < 0.5 ? lerpRgba(cNoite, cAmanhecer, k * 2) : lerpRgba(cAmanhecer, cDia, (k - 0.5) * 2);
-    night = Math.max(0, 1 - k * 1.6);
-    golden = Math.sin(k * Math.PI) * 0.75;
-    shadowAlpha = lerp(0.24, 0.34, k);
-  } else if (horaNum >= 7.5 && horaNum < 15.5) {
-    // 2. Dia (07:30 - 15:30)
-    fase = 'Dia';
-    tintColor = lerpRgba(cDia, cDia, 0);
-    night = 0;
-    golden = 0;
-    shadowAlpha = 0.32;
-  } else if (horaNum >= 15.5 && horaNum < 18.25) {
-    // 3. Fim de Tarde / Golden Hour (15:30 - 18:15)
-    const k = (horaNum - 15.5) / 2.75;
-    fase = 'Fim de tarde';
-    tintColor = lerpRgba(cDia, cTarde, k);
-    night = Math.max(0, (k - 0.65) * 0.45);
-    golden = Math.sin(k * Math.PI * 0.85);
-    shadowAlpha = lerp(0.32, 0.42, k);
-  } else if (horaNum >= 18.25 && horaNum < 19.5) {
-    // 4. Crepúsculo (18:15 - 19:30)
-    const k = (horaNum - 18.25) / 1.25;
-    fase = 'Crepúsculo';
-    tintColor = k < 0.5 ? lerpRgba(cTarde, cCrepusculo, k * 2) : lerpRgba(cCrepusculo, cNoite, (k - 0.5) * 2);
-    night = lerp(0.16, 1, k);
-    golden = Math.max(0, (1 - k * 1.8) * 0.65);
-    shadowAlpha = lerp(0.40, 0.24, k);
-  } else {
-    // 5. Noite (19:30 - 05:30)
-    fase = 'Noite';
-    tintColor = lerpRgba(cNoite, cNoite, 0);
-    night = 1;
-    golden = 0;
-    shadowAlpha = 0.22;
-  }
-
-  return { fase, horaFmt, horaNum, sunDx, sunDy, shadowAlpha, tintColor, night, golden };
+  // O azimute percorre o eixo leste–oeste. A projeção comprime a profundidade.
+  const arco = Math.PI * Math.max(0, Math.min(1, (horaNum - 5.5) / 13.75));
+  const elevacao = Math.sin(arco);
+  const deslocamento = Math.min(140, 31 / (.18 + elevacao));
+  const sunDx = lerp(-Math.cos(arco) * deslocamento, 12, night);
+  const sunDy = lerp((.24 + .35 * elevacao) * deslocamento, 15, night);
+  return {
+    fase, horaFmt, horaNum, sunDx, sunDy, tintColor, night, golden,
+    shadowAlpha: lerp(.29 + elevacao * .10, .14, night),
+    penumbra: lerp(.22 - elevacao * .10, .45, night),
+    corLuz: lerpRgba([255, 213, 149, 1], [255, 233, 187, 1], night)
+  };
 }
 
 function estaNaVista(x, y, w, h, vista) {
@@ -2229,17 +2212,33 @@ function estaNaVista(x, y, w, h, vista) {
     y <= vista.y + vista.h && y + h >= vista.y;
 }
 
-export function desenharSombrasDinamicasCidade(ctx, solar, predios, geometrias, vista) {
+export function desenharSombrasDinamicasCidade(ctx, solar, sombras, geometrias, vista) {
   ctx.save();
-  ctx.fillStyle = `rgba(6, 10, 18, ${solar.shadowAlpha.toFixed(3)})`;
-  for (const p of predios) {
-    const x = p.x + solar.sunDx * p.altura, y = p.y + solar.sunDy * p.altura;
-    if (estaNaVista(x, y, p.w, p.h, vista)) ctx.fillRect(x, y, p.w, p.h);
-  }
-  for (const { predioBox: b } of geometrias) {
-    const x = b.x + solar.sunDx * 1.4, y = b.y + solar.sunDy * 1.4;
-    if (estaNaVista(x, y, b.w, b.h, vista)) ctx.fillRect(x, y, b.w, b.h);
-  }
+  ctx.fillStyle = '#122235';
+  const projetar = ({ x, y, w, h, altura }) => {
+    const dx = solar.sunDx * altura, dy = solar.sunDy * altura;
+    const alcance = 1 + solar.penumbra;
+    if (!estaNaVista(x + Math.min(0, dx) * alcance, y, w + Math.abs(dx) * alcance, h + dy * alcance, vista)) return;
+
+    // O contorno liga as faces externas à sombra. Cada objeto mantém um caminho curto.
+    const base = y + h, lateral = dx < 0 ? x : x + w;
+    const oposto = dx < 0 ? x + w : x;
+    for (const [fator, alpha] of [[alcance, .30], [1, .70]]) {
+      const sx = dx * fator, sy = dy * fator;
+      ctx.globalAlpha = solar.shadowAlpha * alpha;
+      ctx.beginPath();
+      ctx.moveTo(lateral, y);
+      ctx.lineTo(lateral + sx, y + sy);
+      ctx.lineTo(lateral + sx, base + sy);
+      ctx.lineTo(oposto + sx, base + sy);
+      ctx.lineTo(oposto, base);
+      ctx.lineTo(lateral, base);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+  for (const sombra of sombras) projetar(sombra);
+  for (const { predioBox } of geometrias.values()) projetar({ ...predioBox, altura: 1.55 });
   ctx.restore();
 }
 
@@ -2273,6 +2272,17 @@ export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista
   ctx.fillStyle = solar.tintColor;
   const { x, y, w, h } = vista;
   ctx.fillRect(x, y, w, h);
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = lerpRgba([192, 226, 217, .58], [164, 193, 223, .32], solar.night);
+  for (const reflexo of camadas.meta.reflexos) {
+    const { x, y, w } = reflexo;
+    if (!estaNaVista(x, y, w, 10, vista)) continue;
+    ctx.globalAlpha = .40 + .33 * Math.sin(t / 880 + x / 117);
+    ctx.fillRect(x, y, w, 5);
+    ctx.fillRect(x + w * .23, y + 9, w * .46, 3);
+  }
   ctx.restore();
 
   // 4. Luzes urbanas noturnas e de crepúsculo (janelas orgânicas estáveis + halos aditivos dos postes)

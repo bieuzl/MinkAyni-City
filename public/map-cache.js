@@ -19,7 +19,13 @@ function R(ctx, cor, x, y, w, h) {
 
 export const TAMANHO_TILE_MAPA = 1024;
 const LIMITE_TILES = 20;
-const RAIO_POSTE = 115;
+const RAIO_POSTE = 102;
+const MARGEM_SOMBRA = 210;
+
+function registrarSombra(meta, vista, x, y, w, h, altura) {
+  const sombra = { x, y, w, h, altura };
+  if (intersecta(sombra, vista, MARGEM_SOMBRA)) meta.sombras.push(sombra);
+}
 
 function intersecta(a, b, margem = 0) {
   return a.x + a.w + margem > b.x && a.x - margem < b.x + b.w &&
@@ -29,7 +35,8 @@ function intersecta(a, b, margem = 0) {
 function pintarLotes(ctx, lotes, vista, meta, detalhado) {
   // Árvore detalhada top-down com 3 variações de copa + sombra suave
   const desenharArvoreTopDown = (tx, ty, variacao = 0) => {
-    ctx.fillStyle = 'rgba(10, 22, 12, 0.30)';
+    registrarSombra(meta, vista, tx - 14, ty - 10, 28, 19, .38);
+    ctx.fillStyle = 'rgba(10, 22, 12, 0.19)';
     ctx.beginPath(); ctx.ellipse(tx + 5, ty + 10, 24, 15, 0, 0, Math.PI * 2); ctx.fill();
     // Tronco sutil
     R(ctx, '#5a3f28', tx - 3, ty + 2, 6, 10);
@@ -97,13 +104,14 @@ function pintarLotes(ctx, lotes, vista, meta, detalhado) {
 
   // Postes delicados + aglomerados orgânicos de vegetação nos cantos dos quarteirões (zero "fila de soldados")
   for (const lt of lotes) {
-    if (!intersecta(lt, vista, RAIO_POSTE + 32)) continue;
+    if (!intersecta(lt, vista, MARGEM_SOMBRA)) continue;
     for (let px = lt.x + 220; px < lt.x + lt.w - 160; px += 440) {
       const py = lt.y + lt.h - 4;
       R(ctx, 'rgba(0,0,0,0.24)', px + 2, py - 2, 12, 4);
       R(ctx, '#272c38', px - 2, py - 24, 4, 26);
       R(ctx, '#fef3c7', px - 4, py - 27, 8, 4);
       meta.postes.push({ x: px, y: py - 22 });
+      registrarSombra(meta, vista, px - 2, py - 5, 4, 7, .30);
     }
     const clusters = [
       [lt.x + 68, lt.y + 56, lt.idx % 3],
@@ -116,7 +124,7 @@ function pintarLotes(ctx, lotes, vista, meta, detalhado) {
       [lt.x + lt.w - 78, lt.y + lt.h - 56, (lt.idx + 1) % 3]
     ];
     for (const [tx, ty, v] of clusters) {
-      if (!intersecta({ x: tx, y: ty, w: 0, h: 0 }, vista, 32)) continue;
+      if (!intersecta({ x: tx, y: ty, w: 0, h: 0 }, vista, MARGEM_SOMBRA)) continue;
       desenharArvoreTopDown(tx, ty, v);
     }
     const arbustos = [
@@ -172,6 +180,7 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
   };
 
   const arvore = (x, y, r, tom) => {
+    registrarSombra(meta, vista, x - r * .68, y - r * .46, r * 1.36, r * .58, r / 103);
     const paletas = [
       ['#345847', '#477657', '#659658', '#8bae67'],
       ['#3d5d48', '#5e8050', '#88a85d', '#b0bd76'],
@@ -193,8 +202,8 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
   };
 
   const bosque = (bx, by, bw, bh, passo = 115) => {
-    for (let gy = Math.max(by, by + Math.floor((vista.y - by - 120) / passo) * passo); gy < Math.min(by + bh, vista.y + vista.h + 210); gy += passo) {
-      for (let gx = Math.max(bx, bx + Math.floor((vista.x - bx - 120) / passo) * passo); gx < Math.min(bx + bw, vista.x + vista.w + 120); gx += passo) {
+    for (let gy = Math.max(by, by + Math.floor((vista.y - by - MARGEM_SOMBRA) / passo) * passo); gy < Math.min(by + bh, vista.y + vista.h + 210); gy += passo) {
+      for (let gx = Math.max(bx, bx + Math.floor((vista.x - bx - MARGEM_SOMBRA) / passo) * passo); gx < Math.min(bx + bw, vista.x + vista.w + MARGEM_SOMBRA); gx += passo) {
         const n = hash(gx, gy);
         arvore(gx + passo * (.2 + .55 * n), gy + passo * (.24 + .56 * hash(gy, gx)), passo * (.42 + .27 * n), Math.floor(n * 3));
       }
@@ -221,11 +230,14 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
       rect('#579fa2', sx, norte + 14, 32, sul - norte - 27);
       rect('#438998', sx, norte + 42, 32, sul - norte - 78);
       const n = hash(sx, wy);
-      if (n > .35) rect('#87c4bc', sx, norte + 26 + n * (sul - norte - 60), 18 + n * 37, 5);
+      if (n > .35) rect('#6eb1b2', sx, norte + 26 + n * (sul - norte - 60), 18 + n * 37, 4);
+      if (n > .7 && (sx - wx) % 96 === 0 && Math.abs(sx - (wx + bw * .55)) > 125)
+        meta.reflexos.push({ x: sx, y: norte + 42 + n * (sul - norte - 85), w: 36 + n * 34 });
     }
     const temPonte = bw > 1200 && Math.floor(wx / 1000) % 3 !== 1;
     const ponte = wx + bw * .55;
     if (temPonte) {
+      registrarSombra(meta, vista, ponte - 42, wy + bh * .12, 84, bh * .76, .52);
       rect('#8b6850', ponte - 42, wy + bh * .12, 84, bh * .76);
       for (let dy = bh * .12; dy < bh * .87; dy += 18) rect('#d5aa76', ponte - 36, wy + dy, 72, 14);
       rect('#74513f', ponte - 43, wy + bh * .12, 7, bh * .76);
@@ -325,7 +337,8 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
         poligono('#f4d09a', [[tx, ty - 25], [tx + 11, ty - 30], [tx + 23, ty - 16], [tx + 9, ty - 17]]);
       }
     }
-    meta.predios.push({ x: wx, y: wy, w: bw, h: bh, altura: casa ? .7 : 1.1, janelas });
+    meta.predios.push({ x: wx, y: wy, w: bw, h: bh, janelas });
+    registrarSombra(meta, vista, wx, wy, bw, bh, casa ? .74 : 1.1);
     arvore(px + 24, py + ph - 15, Math.min(49, pw * .10), casa && n > .7 ? 3 : idx % 3);
     if (pw > 420) arvore(px + pw - 25, py + ph - 20, 39, idx % 3);
   }
@@ -362,13 +375,14 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
     }
     for (const dx of [.12, .87]) {
       for (const dy of [.2, .86]) arvore(x + w * dx, y + h * dy, Math.min(54, h * .12), bairro === 0 ? 3 : 1);
+      registrarSombra(meta, vista, x + w * dx - 22, cy + 43, 44, 16, .23);
       rect('#91694e', x + w * dx - 22, cy + 47, 44, 12);
       rect('#dbb07e', x + w * dx - 22, cy + 43, 44, 5);
     }
   }
 
   for (const q of quadras) {
-    if (!intersecta(q, vista, RAIO_POSTE + 80)) continue;
+    if (!intersecta(q, vista, MARGEM_SOMBRA)) continue;
     const { x: bx, y: by, w: bw, h: bh } = q;
     const lote = q.lote && cidade.parcelas.get(q.lote.idx);
     const bairro = (Math.floor(q.col / 2) + Math.floor(q.linha / 2)) % 3;
@@ -397,7 +411,7 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
         for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
           const px = ax + c * aw / cols + 14, py = ay + r * ah / rows + 12;
           const pw = aw / cols - 28, ph = ah / rows - 24;
-          if (!intersecta({ x: px, y: py, w: pw, h: ph }, vista, 120)) continue;
+          if (!intersecta({ x: px, y: py, w: pw, h: ph }, vista, MARGEM_SOMBRA)) continue;
           if (hash(px, py, 41) < .22 && ph > 240) praca(px, py, pw, ph, bairro);
           else edificio(px, py, pw, ph, bairro, c + r);
         }
@@ -419,6 +433,7 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
       rect('#635c4d', px - 5, py - 31, 15, 6);
       rect('#ffdfa3', px - 3, py - 26, 11, 8);
       meta.postes.push({ x: px + 2, y: py - 25 });
+      registrarSombra(meta, vista, px, py - 5, 5, 7, .37);
     }
   }
 
@@ -445,6 +460,7 @@ function pintarEntorno(ctx, cidade, vista, meta, detalhado) {
     if (q.col !== 0 || q.linha % 4 !== 2 || q.y > y+h || q.y+q.h < y) continue;
     for (const via of verticais) {
       for (const rx of [via.x-6,via.x+via.w-3]) {
+        registrarSombra(meta, vista, rx, q.y + 48, 9, q.h - 96, .36);
         rect('#807b6b',rx,q.y+48,9,q.h-96);
         rect('#e2d6b6',rx,q.y+48,5,q.h-96);
       }
@@ -481,16 +497,17 @@ function criarLuzesTile(tile) {
   for (const p of meta.predios) {
     for (const j of p.janelas) {
       if (j.seed < 0.36 || !intersecta(j, tile)) continue;
-      const cor = j.seed > 0.56 ? 'rgba(253, 224, 130, 0.88)' : 'rgba(186, 230, 253, 0.68)';
+      const cor = j.seed > 0.56 ? 'rgba(255, 224, 157, 0.77)' : 'rgba(195, 225, 234, 0.64)';
       R(ctx, cor, j.x, j.y, j.w, j.h);
     }
   }
   for (const ps of meta.postes) {
     if (!intersecta({ ...ps, w: 0, h: 0 }, tile, RAIO_POSTE)) continue;
     const g = ctx.createRadialGradient(ps.x, ps.y, 3, ps.x, ps.y, RAIO_POSTE);
-    g.addColorStop(0, 'rgba(254, 240, 138, 0.42)');
-    g.addColorStop(0.35, 'rgba(251, 191, 36, 0.18)');
-    g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    g.addColorStop(0, 'rgba(255, 223, 163, 0.43)');
+    g.addColorStop(0.35, 'rgba(251, 185, 113, 0.19)');
+    g.addColorStop(1, 'rgba(251, 185, 113, 0)');
+    R(ctx, '#ffe4b3', ps.x - 4, ps.y - 3, 8, 6);
     ctx.fillStyle = g;
     ctx.fillRect(ps.x - RAIO_POSTE, ps.y - RAIO_POSTE, RAIO_POSTE * 2, RAIO_POSTE * 2);
   }
@@ -528,7 +545,7 @@ export function criarCacheMapa() {
     if (selecao === selecaoAtual) return camadas;
 
     const base = [], luzes = [];
-    const predios = new Map(), fontes = new Map();
+    const predios = new Map(), fontes = new Map(), sombras = new Map(), reflexos = new Map();
     for (let linha = inicioY; linha < fimY; linha++) {
       for (let col = inicioX; col < fimX; col++) {
         const chave = `${escala}:${linha}:${col}`;
@@ -539,7 +556,7 @@ export function criarCacheMapa() {
           const x = limites.x + col * passo, y = limites.y + linha * passo;
           const w = Math.min(passo, limites.x + limites.w - x), h = Math.min(passo, limites.y + limites.h - y);
           tile = criarTelaTile({ x, y, w, h }, escala);
-          tile.meta = { predios: [], postes: [], fontes: [] };
+          tile.meta = { predios: [], postes: [], fontes: [], sombras: [], reflexos: [] };
           const detalhado = escala >= 0.25;
           pintarEntorno(tile.ctx, cidade, tile, tile.meta, detalhado);
           pintarLotes(tile.ctx, Array.from(cidade.parcelas.values()).filter(lt => lt.idx !== cidade.livre?.idx), tile, tile.meta, detalhado);
@@ -547,13 +564,17 @@ export function criarCacheMapa() {
         tiles.set(chave, tile);
         base.push(tile);
         if (comLuzes) luzes.push(tile.luzes ??= criarLuzesTile(tile));
+        for (const sombra of tile.meta.sombras) {
+          if (sombra.w * escala >= 1.5) sombras.set(`${sombra.x}:${sombra.y}`, sombra);
+        }
+        for (const r of tile.meta.reflexos) reflexos.set(`${r.x}:${r.y}`, r);
         for (const p of tile.meta.predios) predios.set(`${p.x}:${p.y}`, p);
         for (const f of tile.meta.fontes) fontes.set(`${f.cx}:${f.cy}`, f);
       }
     }
     while (tiles.size > LIMITE_TILES) tiles.delete(tiles.keys().next().value);
     selecaoAtual = selecao;
-    camadas = { base, luzes, meta: { predios: [...predios.values()], fontes: [...fontes.values()] } };
+    camadas = { base, luzes, meta: { predios: [...predios.values()], fontes: [...fontes.values()], sombras: [...sombras.values()], reflexos: [...reflexos.values()] } };
     return camadas;
   }
 

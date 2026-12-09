@@ -6241,7 +6241,7 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
     ctx.scale(1 / cam.z, 1 / cam.z);
     ctx.font = '600 11px system-ui';
     const w = Math.min(104, Math.ceil(ctx.measureText(proj.nome).width)) + 16;
-    ctx.fillStyle = '#24382f';
+    ctx.fillStyle = '#182923';
     ctx.beginPath();
     ctx.roundRect(-w / 2, -11, w, 21, 4);
     ctx.fill();
@@ -6261,7 +6261,7 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
   ctx.fillStyle = '#f8fafc';
   ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(proj.nome, cx, cy - 6);
+  ctx.fillText(proj.nome, cx, cy - 6, wCard - 24);
 
   ctx.fillStyle = prec > 0 ? '#fbbf24' : (trab > 0 ? '#34d399' : '#94a3b8');
   ctx.font = '600 13px "JetBrains Mono", monospace';
@@ -6272,7 +6272,7 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
 
 function desenharTrafegoCidade(t, solar, vista) {
   if (configServidor.simulacao?.mostrarCarros === false) return;
-  const night = solar?.night || 0;
+  const night = solar.night;
   const faixas = cidade.viasHorizontais.flatMap(({ y, h }, i) => i % 2 === 0 ? [
     { y: y + h * 0.2, vel: 0.065, dir: 1, cor: '#9f2c3f', teto: '#d97789' },
     { y: y + h * 0.68, vel: 0.052, dir: -1, cor: '#2b548a', teto: '#6d98cf' }
@@ -6290,17 +6290,17 @@ function desenharTrafegoCidade(t, solar, vista) {
       // Cones de farol branco/quente à frente no crepúsculo e à noite
       if (night > 0.06) {
         ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
         const fx = f.dir > 0 ? cx + 45 : cx + 1;
-        const reach = 74 * (0.4 + 0.6 * night);
+        const reach = 68 + 42 * night;
         const g = ctx.createLinearGradient(fx, f.y + 9, fx + f.dir * reach, f.y + 9);
-        g.addColorStop(0, `rgba(254, 249, 195, ${(0.42 * night).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(254, 249, 195, 0)');
+        g.addColorStop(0, solar.corLuz);
+        g.addColorStop(1, '#ffe0a300');
+        ctx.globalAlpha = .39 * night;
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.moveTo(fx, f.y + 2);
-        ctx.lineTo(fx + f.dir * reach, f.y - 14);
-        ctx.lineTo(fx + f.dir * reach, f.y + 32);
+        ctx.lineTo(fx + f.dir * reach, f.y - 8);
+        ctx.lineTo(fx + f.dir * reach, f.y + 26);
         ctx.lineTo(fx, f.y + 16);
         ctx.closePath();
         ctx.fill();
@@ -6356,6 +6356,11 @@ function desenharAgenteNoMundo(a, t) {
     ctx.fillRect(X + 9, Y - 19, 9, 11);
   }
 
+}
+
+function desenharPlaquetaAgente(a, t) {
+  const X = a.x, Y = a.y;
+  const deitado = a.estado === 'dormindo' && a.cama && Math.hypot(a.cama[0] - X, a.cama[1] - Y) < 6;
   const py = deitado ? Y - 28 : Y - 56;
   if (configServidor.simulacao?.mostrarPlaquetas !== false) {
     ctx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -6368,8 +6373,8 @@ function desenharAgenteNoMundo(a, t) {
     ctx.lineWidth = 1; ctx.stroke();
 
     ctx.fillStyle = contas[a.conta]?.cor || '#e07a38';
-    ctx.beginPath(); ctx.roundRect(px + 3, py + 2.5, 11, 11, 2.5); ctx.fill();
-    ctx.fillStyle = '#fff';
+    ctx.fillRect(px + 2, py + 3, 2, 10);
+    ctx.fillStyle = '#f1f5f9';
     ctx.font = '700 8px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(a.conta || 'A', px + 8.5, py + 10.8);
@@ -6556,7 +6561,8 @@ function tick(t) {
     const camadas = cacheMapa.obterCamadas(cidade, vista, cam.z * dpr, solar.night > 0.04, tema);
 
     for (const tile of camadas.base) desenharCamadaMapa(ctx, tile, vista);
-    desenharSombrasDinamicasCidade(ctx, solar, camadas.meta.predios, geometriasPorLote.values(), vista);
+    desenharSombrasDinamicasCidade(ctx, solar, camadas.meta.sombras, geometriasPorLote, vista);
+    const prediosVisiveis = [];
 
     for (const lt of cidade.visiveis) {
       const proj = projetosPorLote.get(lt.idx);
@@ -6582,13 +6588,15 @@ function tick(t) {
 
       if (!visivel) continue;
       const geom = geometriasPorLote.get(lt.idx);
+      const visivelAgora = { proj, geom, agentes: [] };
+      prediosVisiveis.push(visivelAgora);
       // Desenhar interior se o telhado não estiver 100% fechado
       if (alphaTelhado[proj.id] < 0.99) {
         ctx.drawImage(obterCanvasInteriorPredio(proj.porte), lt.x, lt.y);
         const agPredio = Object.values(ag).filter(a => a.projetoId === proj.id);
         desenharDetalhesDinamicosPredio(ctx, t, geom, agPredio);
         agPredio.sort((a, b) => a.y - b.y).forEach(a => desenharAgenteNoMundo(a, t));
-        desenharPlacasSalasPredio(proj, geom);
+        visivelAgora.agentes = agPredio;
       }
 
       // Sobrepor Telhado Inteligente quando fechado ou em transição
@@ -6596,20 +6604,26 @@ function tick(t) {
         ctx.save();
         ctx.globalAlpha = Math.min(1, alphaTelhado[proj.id]);
         ctx.drawImage(obterCanvasTelhadoPredio(proj.porte), lt.x, lt.y);
-        desenharJanelasAcesasFachada(ctx, geom, proj.trabalhandoQtd || 0, t);
         ctx.restore();
-        if (!modoVisaoCidade && alphaTelhado[proj.id] > 0.35) desenharLetreiroTelhado(proj, geom, alphaTelhado[proj.id]);
       }
     }
 
-    desenharTrafegoCidade(t, solar, vista);
     desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista);
-    if (modoVisaoCidade) {
-      for (const p of projetos) {
-        const geom = geometriasPorLote.get(p.lote);
-        const b = geom.predioBox;
-        if (b.x + b.w >= vista.x && b.x <= vista.x + vista.w && b.y + b.h >= vista.y && b.y <= vista.y + vista.h)
-          desenharLetreiroTelhado(p, geom, 1);
+    desenharTrafegoCidade(t, solar, vista);
+    // Sinalização e fontes emissivas são compostas após a atmosfera.
+    for (const { proj, geom, agentes } of prediosVisiveis) {
+      const telhado = alphaTelhado[proj.id];
+      if (telhado > .02 && solar.night > .04) {
+        ctx.save();
+        ctx.globalAlpha = telhado * solar.night * .86;
+        desenharJanelasAcesasFachada(ctx, geom, proj.trabalhandoQtd || 0, solar);
+        ctx.restore();
+      }
+      if (modoVisaoCidade || telhado > .35) {
+        desenharLetreiroTelhado(proj, geom, modoVisaoCidade ? 1 : telhado);
+      } else {
+        desenharPlacasSalasPredio(proj, geom);
+        for (const agente of agentes) desenharPlaquetaAgente(agente, t);
       }
     }
     ctx.restore();

@@ -10,7 +10,7 @@ import { setTimeout as esperar } from 'node:timers/promises';
 import { test } from 'node:test';
 import { criarExecutorCli } from '../build-ts/src/services/cli-runner.js';
 
-const programaExecutor = new URL('../build-ts/src/services/cli-runner.js', import.meta.url).href;
+const programaRastreador = new URL('../build-ts/src/services/process-tracker.js', import.meta.url).href;
 function programaArvore(aoFicarPronta = 'console.log(neto.pid)') {
   return `
     const { spawn } = require('node:child_process');
@@ -119,19 +119,28 @@ test('recupera a árvore após crash e descarta registros sem identidade corresp
     `)}
   `);
   fs.writeFileSync(caminhoServidor, `
-    import { criarExecutorCli } from ${JSON.stringify(programaExecutor)};
+    import { spawn } from 'node:child_process';
+    import { criarRastreadorProcessos } from ${JSON.stringify(programaRastreador)};
     const [dataDir, filho, pronto, literal] = process.argv.slice(2);
-    const executor = criarExecutorCli({ dataDir, homeDir: dataDir, obterExtraPath: () => '' });
-    executor.spawnSeguro(process.execPath, [filho, pronto, literal], {}).stderr.pipe(process.stderr);
+    const rastreador = criarRastreadorProcessos(dataDir);
+    const { marcador, env } = rastreador.prepararAmbiente();
+    // Isola a árvore do console e dos pipes do servidor no Windows.
+    const proc = spawn(process.execPath, [filho, pronto, literal], {
+      detached: true, stdio: 'ignore', env
+    });
+    rastreador.registrar(proc, marcador, true);
+    proc.unref();
+    setInterval(() => {}, 1000);
   `);
   const servidor = spawn(process.execPath, [caminhoServidor, dataDir, caminhoFilho, pronto, argLiteral], {
     stdio: ['ignore', 'ignore', 'inherit']
   });
   protegerFixture(t, servidor.pid);
-  for (let tentativa = 0; tentativa < 120 && !fs.existsSync(pronto) && ativo(servidor.pid); tentativa++) {
+  const arvorePronta = () => fs.existsSync(pronto) && arquivos().some(nome => nome.endsWith('.json'));
+  for (let tentativa = 0; tentativa < 120 && !arvorePronta() && ativo(servidor.pid); tentativa++) {
     await esperar(50);
   }
-  assert.ok(fs.existsSync(pronto), 'A árvore de teste não sinalizou prontidão');
+  assert.ok(arvorePronta(), 'A árvore de teste não sinalizou prontidão ou não foi registrada');
   const [pidFilho, pidNeto] = JSON.parse(fs.readFileSync(pronto, 'utf8'));
   assert.ok(pidFilho > 1 && pidNeto > 1);
   protegerFixture(t, pidFilho);

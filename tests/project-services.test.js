@@ -156,7 +156,8 @@ test('malha urbana preserva os índices na expansão e separa os projetos com en
 
 test('fundação e sincronização do runtime preservam lotes expandidos e permitem reocupar índices livres', t => {
   const { runtime, cfg } = criarFixtureProjetos(t);
-  const pasta = cfg.projetos[0].pasta;
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-lot-'));
+  t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
   assert.throws(() => runtime.criarProjetoLote({ lote: 6, nome: 'Prematuro', pasta }), /Lote indisponível/);
 
   for (let lote = 2; lote <= 12; lote++) {
