@@ -1,5 +1,5 @@
 import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as esperar } from 'node:timers/promises';
@@ -16,6 +16,7 @@ interface Identidade {
 
 interface Filho extends Identidade {
   marcador: string;
+  hashComando?: string;
 }
 
 interface Estado {
@@ -42,15 +43,35 @@ function obterStatLinux(pid: number) {
   return stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
 }
 
+function obterIdentidadeWindows(pid: number, incluirComando: boolean): Pick<Filho, 'inicio' | 'hashComando'> {
+  try {
+    const codigo = [
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      `$proc = Get-Process -Id ${pid} -ErrorAction Stop`,
+      '$inicio = [string]$proc.StartTime.ToFileTimeUtc()',
+      incluirComando
+        ? `$comando = (Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId = ${pid}' -Property CommandLine -ErrorAction SilentlyContinue).CommandLine`
+        : '$comando = $null',
+      'if ($proc.HasExited) { exit 1 }',
+      '[pscustomobject]@{inicio = $inicio; comando = $comando} | ConvertTo-Json -Compress'
+    ].join('\n');
+    const saida = execFileSync(binWindows('WindowsPowerShell/v1.0/powershell.exe'), [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+      Buffer.from(codigo, 'utf16le').toString('base64')
+    ], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const { inicio, comando } = JSON.parse(saida) as { inicio?: string; comando?: string };
+    if (typeof inicio === 'string' && /^\d{16,20}$/.test(inicio)) {
+      // O CIM devolve a linha original com aspas e barras. Persiste apenas o hash.
+      const hashComando = comando ? createHash('sha256').update(comando).digest('hex') : undefined;
+      return { inicio, hashComando };
+    }
+  } catch {}
+  return { inicio: '' };
+}
+
 function inicioProcesso(pid: number): string {
   try {
-    if (WINDOWS) {
-      const inicio = execFileSync(binWindows('WindowsPowerShell/v1.0/powershell.exe'), [
-        '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-        `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToFileTimeUtc()`
-      ], { encoding: 'utf8', timeout: 2500, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      return /^\d{16,20}$/.test(inicio) ? inicio : '';
-    }
+    if (WINDOWS) return obterIdentidadeWindows(pid, false).inicio;
     if (process.platform === 'linux') {
       const inicio = obterStatLinux(pid)[19];
       if (!inicio) return '';
@@ -106,7 +127,11 @@ function sinalizarGrupo(pid: number, sinal: NodeJS.Signals) {
 async function encerrarArvore(filho: Filho, ativo?: ChildProcess) {
   const raizAtiva = () => ativo?.exitCode === null && ativo.signalCode === null;
   if (WINDOWS) {
-    if (!raizAtiva() && (!filho.inicio || inicioProcesso(filho.pid) !== filho.inicio)) return;
+    if (!raizAtiva()) {
+      if (!filho.inicio) return;
+      const identidade = obterIdentidadeWindows(filho.pid, filho.hashComando !== undefined);
+      if (identidade.inicio !== filho.inicio || identidade.hashComando !== filho.hashComando) return;
+    }
     await new Promise<void>((resolve, reject) => {
       execFile(binWindows('taskkill.exe'), ['/PID', String(filho.pid), '/T', '/F'], {
         windowsHide: true, timeout: 3000
@@ -134,8 +159,12 @@ function lerEstado(caminho: string): Estado | null {
   if (!lerIdentidade(estado?.dono) || !Array.isArray(estado?.filhos)) return null;
   return {
     dono: estado.dono,
-    filhos: estado.filhos.filter((filho): filho is Filho =>
-      lerIdentidade(filho) && typeof (filho as Filho).marcador === 'string' && UUID.test((filho as Filho).marcador))
+    filhos: estado.filhos.filter((filho): filho is Filho => {
+      if (!lerIdentidade(filho)) return false;
+      const { marcador, hashComando } = filho as Filho;
+      return typeof marcador === 'string' && UUID.test(marcador) &&
+        (hashComando === undefined || (typeof hashComando === 'string' && /^[0-9a-f]{64}$/.test(hashComando)));
+    })
   };
 }
 
@@ -167,8 +196,9 @@ export function criarRastreadorProcessos(dataDir?: string, avisar: (mensagem: st
 
   function registrar(proc: ChildProcess, marcador: string, limparDescendentes: boolean) {
     if (!pidValido(proc.pid)) return;
+    const identidade = WINDOWS && pasta ? obterIdentidadeWindows(proc.pid, true) : { inicio: '' };
     const registro: { filho: Filho; encerrando?: Promise<void> } = {
-      filho: { pid: proc.pid, marcador, inicio: WINDOWS && pasta ? inicioProcesso(proc.pid) : '' }
+      filho: { pid: proc.pid, marcador, ...identidade }
     };
     ativos.set(proc, registro);
     persistir();

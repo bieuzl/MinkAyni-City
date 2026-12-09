@@ -1,11 +1,12 @@
 import {
   MAP_PAD_X, MAP_PAD_Y, obterLotesCidade,
-  criarCanvasCidadeBase, criarCanvasEntornoUrbano, obterCanvasInteriorPredio, obterCanvasTelhadoPredio,
-  obterGeometriaPredio, desenharJanelasAcesasFachada, desenharTerrenoDisponivel,
+  obterCanvasInteriorPredio, obterCanvasTelhadoPredio,
+  obterGeometriaPredio, desenharJanelasAcesasFachada,
   desenharDetalhesDinamicosPredio, calcularRotaNoPredio, atribuirPosicoesAgentesCidade,
   desenharSpritePersonagem, gerarRetratoDataURL,
   obterEstadoSolar, desenharSombrasDinamicasCidade, desenharIluminacaoEAnimacoesCidade
 } from './world.js?v=2.0.0';
+import { criarCacheMapa, desenharCamadaMapa } from './map-cache.js';
 import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=2.0.0';
 
 const $ = id => document.getElementById(id);
@@ -16,9 +17,9 @@ injetarIcones(document);
 const palco = $('palco'), canvas = $('c'), ctx = canvas.getContext('2d');
 const miniCanvas = $('c-mini'), miniCtx = miniCanvas.getContext('2d');
 let cidade = obterLotesCidade(0);
-let cidadeBase = criarCanvasCidadeBase(cidade);
-let entornoUrbano = criarCanvasEntornoUrbano(cidade);
+const cacheMapa = criarCacheMapa();
 let projetosPorLote = new Map();
+let geometriasPorLote = new Map();
 
 // Estado vivo da Cidade Multi-Projeto (v0.5.0)
 const ag = {};
@@ -58,13 +59,15 @@ const salasAtivas = () => projetoAtivo()?.salas || [];
 
 function atualizarMalhaCidade() {
   projetosPorLote = new Map(projetos.map(p => [p.lote, p]));
+  geometriasPorLote = new Map(projetos.map(({ lote, porte }) => {
+    const anterior = geometriasPorLote.get(lote);
+    return [lote, anterior && anterior.porte === porte ? anterior : obterGeometriaPredio(lote, porte)];
+  }));
   const maiorLote = projetos.reduce((maior, p) => Math.max(maior, p.lote), -1);
   // Mantém o endereço dos projetos e abre outro lote quando todos estão ocupados.
   const qtd = Math.max(6, maiorLote + 1, projetos.length + 1);
   if (qtd === cidade.lotes.length) return false;
   cidade = obterLotesCidade(qtd);
-  cidadeBase = criarCanvasCidadeBase(cidade);
-  entornoUrbano = criarCanvasEntornoUrbano(cidade);
   return true;
 }
 
@@ -117,7 +120,7 @@ function caixaCidade() {
 }
 
 function caixaPredio(p) {
-  const { predioBox: b } = obterGeometriaPredio(p.lote, p.porte);
+  const { predioBox: b } = geometriasPorLote.get(p.lote);
   return { x: b.x - 42, y: b.y - 48, w: b.w + 84, h: b.h + 104 };
 }
 
@@ -257,6 +260,7 @@ $('btn-fechar-config').onclick = () => alternarSuperficie('campus');
 
 // Ciclo solar sempre automático acompanhando o relógio real do sistema
 const modoIluminacao = 'auto';
+let ultimoSegundoSolar, estadoSolar;
 
 function ativarPaneConfig(paneId) {
   if ($('cfg-busca-input').value.trim()) {
@@ -6145,7 +6149,7 @@ function passoAgente(a, t) {
     const d = destinoIdeal(a);
     if (d && Math.hypot(d[0] - a.x, d[1] - a.y) > 4) {
       const proj = projetos.find(x => x.id === a.projetoId);
-      const geom = proj ? obterGeometriaPredio(proj.lote, proj.porte) : null;
+      const geom = proj ? geometriasPorLote.get(proj.lote) : null;
       a.q = calcularRotaNoPredio(a.x, a.y, d[0], d[1], geom);
       p = a.q[0];
     } else {
@@ -6374,6 +6378,7 @@ function obterProjecaoMinimapa() {
   return { w, h, escala, x: (w - cidade.largura * escala) / 2, y: (h - cidade.altura * escala) / 2 };
 }
 
+let ultimaPorcentagemZoom;
 function renderizarMinimapa(t) {
   const { w, h, escala, x, y } = obterProjecaoMinimapa();
   miniCtx.setTransform(dprMapa, 0, 0, dprMapa, 0, 0);
@@ -6399,7 +6404,7 @@ function renderizarMinimapa(t) {
     const p = projetosPorLote.get(lt.idx);
     const lx = lt.x * escala, ly = lt.y * escala, lw = lt.w * escala, lh = lt.h * escala;
     if (p) {
-      const geom = obterGeometriaPredio(p.lote, p.porte);
+      const geom = geometriasPorLote.get(p.lote);
       const pb = geom.predioBox;
       const bx = pb.x * escala, by = pb.y * escala, bw = pb.w * escala, bh = pb.h * escala;
       let cor = '#475569';
@@ -6434,8 +6439,11 @@ function renderizarMinimapa(t) {
   if (fimX > inicioX && fimY > inicioY) miniCtx.strokeRect(inicioX, inicioY, fimX - inicioX, fimY - inicioY);
   miniCtx.restore();
   const pctZoom = `${Math.round(cam.z * 100)}%`;
-  if ($('mini-zoom-lbl')) $('mini-zoom-lbl').textContent = pctZoom;
-  if ($('top-zoom-pct')) $('top-zoom-pct').textContent = pctZoom;
+  if (pctZoom !== ultimaPorcentagemZoom) {
+    if ($('mini-zoom-lbl')) $('mini-zoom-lbl').textContent = pctZoom;
+    if ($('top-zoom-pct')) $('top-zoom-pct').textContent = pctZoom;
+    ultimaPorcentagemZoom = pctZoom;
+  }
 }
 
 miniCanvas.addEventListener('click', e => {
@@ -6476,10 +6484,7 @@ function tick(t) {
     const centroMundoX = (areaMapa.x + areaMapa.w / 2 - cam.x) / cam.z;
     const centroMundoY = (areaMapa.y + areaMapa.h / 2 - cam.y) / cam.z;
     const loteSobCamera = obterLoteNoPonto(centroMundoX, centroMundoY);
-    const esquerdaVisivel = -cam.x / cam.z;
-    const topoVisivel = -cam.y / cam.z;
-    const direitaVisivel = esquerdaVisivel + telaMapa.width / cam.z;
-    const baseVisivel = topoVisivel + telaMapa.height / cam.z;
+    const vista = { x: -cam.x / cam.z, y: -cam.y / cam.z, w: telaMapa.width / cam.z, h: telaMapa.height / cam.z };
 
     const dpr = dprMapa;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -6491,18 +6496,25 @@ function tick(t) {
     ctx.translate(cam.x, cam.y);
     ctx.scale(cam.z, cam.z);
 
-    const solar = obterEstadoSolar(modoIluminacao);
+    const segundoSolar = Math.floor(Date.now() / 1000);
+    if (segundoSolar !== ultimoSegundoSolar) {
+      estadoSolar = obterEstadoSolar(modoIluminacao, new Date(segundoSolar * 1000));
+      ultimoSegundoSolar = segundoSolar;
+    }
+    const solar = estadoSolar;
+    const tema = document.documentElement.dataset.tema || 'ayllu';
+    const camadas = cacheMapa.obterCamadas(cidade, solar.fase, tema);
 
-    ctx.drawImage(entornoUrbano, -MAP_PAD_X, -MAP_PAD_Y, cidade.larguraTotal, cidade.alturaTotal);
-    ctx.drawImage(cidadeBase, 0, 0, cidade.largura, cidade.altura);
-    desenharSombrasDinamicasCidade(ctx, solar, projetos);
+    desenharCamadaMapa(ctx, camadas.entorno, vista);
+    desenharCamadaMapa(ctx, camadas.base, vista);
+    desenharSombrasDinamicasCidade(ctx, solar, camadas.meta.predios, geometriasPorLote.values(), vista);
 
     for (const lt of cidade.lotes) {
       const proj = projetosPorLote.get(lt.idx);
-      const visivel = lt.x <= direitaVisivel && lt.x + lt.w >= esquerdaVisivel &&
-        lt.y <= baseVisivel && lt.y + lt.h >= topoVisivel;
+      const visivel = lt.x <= vista.x + vista.w && lt.x + lt.w >= vista.x &&
+        lt.y <= vista.y + vista.h && lt.y + lt.h >= vista.y;
       if (!proj) {
-        if (visivel) desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx, cam.z, solar);
+        if (visivel) cacheMapa.desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx, cam.z, solar);
         continue;
       }
 
@@ -6521,7 +6533,7 @@ function tick(t) {
       alphaTelhado[proj.id] = atualAlpha + (alvoAlpha - atualAlpha) * 0.16;
 
       if (!visivel) continue;
-      const geom = obterGeometriaPredio(proj.lote, proj.porte);
+      const geom = geometriasPorLote.get(lt.idx);
       // Desenhar interior se o telhado não estiver 100% fechado
       if (alphaTelhado[proj.id] < 0.99) {
         ctx.drawImage(obterCanvasInteriorPredio(proj.porte), lt.x, lt.y);
@@ -6543,7 +6555,7 @@ function tick(t) {
     }
 
     desenharTrafegoCidade(t, solar);
-    desenharIluminacaoEAnimacoesCidade(ctx, t, solar, cidade);
+    desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista);
     ctx.restore();
     renderizarMinimapa(t);
   }

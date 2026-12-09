@@ -9,8 +9,10 @@ import { criarExecutorCli } from '../build-ts/src/services/cli-runner.js';
 function criarFixture(t) {
   const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-ai-services-'));
   t.after(() => fs.rmSync(raiz, { recursive: true, force: true }));
-  const dataDir = fs.mkdirSync(path.join(raiz, 'dados'), { recursive: true });
-  const cwd = fs.mkdirSync(path.join(raiz, 'projeto'), { recursive: true });
+  const dataDir = path.join(raiz, 'dados');
+  const cwd = path.join(raiz, 'projeto');
+  fs.mkdirSync(dataDir);
+  fs.mkdirSync(cwd);
   const executorCli = criarExecutorCli({ homeDir: raiz, obterExtraPath: () => '' });
   const comandosVerificados = [];
   const ad = criarAdaptadoresIa({
@@ -75,9 +77,9 @@ test('adaptador HTTP propaga o motivo do abort e mantém o erro de rate limit', 
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
   });
-  const pedido = ad.openai('Pergunta', ctrl.signal, {});
+  const rejeicao = assert.rejects(ad.openai('Pergunta', ctrl.signal, {}), err => err === timeout);
   ctrl.abort(timeout);
-  await assert.rejects(pedido, err => err === timeout);
+  await rejeicao;
 
   fetchMock.mock.mockImplementation(async () => new Response(null, { status: 429 }));
   await assert.rejects(ad.openai('Pergunta', undefined, {}), Limite);
@@ -105,10 +107,11 @@ test('adaptador CLI encerra o filho por AbortController e mantém o motivo origi
   const ctrl = new AbortController();
   const timeout = new Error('Timeout (15s)');
   const config = { comando: process.execPath, args: ['-e', 'setTimeout(() => {}, 5000)', '--'] };
-  const pedido = ad.cli('Pergunta', ctrl.signal, config, cwd);
-  assert.equal(executorCli.contarFilhos(), 1);
+  const rejeicao = assert.rejects(ad.cli('Pergunta', ctrl.signal, config, cwd), err => err === timeout);
+  const filhosAntesDoAbort = executorCli.contarFilhos();
   ctrl.abort(timeout);
-  await assert.rejects(pedido, err => err === timeout);
+  await rejeicao;
+  assert.equal(filhosAntesDoAbort, 1);
   assert.equal(executorCli.contarFilhos(), 0);
 
   await assert.rejects(ad.cli('Pergunta', ctrl.signal, config, cwd), err => err === timeout);
