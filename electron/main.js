@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import { gerarTokenSessao, montarHeaderCsp } from '../build-ts/src/security/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -72,18 +72,35 @@ function registrarCspSessao(porta) {
   });
 }
 
+function validarEventoIpcLocal(event) {
+  if (!janelaPrincipal || event.sender !== janelaPrincipal.webContents) {
+    throw new Error('Origem IPC nao autorizada.');
+  }
+  const frameUrl = event.senderFrame?.url || '';
+  const parsed = extrairUrlHttpSegura(frameUrl);
+  if (!parsed || parsed.origin !== origemLocalAtiva) {
+    throw new Error('Frame IPC fora da origem autorizada.');
+  }
+}
+
 function registrarIpcSeguranca() {
   ipcMain.removeHandler('ayllu:get-session-token');
   ipcMain.handle('ayllu:get-session-token', (event) => {
-    if (!janelaPrincipal || event.sender !== janelaPrincipal.webContents) {
-      throw new Error('Origem IPC nao autorizada.');
-    }
-    const frameUrl = event.senderFrame?.url || '';
-    const parsed = extrairUrlHttpSegura(frameUrl);
-    if (!parsed || parsed.origin !== origemLocalAtiva) {
-      throw new Error('Frame IPC fora da origem autorizada.');
-    }
+    validarEventoIpcLocal(event);
     return sessionToken;
+  });
+
+  ipcMain.removeHandler('ayllu:selecionar-pasta');
+  ipcMain.handle('ayllu:selecionar-pasta', async (event) => {
+    validarEventoIpcLocal(event);
+    const res = await dialog.showOpenDialog(janelaPrincipal, {
+      title: 'Selecionar pasta do projeto',
+      properties: ['openDirectory']
+    });
+    if (res.canceled || !Array.isArray(res.filePaths) || !res.filePaths[0]) {
+      return { canceled: true, path: null };
+    }
+    return { canceled: false, path: res.filePaths[0] };
   });
 }
 

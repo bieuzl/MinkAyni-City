@@ -1046,7 +1046,11 @@ function validarPastaExistente(pastaBruta) {
   if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
     throw new Error(`Pasta não encontrada no disco: ${abs}`);
   }
-  return abs;
+  const guard = validarCwdProjetoSeguro(abs, DATA_DIR);
+  if (!guard.ok) {
+    throw new Error(guard.erro || 'Pasta bloqueada por política de segurança.');
+  }
+  return guard.cwd || abs;
 }
 
 function contaEstaPronta(c) {
@@ -1121,7 +1125,7 @@ function sincronizarCidade() {
     const porte = PORTES_VALIDOS.has(pCfg.porte) ? pCfg.porte : 'sede';
     pCfg.porte = porte;
     pCfg.nome = String(pCfg.nome || `Projeto ${lote + 1}`).slice(0, 60);
-    pCfg.pasta = String(pCfg.pasta || '').trim().slice(0, 260);
+    pCfg.pasta = String(pCfg.pasta || '').trim();
 
     const salasArr = gerarSalasPorPorte(porte);
     pCfg.salas = salasArr;
@@ -2998,6 +3002,14 @@ wss.on('connection', (ws, req) => {
     } else if (d.t === 'salvarConfigCompleta' && d.cfg && typeof d.cfg === 'object') {
       try {
         const nc = d.cfg;
+        const pAlvo = nc.projetoEditadoId && Array.isArray(nc.agentes)
+          ? cfg.projetos.find(p => p.id === nc.projetoEditadoId)
+          : null;
+        const pasta = typeof nc.pasta === 'string' ? nc.pasta.trim() : '';
+        const pastaValidada = pAlvo && pasta && pasta !== pAlvo.pasta
+          ? validarPastaExistente(pasta)
+          : '';
+
         cfg.checkpointGit = Boolean(nc.checkpointGit);
         cfg.prefixoCommit = String(nc.prefixoCommit || 'ayllu: ').slice(0, 40);
         cfg.permitirEscritaApi = nc.permitirEscritaApi !== false;
@@ -3029,15 +3041,10 @@ wss.on('connection', (ws, req) => {
             return limpo;
           });
 
-        if (nc.projetoEditadoId && Array.isArray(nc.agentes)) {
-          const pAlvo = cfg.projetos.find(p => p.id === nc.projetoEditadoId);
-          if (pAlvo) {
-            if (nc.pasta && nc.pasta.trim() && nc.pasta.trim() !== pAlvo.pasta) {
-              pAlvo.pasta = validarPastaExistente(nc.pasta);
-            }
-            pAlvo.checkpointGit = Boolean(nc.checkpointGit);
-            pAlvo.agentes = nc.agentes;
-          }
+        if (pAlvo) {
+          if (pastaValidada) pAlvo.pasta = pastaValidada;
+          pAlvo.checkpointGit = Boolean(nc.checkpointGit);
+          pAlvo.agentes = nc.agentes;
         }
         sincronizarCidade();
         persistirConfigDisco();
@@ -3556,12 +3563,12 @@ wss.on('connection', (ws, req) => {
       persistirConfigDisco();
       snap();
     } else if (d.t === 'atualizarProjeto' && d.projetoId) {
-      const pCfg = cfg.projetos.find(p => p.id === d.projetoId);
-      if (!pCfg) return;
       try {
+        const pCfg = cfg.projetos.find(p => p.id === d.projetoId);
+        if (!pCfg) throw new Error('Projeto não encontrado.');
+        if (typeof d.pasta === 'string' && d.pasta.trim()) pCfg.pasta = validarPastaExistente(d.pasta);
         if (typeof d.nome === 'string' && d.nome.trim()) pCfg.nome = d.nome.trim().slice(0, 60);
         if (typeof d.cor === 'string' && /^#[0-9a-f]{6}$/i.test(d.cor)) pCfg.cor = d.cor;
-        if (typeof d.pasta === 'string' && d.pasta.trim()) pCfg.pasta = validarPastaExistente(d.pasta);
         if (typeof d.comandoSetup === 'string') pCfg.comandoSetup = d.comandoSetup.trim().slice(0, 200);
         if (typeof d.comandoPosEntrega === 'string') pCfg.comandoPosEntrega = d.comandoPosEntrega.trim().slice(0, 200);
         if (typeof d.checkpointGit === 'boolean') pCfg.checkpointGit = d.checkpointGit;
@@ -3569,9 +3576,9 @@ wss.on('connection', (ws, req) => {
         persistirConfigDisco();
         await atualizarGitInfoCidade();
         snap();
-        ws.send(JSON.stringify({ t: 'configSalva', ok: true }));
+        ws.send(JSON.stringify({ t: 'configSalva', ok: true, projetoId: pCfg.id }));
       } catch (err) {
-        ws.send(JSON.stringify({ t: 'configSalva', ok: false, erro: err.message }));
+        ws.send(JSON.stringify({ t: 'configSalva', ok: false, projetoId: d.projetoId, erro: err.message }));
       }
     } else if (d.t === 'resetarEstadoLimpo') {
       try {

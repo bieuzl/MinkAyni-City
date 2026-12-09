@@ -587,6 +587,9 @@ async function conecta() {
     } else if (m.t === 'resultadoGit') {
       atualizarIndicadorSave(m.detalhe || (m.ok ? 'Git atualizado' : 'Erro Git'), m.ok ? 'salvo' : 'erro');
     } else if (m.t === 'configSalva') {
+      if (m.projetoId && m.projetoId === projetoDetalheId) {
+        $('prj-det-erro').textContent = m.ok ? '' : (m.erro || 'Erro ao salvar projeto');
+      }
       if (m.ok) {
         atualizarIndicadorSave('Salvo', 'salvo');
         $('rev').checked = Boolean(rascunho?.orquestracao?.revisaoPadrao);
@@ -795,6 +798,36 @@ function atualizarTopbarCidade() {
   atualizarEstadoCaixaComando();
 }
 
+function vincularSeletorPastaProjeto(botaoId, inputId, erroId) {
+  const botao = $(botaoId);
+  const input = $(inputId);
+  const erro = $(erroId);
+  const bridge = window.aylluBridge;
+
+  input.addEventListener('input', () => { erro.textContent = ''; });
+  if (!bridge?.isDesktop || typeof bridge.selecionarPastaProjeto !== 'function') return;
+
+  botao.hidden = false;
+  botao.addEventListener('click', async () => {
+    botao.disabled = true;
+    try {
+      const resultado = await bridge.selecionarPastaProjeto();
+      if (!resultado.canceled && resultado.path) {
+        input.value = resultado.path;
+        erro.textContent = '';
+      }
+    } catch {
+      erro.textContent = 'Não foi possível abrir o seletor de pastas. Digite o caminho da pasta.';
+      input.focus();
+    } finally {
+      botao.disabled = false;
+    }
+  });
+}
+
+vincularSeletorPastaProjeto('btn-lote-escolher-pasta', 'lote-pasta', 'lote-erro');
+vincularSeletorPastaProjeto('btn-prj-escolher-pasta', 'prj-det-pasta', 'prj-det-erro');
+
 // Abrir Modal de Construção em Lote Livre
 function abrirModalConstruirLote(loteIdx) {
   loteConstrucaoIdx = loteIdx;
@@ -832,7 +865,7 @@ document.querySelectorAll('#lote-portes-grid .porte-card').forEach(btn => {
   };
 });
 
-$('btn-confirmar-lote').onclick = () => {
+$('btn-confirmar-lote').addEventListener('click', () => {
   const nome = $('lote-nome').value.trim();
   const pasta = $('lote-pasta').value.trim();
   if (!nome) { $('lote-erro').textContent = 'Informe o nome do projeto'; return; }
@@ -847,7 +880,7 @@ $('btn-confirmar-lote').onclick = () => {
     equipeInicial: $('lote-equipe-inicial')?.value || 'vazia',
     contaPadrao: $('lote-conta').value
   });
-};
+});
 
 function obterContasOficiais() {
   return Object.values(contas);
@@ -1269,7 +1302,6 @@ function inicializarRascunhoConfig() {
   rascunho = {
     projetoEditadoId: p?.id || '',
     porta: configServidor.porta || 4760,
-    pasta: p?.pasta || configServidor.pasta || './projeto',
     checkpointGit: Boolean(p?.checkpointGit ?? configServidor.checkpointGit),
     prefixoCommit: configServidor.prefixoCommit || 'ayllu: ',
     permitirEscritaApi: configServidor.permitirEscritaApi !== false,
@@ -1533,7 +1565,6 @@ function preencherCamposFixos() {
   if ($('seg-bloquear-destr')) $('seg-bloquear-destr').checked = sg.bloquearDestrutivos !== false;
   if ($('seg-aprovar-term')) $('seg-aprovar-term').checked = Boolean(sg.aprovarComandosTerminal);
 
-  $('ws-pasta').value = rascunho.pasta || './projeto';
   const pSel = projetoAtivo();
   $('ws-pasta-desc').textContent = pSel ? `Edifício selecionado (${pSel.nome}): ${pSel.pasta}` : 'Nenhum projeto selecionado ainda';
   $('ws-escrita').checked = rascunho.permitirEscritaApi !== false;
@@ -1622,7 +1653,6 @@ function coletarCamposFixosNoRascunho() {
   if ($('ag-env-titulos')) ac.gerarTitulosAuto = $('ag-env-titulos').checked;
   if ($('ag-env-cache-timer')) ac.cronometroCachePrompt = $('ag-env-cache-timer').checked;
 
-  rascunho.pasta = $('ws-pasta').value.trim() || './projeto';
   rascunho.permitirEscritaApi = $('ws-escrita').checked;
   rascunho.checkpointGit = $('ws-git').checked;
   rascunho.prefixoCommit = $('ws-prefixo').value || 'ayllu: ';
@@ -1664,7 +1694,7 @@ function coletarCamposFixosNoRascunho() {
   'amb-aba-inicial', 'amb-autosave', 'amb-editor', 'amb-worktree', 'amb-ocultar-wt', 'amb-limpeza', 'amb-extrapath',
   'conf-parar', 'conf-descartar', 'conf-limpar', 'conf-excluir', 'conf-reset',
   'sim-plaquetas', 'sim-baloes', 'sim-carros', 'sim-vel', 'sim-vol', 'sim-dmin', 'sim-dmax', 'sim-dtok',
-  'ws-pasta', 'ws-escrita', 'ws-git', 'ws-prefixo',
+  'ws-escrita', 'ws-git', 'ws-prefixo',
   'orq-prompter', 'orq-revisao', 'orq-qa', 'orq-fallback', 'orq-ctxarqs', 'orq-ctxkb', 'orq-bfestado', 'orq-bfgit', 'orq-commits', 'orq-timeout', 'orq-teto-padrao', 'orq-cooldown-padrao', 'orq-auto-429',
   'seg-restringir-pasta', 'seg-bloquear-destr', 'seg-aprovar-term',
   'flx-agentesmd', 'flx-skillssetor', 'flx-artefatos', 'flx-verif', 'flx-cmdpos',
@@ -4526,6 +4556,7 @@ function abrirEditorInlineProjeto(projId) {
   $('prj-det-titulo').textContent = `${p.nome} · Lote ${p.lote + 1}`;
   $('prj-det-nome').value = p.nome || '';
   $('prj-det-pasta').value = p.pasta || '';
+  $('prj-det-erro').textContent = '';
   $('prj-det-setup').value = p.comandoSetup || '';
   $('prj-det-pos').value = p.comandoPosEntrega || '';
   $('prj-det-git').checked = Boolean(p.checkpointGit);
@@ -4563,6 +4594,7 @@ $('btn-prj-cursor')?.addEventListener('click', () => {
 
 $('btn-prj-salvar')?.addEventListener('click', () => {
   if (!projetoDetalheId) return;
+  $('prj-det-erro').textContent = '';
   const corSel = $('prj-det-swatches')?.querySelector('.swatch-btn.ativo')?.dataset.cor || '#3b82f6';
   enviar({
     t: 'atualizarProjeto',

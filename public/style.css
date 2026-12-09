@@ -4935,3 +4935,31 @@ body.config-aberta .fw-fab { right: 16px; bottom: 38px; }
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Seletor Nativo de Pasta do Projeto (Desktop Electron) */
+.folder-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.folder-picker-row .cfg-input {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.folder-picker-btn {
+  flex: none;
+}
+.folder-picker-btn[hidden] {
+  display: none;
+}
+.project-form-error {
+  color: #f87171;
+  font-size: 12px;
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.project-form-error:empty {
+  margin-right: 0;
+}

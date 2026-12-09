@@ -828,7 +828,13 @@
                 </div>
                 <div class="ag-grid-2">
                   <div class="cfg-field"><label>Nome do Projeto / Edifício</label><input class="cfg-input" id="prj-det-nome"></div>
-                  <div class="cfg-field"><label>Pasta do Workspace</label><input class="cfg-input mono-in" id="prj-det-pasta"></div>
+                  <div class="cfg-field">
+                    <label for="prj-det-pasta">Pasta do Workspace</label>
+                    <div class="folder-picker-row">
+                      <input class="cfg-input mono-in" id="prj-det-pasta" aria-describedby="prj-det-erro">
+                      <button class="cfg-btn folder-picker-btn" id="btn-prj-escolher-pasta" type="button" hidden><span data-ico="folder" data-sz="13"></span> Escolher pasta…</button>
+                    </div>
+                  </div>
                 </div>
                 <div class="cfg-field">
                   <label>Cor de destaque na Cidade e Minimapa</label>
@@ -845,8 +851,9 @@
                   </div>
                   <label class="pill-switch"><input type="checkbox" id="prj-det-git"><i></i></label>
                 </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:6px">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:6px;flex-wrap:wrap">
                   <button class="cfg-btn ghost-danger" id="btn-prj-remover" type="button"><span data-ico="trash" data-sz="13"></span> Demolir edifício</button>
+                  <span id="prj-det-erro" class="project-form-error" role="status"></span>
                   <button class="cfg-btn-primary" id="btn-prj-salvar" type="button"><span data-ico="check" data-sz="13"></span> Salvar projeto</button>
                 </div>
               </div>
@@ -919,7 +926,6 @@
                   </div>
                 </div>
               </div>
-              <input type="hidden" id="ws-pasta">
             </div>
 
             <!-- PANE 7: ENTREGAS (Busca ao vivo + Split Viewer Markdown) -->
@@ -2108,8 +2114,11 @@
           <input class="cfg-input" id="lote-nome" placeholder="Ex.: Meu App Web">
         </div>
         <div class="cfg-field">
-          <label>Pasta local existente no computador</label>
-          <input class="cfg-input mono-in" id="lote-pasta" placeholder="/Users/voce/projetos/meu-app">
+          <label for="lote-pasta">Pasta local existente no computador</label>
+          <div class="folder-picker-row">
+            <input class="cfg-input mono-in" id="lote-pasta" placeholder="Caminho da pasta" aria-describedby="lote-erro">
+            <button class="cfg-btn folder-picker-btn" id="btn-lote-escolher-pasta" type="button" hidden><span data-ico="folder" data-sz="13"></span> Escolher pasta…</button>
+          </div>
         </div>
       </div>
 
@@ -2145,8 +2154,8 @@
         </div>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:8px;align-items:center">
-        <span id="lote-erro" style="color:#f87171;font-size:12px;margin-right:auto"></span>
+      <div style="display:flex;justify-content:flex-end;gap:8px;align-items:center;flex-wrap:wrap">
+        <span id="lote-erro" class="project-form-error" role="status"></span>
         <button class="cfg-btn" data-close="modal-lote" type="button">Cancelar</button>
         <button class="cfg-btn-primary" id="btn-confirmar-lote" type="button"><span data-ico="check" data-sz="13"></span> Inaugurar Edifício</button>
       </div>
