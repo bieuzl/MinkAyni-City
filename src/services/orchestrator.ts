@@ -609,10 +609,21 @@ export function criarOrquestradorProjetos({
     else dorme(rt, a, 'foi enviado para descansar (teste do bastão)');
   }
 
+  function resetarContadores() {
+    for (const conta of Object.values(CONTAS)) conta.tokensUsados = 0;
+    for (const rt of PROJETOS.values()) {
+      for (const agente of Object.values(rt.A)) {
+        agente.usados = 0;
+        agente.acordaEm = null;
+        if (agente.estado !== 'trabalhando') definirEstado(agente, 'ocioso', 'idle', 'Energia restaurada em 100%');
+      }
+    }
+  }
+
   return {
     serializarProjeto,
     registrarAtividade,
-    definirEstado,
+    resetarContadores,
     acorda,
     descansarAgente,
     ciclarProjetos,

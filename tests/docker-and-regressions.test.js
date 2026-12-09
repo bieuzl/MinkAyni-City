@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { on, once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -195,5 +196,45 @@ describe('Schemas Zod, Docker execDocker e Regressao do Hotfix P0 (salvarContasI
     assert.equal(exp.json.config.contas.length, 1);
     assert.equal(exp.json.config.contas[0].cliId, 'claude');
     assert.equal(exp.json.config.ambiente.autoSalvarConfig, true, 'autoSalvarConfig deve permanecer true');
+  });
+
+  it('WebSocket preserva a busca por artefatos e as barreiras de notas e terminal', async t => {
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-test-projeto-'));
+    t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${porta}`,
+      [WS_SUBPROTOCOL_APP, `${WS_SUBPROTOCOL_TOKEN_PREFIX}${sessionToken}`],
+      { headers: { Origin: `http://127.0.0.1:${porta}` } }
+    );
+    t.after(() => ws.terminate());
+    await once(ws, 'open', { signal: AbortSignal.timeout(5000) });
+
+    async function pedir(dados, aceita) {
+      const mensagens = on(ws, 'message', { signal: AbortSignal.timeout(5000) });
+      ws.send(JSON.stringify(dados));
+      for await (const [raw] of mensagens) {
+        const msg = JSON.parse(String(raw));
+        if (aceita(msg)) return msg;
+      }
+    }
+
+    const projeto = await pedir({ t: 'criarProjetoLote', nome: 'Projeto teste', pasta }, msg => msg.t === 'projetoCriado');
+    assert.equal(projeto.ok, true);
+    const { projetoId } = projeto;
+    fs.writeFileSync(path.join(pasta, '.ayllu', 'artefatos', 'entrega.md'), 'Entrega pesquisável');
+    const busca = await pedir({ t: 'buscarSessoes', termo: 'pesquisável' }, msg => msg.t === 'resultadoBuscaSessoes');
+    assert.ok(busca.itens.some(item => item.projetoId === projetoId && item.titulo === 'entrega.md'));
+
+    const nota = await pedir({
+      t: 'salvarNotaMd', projetoId, caminho: '../fora-do-projeto.md', conteudo: 'Bloqueado', tabId: 'aba-teste'
+    }, msg => msg.t === 'notaMdSalva');
+    assert.equal(nota.tabId, 'aba-teste');
+    assert.equal(nota.ok, false);
+    assert.match(nota.erro, /fora do diretorio autorizado/);
+
+    const terminal = await pedir({
+      t: 'executarTerminal', projetoId: 'inexistente', comando: 'echo teste', sessaoId: 'terminal-teste'
+    }, msg => msg.t === 'terminalSaida' && msg.tipo === 'done');
+    assert.deepEqual(terminal, { t: 'terminalSaida', sessaoId: 'terminal-teste', tipo: 'done', codigo: 1 });
   });
 });

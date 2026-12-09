@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { gerarEquipePorPorte } from '../config/project-presets.js';
 import type { GitInfo } from './git.js';
 import { carregarEstadoProjeto, resolverPastaReal, validarPastaExistente } from './project-files.js';
 import { cancelarFilaProjeto, type EstadoFilaProjeto } from './project-queue.js';
@@ -16,7 +17,7 @@ interface ConfigMotor {
   maxTokens?: number;
 }
 
-interface ContaConfig extends ConfigMotor {
+export interface ContaConfig extends ConfigMotor {
   id: string;
   nome?: string;
   cliId?: string;
@@ -112,6 +113,10 @@ export interface Skill {
   id: string;
   titulo: string;
   conteudo: string;
+  categoria?: string;
+  cor?: string;
+  descricao?: string;
+  nativa?: boolean;
   ativa: boolean;
   global: boolean;
 }
@@ -127,6 +132,7 @@ export interface McpConfig {
   env: Record<string, string>;
   escopo: string;
   ativo: boolean;
+  template?: string;
 }
 
 type McpExportado = { url: string; env: McpConfig['env'] }
@@ -139,7 +145,7 @@ export interface EstatisticasProjetos {
   passagensBastao: number;
 }
 
-interface ProjetoConfig {
+export interface ProjetoConfig {
   id?: string;
   lote?: number;
   nome?: string;
@@ -153,7 +159,7 @@ interface ProjetoConfig {
   checkpointGit?: boolean;
 }
 
-interface ConfigCidade {
+export interface ConfigCidade {
   contas?: ContaConfig[];
   projetos: ProjetoConfig[];
   skills?: Skill[];
@@ -398,7 +404,54 @@ export function criarRuntimeProjetos({
     return validarPastaExistente(pasta, homeDir, dataDir);
   }
 
+  function criarProjetoLote(d: { lote?: unknown; nome?: unknown; pasta?: unknown; porte?: unknown; contaPadrao?: unknown; equipeInicial?: unknown }) {
+    const lote = Math.max(0, Math.min(5, Math.floor(Number(d.lote ?? 0))));
+    if ([...PROJETOS.values()].some(p => p.lote === lote)) throw new Error('Este lote já possui um edifício');
+    const nome = String(d.nome || '').trim().slice(0, 60);
+    if (!nome) throw new Error('Informe um nome para o projeto');
+    const slug = nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `lote-${lote + 1}`;
+    const id = `${slug}-${Math.random().toString(36).slice(2, 5)}`;
+    const porte = typeof d.porte === 'string' && portesValidos.has(d.porte) ? d.porte : 'agencia';
+    const pastaBruta = String(d.pasta || '').trim();
+    const wdValidado = validarPasta(pastaBruta);
+    const contaA = typeof d.contaPadrao === 'string' && CONTAS[d.contaPadrao] ? d.contaPadrao : (Object.keys(CONTAS)[0] || '');
+    const contaB = Object.keys(CONTAS).find(k => k !== contaA) || contaA;
+    const agentesIniciais = d.equipeInicial === 'estrutura'
+      ? gerarEquipePorPorte(porte, id, contaA, contaB)
+      : [];
+
+    obterConfig().projetos.push({
+      id, lote, nome, pasta: wdValidado, porte, checkpointGit: false,
+      salas: gerarSalasPorPorte(porte),
+      agentes: agentesIniciais
+    });
+    return { id, lote };
+  }
+
+  function removerProjeto(projetoId: unknown) {
+    const cfg = obterConfig();
+    cfg.projetos = cfg.projetos.filter(p => p.id !== projetoId);
+  }
+
+  function atualizarProjeto(d: {
+    projetoId: unknown; pasta?: unknown; nome?: unknown; cor?: unknown;
+    comandoSetup?: unknown; comandoPosEntrega?: unknown; checkpointGit?: unknown;
+  }) {
+    const pCfg = obterConfig().projetos.find(p => p.id === d.projetoId);
+    if (!pCfg) throw new Error('Projeto não encontrado.');
+    if (typeof d.pasta === 'string' && d.pasta.trim()) pCfg.pasta = validarPasta(d.pasta);
+    if (typeof d.nome === 'string' && d.nome.trim()) pCfg.nome = d.nome.trim().slice(0, 60);
+    if (typeof d.cor === 'string' && /^#[0-9a-f]{6}$/i.test(d.cor)) pCfg.cor = d.cor;
+    if (typeof d.comandoSetup === 'string') pCfg.comandoSetup = d.comandoSetup.trim().slice(0, 200);
+    if (typeof d.comandoPosEntrega === 'string') pCfg.comandoPosEntrega = d.comandoPosEntrega.trim().slice(0, 200);
+    if (typeof d.checkpointGit === 'boolean') pCfg.checkpointGit = d.checkpointGit;
+    return pCfg.id;
+  }
+
   return {
+    criarProjetoLote,
+    removerProjeto,
+    atualizarProjeto,
     PROJETOS,
     CONTAS,
     sincronizarCidade,
