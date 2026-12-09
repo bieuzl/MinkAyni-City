@@ -4,10 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { Cancelado } from '../build-ts/src/services/ai-adapters.js';
+import { backupImportBodySchema } from '../build-ts/src/security/validators.js';
 import { criarServicoGit } from '../build-ts/src/services/git.js';
 import { criarOrquestradorProjetos } from '../build-ts/src/services/orchestrator.js';
 import { cancelarFilaProjeto, criarFilaProjeto } from '../build-ts/src/services/project-queue.js';
 import { cancelarExecucoesProjeto, criarRuntimeProjetos } from '../build-ts/src/services/project-runtime.js';
+import { obterGeometriaPredio, obterLotesCidade } from '../public/world.js';
 
 const pedido = (texto, modo = 'auto') => ({ texto, modo, salaAlvo: 'auto', agenteAlvo: '' });
 const fila = (...itens) => ({ fila: itens, rodando: false, abortAtual: null });
@@ -92,6 +94,72 @@ function criarFixtureProjetos(t, mcps = []) {
   runtime.sincronizarCidade();
   return { runtime, cfg, db, estatisticas, persistencias };
 }
+
+test('malha urbana mantém os endereços e expande ruas e quadras de 6 a 12 lotes', () => {
+  const seis = obterLotesCidade(6);
+  const nove = obterLotesCidade(9);
+  const doze = obterLotesCidade(12);
+  assert.deepEqual(seis.lotes.map(({ x, y }) => [x, y]), [
+    [96, 80], [2322, 80], [4548, 80], [96, 1136], [2322, 1136], [4548, 1136]
+  ]);
+  assert.deepEqual([seis.largura, seis.altura], [6740, 2120]);
+  assert.deepEqual(nove.lotes.slice(0, 6), seis.lotes);
+  assert.equal(nove.largura, seis.largura);
+  assert.ok(nove.altura > seis.altura);
+  assert.deepEqual(doze.lotes.slice(0, 9), nove.lotes);
+  assert.ok(doze.largura > nove.largura);
+  assert.equal(doze.altura, nove.altura);
+  assert.equal(obterLotesCidade(1).lotes.length, 6);
+  assert.equal(obterLotesCidade(7).pracas.length, 2);
+
+  for (const qtd of [6, 7, 9, 10, 12]) {
+    const cidade = obterLotesCidade(qtd);
+    assert.equal(cidade.lotes.length, qtd);
+    const quadras = [...cidade.lotes, ...cidade.pracas];
+    for (const [i, lt] of quadras.entries()) {
+      assert.ok(lt.x >= 0 && lt.y >= 0 && lt.x + lt.w <= cidade.largura && lt.y + lt.h <= cidade.altura);
+      for (const via of cidade.viasVerticais) {
+        assert.ok(lt.x + lt.w + 24 <= via.x || via.x + via.w + 24 <= lt.x);
+      }
+      for (const via of cidade.viasHorizontais) {
+        assert.ok(lt.y + lt.h + 26 <= via.y || via.y + via.h + 22 <= lt.y);
+      }
+      for (const outra of quadras.slice(i + 1)) {
+        assert.ok(lt.x + lt.w <= outra.x || outra.x + outra.w <= lt.x ||
+          lt.y + lt.h <= outra.y || outra.y + outra.h <= lt.y);
+      }
+    }
+  }
+
+  const larguraPorPorte = ['estudio', 'agencia', 'sede'].map(porte => {
+    const { lote, predioBox, salasMundo } = obterGeometriaPredio(11, porte);
+    assert.deepEqual(lote, doze.lotes[11]);
+    assert.ok(predioBox.y + predioBox.h < lote.y + lote.h - 60);
+    assert.ok(salasMundo.presidencia.portaY > predioBox.y);
+    return predioBox.w;
+  });
+  assert.ok(larguraPorPorte[0] < larguraPorPorte[1] && larguraPorPorte[1] < larguraPorPorte[2]);
+});
+
+test('fundação e sincronização do runtime preservam lotes expandidos e permitem reocupar índices livres', t => {
+  const { runtime, cfg } = criarFixtureProjetos(t);
+  const pasta = cfg.projetos[0].pasta;
+  assert.throws(() => runtime.criarProjetoLote({ lote: 6, nome: 'Prematuro', pasta }), /Lote indisponível/);
+
+  for (let lote = 2; lote <= 12; lote++) {
+    assert.equal(runtime.criarProjetoLote({ lote, nome: `Projeto ${lote}`, pasta }).lote, lote);
+  }
+  runtime.sincronizarCidade();
+  assert.deepEqual([...runtime.PROJETOS.values()].map(p => p.lote), Array.from({ length: 13 }, (_, i) => i));
+  assert.equal(backupImportBodySchema.parse({ config: cfg }).config.projetos.length, 13);
+  assert.throws(() => runtime.criarProjetoLote({ lote: 12, nome: 'Duplicado', pasta }), /já possui/);
+
+  runtime.removerProjeto('b');
+  const { id } = runtime.criarProjetoLote({ lote: 1, nome: 'Novo no lote 2', pasta });
+  runtime.sincronizarCidade();
+  assert.equal(runtime.localizarProjeto(id).lote, 1);
+  assert.equal(cfg.projetos.find(p => p.nome === 'Projeto 12').lote, 12);
+});
 
 test('cancelar o projeto libera aprovação pendente sem despachar o agente', { timeout: 2000 }, async t => {
   const { runtime, cfg, db, estatisticas } = criarFixtureProjetos(t);

@@ -222,16 +222,19 @@ export function criarRuntimeProjetos({
     }
     for (const id of Object.keys(CONTAS)) if (!idsContas.has(id)) delete CONTAS[id];
 
-    // 2. Edifícios / Projetos independentes em cada lote (0..5)
-    const lotesOcupados = new Set();
+    // 2. Preserva os endereços explícitos ao atribuir lotes aos projetos legados.
+    const lotesDeclarados = new Set(cfg.projetos.flatMap(p => p.lote == null ? [] : [Number(p.lote)]));
+    const lotesOcupados = new Set<number>();
     const idsVivos = new Set();
 
     for (const [i, pCfg] of cfg.projetos.entries()) {
       const id = String(pCfg.id || `proj-${i}`).replace(/[^a-zA-Z0-9_-]/g, '');
       pCfg.id = id;
-      let lote = Math.max(0, Math.min(5, Math.floor(Number(pCfg.lote ?? i))));
-      while (lotesOcupados.has(lote) && lote < 6) lote++;
-      if (lotesOcupados.has(lote)) continue;
+      let lote = Number(pCfg.lote);
+      if (pCfg.lote == null || !Number.isSafeInteger(lote) || lote < 0 || lotesOcupados.has(lote)) {
+        lote = i;
+        while (lotesDeclarados.has(lote) || lotesOcupados.has(lote)) lote++;
+      }
       lotesOcupados.add(lote);
       pCfg.lote = lote;
 
@@ -257,7 +260,7 @@ export function criarRuntimeProjetos({
       const dadosProjeto = {
         lote,
         nome: pCfg.nome,
-        cor: pCfg.cor || CORES_PROJETOS[lote % 6],
+        cor: pCfg.cor || CORES_PROJETOS[lote % CORES_PROJETOS.length],
         pasta: pCfg.pasta,
         pastaValida,
         porte,
@@ -409,8 +412,13 @@ export function criarRuntimeProjetos({
   }
 
   function criarProjetoLote(d: { lote?: unknown; nome?: unknown; pasta?: unknown; porte?: unknown; contaPadrao?: unknown; equipeInicial?: unknown }) {
-    const lote = Math.max(0, Math.min(5, Math.floor(Number(d.lote ?? 0))));
-    if ([...PROJETOS.values()].some(p => p.lote === lote)) throw new Error('Este lote já possui um edifício');
+    const cfg = obterConfig();
+    const lote = Number(d.lote ?? 0);
+    const maiorLote = cfg.projetos.reduce((maior, p) => Math.max(maior, p.lote ?? -1), -1);
+    if (!Number.isSafeInteger(lote) || lote < 0 || lote > Math.max(5, maiorLote, cfg.projetos.length)) {
+      throw new Error('Lote indisponível na cidade');
+    }
+    if (cfg.projetos.some(p => p.lote === lote)) throw new Error('Este lote já possui um edifício');
     const nome = String(d.nome || '').trim().slice(0, 60);
     if (!nome) throw new Error('Informe um nome para o projeto');
     const slug = nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `lote-${lote + 1}`;
@@ -424,7 +432,7 @@ export function criarRuntimeProjetos({
       ? gerarEquipePorPorte(porte, id, contaA, contaB)
       : [];
 
-    obterConfig().projetos.push({
+    cfg.projetos.push({
       id, lote, nome, pasta: wdValidado, porte, checkpointGit: false,
       salas: gerarSalasPorPorte(porte),
       agentes: agentesIniciais

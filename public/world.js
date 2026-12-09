@@ -1450,27 +1450,73 @@ function desenharCanteiroFlores(ctx, x, y, w, h) {
 }
 
 // ============================================================================
-// MALHA URBANA DA CIDADE AYLLU (6 QUARTEIRÕES · 3 PORTES · TELHADOS INTELIGENTES)
+// MALHA URBANA DA CIDADE AYLLU
 // ============================================================================
 
-export const CITY_W = 6740;
-export const CITY_H = 2120;
 export const LOTE_W = 2096;
 export const LOTE_H = 824;
+export const MAP_PAD_X = 1600;
+export const MAP_PAD_Y = 1040;
+const COLUNAS_INICIAIS = 3;
+const LINHAS_INICIAIS = 2;
+const PASSO_X = 2226;
+const PASSO_Y = 1056;
 
-export const LOTES_CIDADE = [
-  { idx: 0, x: 96,   y: 80,   w: LOTE_W, h: LOTE_H, linha: 0, col: 0, endereco: 'Av. Norte · Quadra 1' },
-  { idx: 1, x: 2322, y: 80,   w: LOTE_W, h: LOTE_H, linha: 0, col: 1, endereco: 'Av. Norte · Quadra 2' },
-  { idx: 2, x: 4548, y: 80,   w: LOTE_W, h: LOTE_H, linha: 0, col: 2, endereco: 'Av. Norte · Quadra 3' },
-  { idx: 3, x: 96,   y: 1136, w: LOTE_W, h: LOTE_H, linha: 1, col: 0, endereco: 'Blvd. Sul · Quadra 4' },
-  { idx: 4, x: 2322, y: 1136, w: LOTE_W, h: LOTE_H, linha: 1, col: 1, endereco: 'Blvd. Sul · Quadra 5' },
-  { idx: 5, x: 4548, y: 1136, w: LOTE_W, h: LOTE_H, linha: 1, col: 2, endereco: 'Blvd. Sul · Quadra 6' }
-];
+function obterQuadra(linha, col) {
+  return { x: 96 + col * PASSO_X, y: 80 + linha * PASSO_Y, w: LOTE_W, h: LOTE_H, linha, col };
+}
+
+export function obterLoteCidade(idx) {
+  // A cidade acrescenta uma fileira ao sul e depois uma coluna a leste,
+  // mantendo as coordenadas dos endereços que já existem.
+  let colunas = COLUNAS_INICIAIS, linhas = LINHAS_INICIAIS;
+  let restante = idx - colunas * linhas;
+  let linha = Math.floor(idx / colunas), col = idx % colunas;
+  while (restante >= 0) {
+    if (restante < colunas) {
+      linha = linhas;
+      col = restante;
+      break;
+    }
+    restante -= colunas;
+    linhas++;
+    if (restante < linhas) {
+      linha = restante;
+      col = colunas;
+      break;
+    }
+    restante -= linhas;
+    colunas++;
+  }
+  const via = ['Av. Norte', 'Blvd. Sul'][linha] || `Av. Sul ${linha}`;
+  return { idx, ...obterQuadra(linha, col), endereco: `${via} · Quadra ${idx + 1}` };
+}
+
+export function obterLotesCidade(qtdProjetos) {
+  const qtd = Math.max(COLUNAS_INICIAIS * LINHAS_INICIAIS, qtdProjetos);
+  const lotes = Array.from({ length: qtd }, (_, idx) => obterLoteCidade(idx));
+  const colunas = lotes.reduce((total, lt) => Math.max(total, lt.col + 1), 0);
+  const linhas = lotes.reduce((total, lt) => Math.max(total, lt.linha + 1), 0);
+  const largura = 6740 + (colunas - COLUNAS_INICIAIS) * PASSO_X;
+  const altura = 2120 + (linhas - LINHAS_INICIAIS) * PASSO_Y;
+  const viasVerticais = Array.from({ length: colunas - 1 }, (_, col) => ({
+    x: obterQuadra(0, col).x + LOTE_W + 24, w: PASSO_X - LOTE_W - 48
+  }));
+  const viasHorizontais = Array.from({ length: linhas }, (_, linha) => ({
+    y: 952 + linha * PASSO_Y, h: linha === 0 ? 136 : 96
+  }));
+  const pracas = Array.from({ length: linhas * colunas - qtd }, (_, i) => obterLoteCidade(qtd + i));
+  return {
+    lotes, pracas, largura, altura, viasVerticais, viasHorizontais,
+    larguraTotal: largura + MAP_PAD_X * 2, alturaTotal: altura + MAP_PAD_Y * 2
+  };
+}
 
 // Especificação local de cada porte dentro de um Lote (2096 x 824)
 const SPECS_PORTE = {
   estudio: {
     offsetX: 584,
+    offsetY: -42,
     predioW: 664,
     salasLocais: {
       copa:        { x: 130, y: 155, w: 276, h: 265, portaX: 268, portaY: 420, linha: 0, render: 'copa' },
@@ -1481,6 +1527,7 @@ const SPECS_PORTE = {
   },
   agencia: {
     offsetX: 390,
+    offsetY: -30,
     predioW: 1052,
     salasLocais: {
       copa:        { x: 130, y: 155, w: 276, h: 265, portaX: 268, portaY: 420, linha: 0, render: 'copa' },
@@ -1493,6 +1540,7 @@ const SPECS_PORTE = {
   },
   sede: {
     offsetX: 0,
+    offsetY: -18,
     predioW: 1828,
     salasLocais: {
       copa:        { ...LAYOUT_SALAS.copa, render: 'copa' },
@@ -1510,9 +1558,9 @@ const SPECS_PORTE = {
 };
 
 export function obterGeometriaPredio(loteIdx = 0, porte = 'sede') {
-  const lote = LOTES_CIDADE[loteIdx] || LOTES_CIDADE[0];
+  const lote = obterLoteCidade(loteIdx);
   const sp = SPECS_PORTE[porte] || SPECS_PORTE.sede;
-  const ox = lote.x + sp.offsetX, oy = lote.y;
+  const ox = lote.x + sp.offsetX, oy = lote.y + sp.offsetY;
   const salasMundo = {};
   for (const [id, r] of Object.entries(sp.salasLocais)) {
     salasMundo[id] = {
@@ -1531,6 +1579,7 @@ export function obterGeometriaPredio(loteIdx = 0, porte = 'sede') {
     lote,
     porte,
     offsetX: sp.offsetX,
+    offsetY: sp.offsetY,
     corredorY: oy + CORREDOR_Y,
     predioBox: { x: ox + 122, y: oy + 147, w: sp.predioW + 16, h: 620 },
     salasMundo
@@ -1545,31 +1594,27 @@ export const CIDADE_ILUM_META = {
 };
 
 // Pré-renderização da Base Urbana da Cidade (ruas, cruzamentos, calçadas, rotatória central e parques)
-export function criarCanvasCidadeBase() {
+export function criarCanvasCidadeBase(cidade = obterLotesCidade(0)) {
   CIDADE_ILUM_META.postes = [];
   CIDADE_ILUM_META.fontes = [];
   const c = document.createElement('canvas');
-  c.width = CITY_W;
-  c.height = CITY_H;
+  const { largura, altura, lotes, pracas, viasVerticais, viasHorizontais } = cidade;
+  const escala = escalaCanvasUrbano(largura, altura, 1);
+  c.width = Math.ceil(largura * escala);
+  c.height = Math.ceil(altura * escala);
   const ctx = c.getContext('2d');
+  ctx.scale(c.width / largura, c.height / altura);
 
   // Gramado base em tons naturais de prado (agradável em tela dark)
-  R(ctx, '#43693d', 0, 0, CITY_W, CITY_H);
-  for (let y = 0; y < CITY_H; y += 32) {
-    for (let x = 0; x < CITY_W; x += 32) {
+  R(ctx, '#43693d', 0, 0, largura, altura);
+  for (let y = 0; y < altura; y += 32) {
+    for (let x = 0; x < largura; x += 32) {
       const h = (x * 13 + y * 29) % 13;
       if (h === 0 || h === 4) R(ctx, '#3c6037', x, y, 32, 32);
       else if (h === 7) R(ctx, '#4b7344', x + 6, y + 8, 10, 4);
       else if (h === 11) R(ctx, '#537d4b', x + 12, y + 14, 4, 3);
     }
   }
-
-  // Avenidas Horizontais: Boulevard Central (y=952..1088), Sul (y=2008..2104)
-  const hRoads = [
-    { y: 952, h: 136, dupla: true },
-    { y: 2008, h: 96, dupla: false }
-  ];
-  const vRoads = [2210, 4436];
 
   // Árvore detalhada top-down com 3 variações de copa + sombra suave
   const desenharArvoreTopDown = (tx, ty, variacao = 0) => {
@@ -1604,8 +1649,9 @@ export function criarCanvasCidadeBase() {
     }
   };
 
-  // Calçadas ladrilhadas + meio-fio + gramado natural dos 6 quarteirões
-  for (const lt of LOTES_CIDADE) {
+  // Calçadas ladrilhadas, meio-fio e gramado dos lotes e praças
+  const quadras = [...lotes, ...pracas];
+  for (const lt of quadras) {
     // Sombra/meio-fio externo
     R(ctx, '#7e786e', lt.x - 24, lt.y - 22, lt.w + 48, lt.h + 48);
     R(ctx, '#c8c2b6', lt.x - 20, lt.y - 18, lt.w + 40, lt.h + 40);
@@ -1626,7 +1672,7 @@ export function criarCanvasCidadeBase() {
     for (let ly = lt.y; ly < lt.y + lt.h; ly += 28) {
       for (let lx = lt.x; lx < lt.x + lt.w; lx += 28) {
         const h = ((lx * 7 + ly * 17 + lt.idx * 31) >>> 0) % 23;
-        if (h === 0 || h === 5) R(ctx, '#466e3f', lx, ly, 28, 28);
+        if (h === 0 || h === 5) R(ctx, '#466e3f', lx, ly, Math.min(28, lt.x + lt.w - lx), Math.min(28, lt.y + lt.h - ly));
         else if (h === 9) R(ctx, '#56834d', lx + 6, ly + 10, 7, 3);
         else if (h === 14) { R(ctx, '#3e6338', lx + 12, ly + 14, 3, 4); R(ctx, '#5e8c54', lx + 15, ly + 13, 3, 3); }
         else if (h === 21) {
@@ -1639,46 +1685,43 @@ export function criarCanvasCidadeBase() {
   }
 
   // Asfalto das avenidas horizontais e verticais com leve textura
-  for (const vr of vRoads) {
-    R(ctx, '#353a44', vr, 0, 96, CITY_H);
-    R(ctx, '#2a2f38', vr, 0, 3, CITY_H);
-    R(ctx, '#2a2f38', vr + 93, 0, 3, CITY_H);
-    for (let y = 30; y < CITY_H; y += 64) R(ctx, 'rgba(226, 232, 240, 0.72)', vr + 46, y, 4, 30);
+  for (const { x, w } of viasVerticais) {
+    R(ctx, '#353a44', x, 0, w, altura);
+    R(ctx, '#2a2f38', x, 0, 3, altura);
+    R(ctx, '#2a2f38', x + w - 3, 0, 3, altura);
+    for (let y = 30; y < altura; y += 64) R(ctx, 'rgba(226, 232, 240, 0.72)', x + w / 2 - 2, y, 4, 30);
   }
-  for (const hr of hRoads) {
-    R(ctx, '#353a44', 0, hr.y, CITY_W, hr.h);
-    R(ctx, '#282d36', 0, hr.y, CITY_W, 4);
-    R(ctx, '#282d36', 0, hr.y + hr.h - 4, CITY_W, 4);
-    const cy = hr.y + (hr.h >> 1);
-    if (hr.dupla) {
-      for (let x = 24; x < CITY_W; x += 68) {
+  for (const { y, h } of viasHorizontais) {
+    R(ctx, '#353a44', 0, y, largura, h);
+    R(ctx, '#282d36', 0, y, largura, 4);
+    R(ctx, '#282d36', 0, y + h - 4, largura, 4);
+    const cy = y + h / 2;
+    if (h === 136) {
+      for (let x = 24; x < largura; x += 68) {
         R(ctx, 'rgba(250, 204, 21, 0.78)', x, cy - 5, 36, 3);
         R(ctx, 'rgba(250, 204, 21, 0.78)', x, cy + 3, 36, 3);
       }
     } else {
-      for (let x = 24; x < CITY_W; x += 68) R(ctx, 'rgba(250, 204, 21, 0.74)', x, cy - 2, 34, 4);
+      for (let x = 24; x < largura; x += 68) R(ctx, 'rgba(250, 204, 21, 0.74)', x, cy - 2, 34, 4);
     }
   }
 
   // Faixas de pedestres limpas nos cruzamentos e entradas dos lotes
-  for (const lt of LOTES_CIDADE) {
+  for (const lt of quadras) {
     const fx = lt.x + (lt.w >> 1) - 22;
-    const roadY = lt.linha === 0 ? 958 : 2014;
-    const roadH = lt.linha === 0 ? 124 : 84;
-    for (let py = roadY + 6; py < roadY + roadH - 8; py += 14) {
+    const via = viasHorizontais[lt.linha];
+    for (let py = via.y + 12; py < via.y + via.h - 14; py += 14) {
       R(ctx, 'rgba(241, 245, 249, 0.85)', fx, py, 44, 7);
     }
   }
 
-  // Rotatórias / Praças com chafariz detalhado + canteiros nos 2 cruzamentos principais
-  for (const vr of vRoads) {
-    const cx = vr + 48, cy = 1020;
+  const desenharFonte = (cx, cy) => {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-    ctx.beginPath(); ctx.arc(cx + 3, cy + 4, 44, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + 3, cy + 4, 39, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#8b8579';
-    ctx.beginPath(); ctx.arc(cx, cy, 43, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#cfc9bc';
     ctx.beginPath(); ctx.arc(cx, cy, 38, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#cfc9bc';
+    ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#477341';
     ctx.beginPath(); ctx.arc(cx, cy, 31, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#9ca3af';
@@ -1690,10 +1733,25 @@ export function criarCanvasCidadeBase() {
     ctx.fillStyle = '#e0f2fe';
     ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
     CIDADE_ILUM_META.fontes.push({ cx, cy, r: 20 });
+  };
+
+  for (const { y, h } of viasHorizontais.slice(0, -1)) {
+    for (const { x, w } of viasVerticais) desenharFonte(x + w / 2, y + h / 2);
+  }
+  for (const lt of pracas) {
+    const cx = lt.x + lt.w / 2, cy = lt.y + lt.h / 2;
+    R(ctx, '#b2aca0', cx - 242, cy - 100, 484, 200);
+    R(ctx, '#446b3c', cx - 226, cy - 84, 452, 168);
+    R(ctx, '#c8c2b6', cx - 240, cy - 18, 480, 36);
+    for (const dx of [-168, 168]) {
+      desenharArvoreTopDown(cx + dx, cy - 52);
+      desenharArvoreTopDown(cx + dx, cy + 48, 2);
+    }
+    desenharFonte(cx, cy);
   }
 
   // Postes delicados + aglomerados orgânicos de vegetação nos cantos dos quarteirões (zero "fila de soldados")
-  for (const lt of LOTES_CIDADE) {
+  for (const lt of quadras) {
     for (let px = lt.x + 220; px < lt.x + lt.w - 160; px += 440) {
       const py = lt.y + lt.h - 4;
       R(ctx, 'rgba(0,0,0,0.24)', px + 2, py - 2, 12, 4);
@@ -1732,18 +1790,19 @@ export function criarCanvasCidadeBase() {
 }
 
 // ============================================================================
-// ENTORNO URBANO DECORATIVO EM PIXEL ART (CACHE OFFSCREEN 0.5x PARA 60 FPS)
+// ENTORNO URBANO DECORATIVO EM PIXEL ART
 // ============================================================================
-export const MAP_PAD_X = 1600;
-export const MAP_PAD_Y = 1040;
-export const MAP_FULL_W = CITY_W + MAP_PAD_X * 2;
-export const MAP_FULL_H = CITY_H + MAP_PAD_Y * 2;
+function escalaCanvasUrbano(largura, altura, preferida) {
+  // Limita o tamanho das camadas auxiliares à medida que a malha cresce.
+  return Math.min(preferida, 8192 / Math.max(largura, altura), Math.sqrt(16000000 / (largura * altura)));
+}
 
-export function criarCanvasEntornoUrbano() {
+export function criarCanvasEntornoUrbano(cidade = obterLotesCidade(0)) {
   CIDADE_ILUM_META.predios = [];
-  const S = 0.5; // 1px offscreen = 2px mundo (pixel art nítido + 4x menos memória)
-  const W = Math.ceil(MAP_FULL_W * S);
-  const H = Math.ceil(MAP_FULL_H * S);
+  const { largura, altura, larguraTotal, alturaTotal, viasVerticais, viasHorizontais } = cidade;
+  const S = escalaCanvasUrbano(larguraTotal, alturaTotal, 0.5);
+  const W = Math.ceil(larguraTotal * S);
+  const H = Math.ceil(alturaTotal * S);
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
@@ -1768,8 +1827,14 @@ export function criarCanvasEntornoUrbano() {
   }
 
   // Malha viária estendida (coordenadas de mundo)
-  const vEstradas = [-1340, -116, 2210, 4436, 6756, 7960];
-  const hEstradas = [-860, -112, 952, 2008, 2910];
+  const vEstradas = [
+    { x: -1340, w: 96 }, { x: -116, w: 96 }, ...viasVerticais,
+    { x: largura + 16, w: 96 }, { x: largura + 1220, w: 96 }
+  ];
+  const hEstradas = [
+    { y: -860, h: 96 }, { y: -112, h: 96 }, ...viasHorizontais,
+    { y: altura + 790, h: 96 }
+  ];
 
   // Função determinística pseudo-aleatória
   const hash = (a, b, k = 1) => {
@@ -1933,25 +1998,24 @@ export function criarCanvasEntornoUrbano() {
     desenharArvoreDecor(wx + bw - 50, wy + bh - 52, 1.05);
   };
 
-  // 2. Preencher todos os quarteirões vizinhos ao redor da área ativa (0..CITY_W, 0..CITY_H)
-  const xs = [-MAP_PAD_X, ...vEstradas, CITY_W + MAP_PAD_X];
-  const ys = [-MAP_PAD_Y, ...hEstradas, CITY_H + MAP_PAD_Y];
+  // 2. Quadras vizinhas entre as vias, com espaço para as calçadas fora da cidade.
+  for (let iy = 0; iy <= hEstradas.length; iy++) {
+    const viaNorte = hEstradas[iy - 1];
+    for (let ix = 0; ix <= vEstradas.length; ix++) {
+      const viaOeste = vEstradas[ix - 1];
+      let bx0 = (viaOeste ? viaOeste.x + viaOeste.w : -MAP_PAD_X) + 24;
+      let bx1 = (vEstradas[ix]?.x ?? largura + MAP_PAD_X) - 24;
+      let by0 = (viaNorte ? viaNorte.y + viaNorte.h : -MAP_PAD_Y) + 24;
+      let by1 = (hEstradas[iy]?.y ?? altura + MAP_PAD_Y) - 24;
 
-  for (let iy = 0; iy < ys.length - 1; iy++) {
-    const by0 = ys[iy] + (iy > 0 ? 116 : 24);
-    const by1 = ys[iy + 1] - 24;
-    const bh = by1 - by0;
-    if (bh < 160) continue;
+      if (bx0 < 0) bx1 = Math.min(bx1, -16);
+      else if (bx1 > largura) bx0 = Math.max(bx0, largura + 16);
+      else if (by0 < 0) by1 = Math.min(by1, -16);
+      else if (by1 > altura) by0 = Math.max(by0, altura + 16);
+      else continue;
 
-    for (let ix = 0; ix < xs.length - 1; ix++) {
-      const bx0 = xs[ix] + (ix > 0 ? 116 : 24);
-      const bx1 = xs[ix + 1] - 24;
-      const bw = bx1 - bx0;
-      if (bw < 180) continue;
-
-      // Pular a área central onde vivem os 6 quarteirões ativos do usuário!
-      const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
-      if (cx > 0 && cx < CITY_W && cy > 0 && cy < CITY_H) continue;
+      const bw = bx1 - bx0, bh = by1 - by0;
+      if (bw < 180 || bh < 160) continue;
 
       // Calçada do quarteirão decorativo
       rect('#7b766c', bx0 - 16, by0 - 16, bw + 32, bh + 32);
@@ -1985,39 +2049,38 @@ export function criarCanvasEntornoUrbano() {
   }
 
   // 3. Asfalto das estradas estendidas + faixas + cruzamentos
-  for (const vx of vEstradas) {
-    rect('#333842', vx, -MAP_PAD_Y, 96, MAP_FULL_H);
-    for (let y = -MAP_PAD_Y + 30; y < CITY_H + MAP_PAD_Y; y += 72) {
-      rect('rgba(226,232,240,0.45)', vx + 46, y, 4, 34);
+  for (const { x, w } of vEstradas) {
+    rect('#333842', x, -MAP_PAD_Y, w, alturaTotal);
+    for (let y = -MAP_PAD_Y + 30; y < altura + MAP_PAD_Y; y += 72) {
+      rect('rgba(226,232,240,0.45)', x + w / 2 - 2, y, 4, 34);
     }
   }
-  for (const hy of hEstradas) {
-    const roadH = hy === 952 ? 136 : 96;
-    rect('#333842', -MAP_PAD_X, hy, MAP_FULL_W, roadH);
-    rect('#282d35', -MAP_PAD_X, hy, MAP_FULL_W, 4);
-    rect('#282d35', -MAP_PAD_X, hy + roadH - 4, MAP_FULL_W, 4);
-    const my = hy + (roadH >> 1);
-    for (let x = -MAP_PAD_X + 24; x < CITY_W + MAP_PAD_X; x += 72) {
+  for (const { y, h } of hEstradas) {
+    rect('#333842', -MAP_PAD_X, y, larguraTotal, h);
+    rect('#282d35', -MAP_PAD_X, y, larguraTotal, 4);
+    rect('#282d35', -MAP_PAD_X, y + h - 4, larguraTotal, 4);
+    const my = y + h / 2;
+    for (let x = -MAP_PAD_X + 24; x < largura + MAP_PAD_X; x += 72) {
       rect('rgba(250,204,21,0.55)', x, my - 2, 36, 4);
     }
   }
 
   // Faixas de pedestres nos cruzamentos externos
-  for (const vx of vEstradas) {
-    for (const hy of hEstradas) {
-      if (vx > 0 && vx < CITY_W && hy > 0 && hy < CITY_H) continue;
-      for (let s = 12; s < 84; s += 14) {
-        rect('rgba(241,245,249,0.55)', vx + s, hy - 14, 8, 12);
-        rect('rgba(241,245,249,0.55)', vx + s, hy + 100, 8, 12);
+  for (const { x, w } of vEstradas) {
+    for (const { y, h } of hEstradas) {
+      if (x > 0 && x < largura && y > 0 && y < altura) continue;
+      for (let s = 12; s < w - 12; s += 14) {
+        rect('rgba(241,245,249,0.55)', x + s, y - 14, 8, 12);
+        rect('rgba(241,245,249,0.55)', x + s, y + h + 4, 8, 12);
       }
     }
   }
 
-  // 4. Dessaturação discreta nas quadras externas + vinheta atmosférica nas bordas (foco nos 6 lotes centrais)
+  // 4. Dessaturação nas quadras externas e vinheta nas bordas.
   const padX = Math.round(MAP_PAD_X * S);
   const padY = Math.round(MAP_PAD_Y * S);
-  const cityW = Math.round(CITY_W * S);
-  const cityH = Math.round(CITY_H * S);
+  const cityW = Math.round(largura * S);
+  const cityH = Math.round(altura * S);
   ctx.save();
   ctx.fillStyle = 'rgba(9, 11, 15, 0.24)';
   ctx.fillRect(0, 0, W, Math.max(0, padY - 6));
@@ -2047,26 +2110,9 @@ export function obterCanvasInteriorPredio(porte = 'sede') {
   c.height = LOTE_H;
   const ctx = c.getContext('2d');
 
-  // Jardins laterais nos lotes de Estúdio e Agência (onde o prédio é mais compacto que o lote!)
-  if (chave !== 'sede') {
-    const esqFim = sp.offsetX + 95;
-    const dirIni = sp.offsetX + 145 + sp.predioW;
-    for (const gx of [160, 320, dirIni + 80, dirIni + 240]) {
-      if (gx > 80 && gx < LOTE_W - 80) {
-        desenharArvore(ctx, gx, 260);
-        desenharArvore(ctx, gx + 40, 560);
-      }
-    }
-    if (esqFim > 260) {
-      // Pergolado / praça lateral do estúdio ou agência
-      R(ctx, '#cfc8ba', 210, 380, Math.min(240, esqFim - 230), 140);
-      desenharCanteiroFlores(ctx, 220, 364, 140, 12);
-      desenharCanteiroFlores(ctx, 220, 524, 140, 12);
-    }
-  }
-
+  desenharJardinsPredio(ctx, sp);
   ctx.save();
-  ctx.translate(sp.offsetX, 0);
+  ctx.translate(sp.offsetX, sp.offsetY);
 
   // Fundação e sombra do edifício
   const bw = sp.predioW;
@@ -2108,7 +2154,7 @@ export function obterCanvasInteriorPredio(porte = 'sede') {
   R(ctx, '#1e293b', mqX, mqY, 88, 22);
   R(ctx, '#38bdf8', mqX + 4, mqY + 3, 80, 16);
   R(ctx, '#d4a017', mqX, mqY + 19, 88, 3);
-  for (let sy = 780; sy < 822; sy += 11) {
+  for (let sy = 780; sy < 802; sy += 11) {
     R(ctx, '#dfd9cd', mqX + 22, sy, 44, 8);
   }
 
@@ -2117,6 +2163,20 @@ export function obterCanvasInteriorPredio(porte = 'sede') {
   return c;
 }
 
+function desenharJardinsPredio(ctx, sp) {
+  const recuoLateral = sp.offsetX + 120;
+  if (recuoLateral < 300) return;
+
+  const largura = Math.min(240, recuoLateral - 260);
+  const x = Math.round((recuoLateral - largura) / 2);
+  for (const gx of [recuoLateral / 2, LOTE_W - recuoLateral / 2]) {
+    desenharArvore(ctx, gx - 36, 260);
+    desenharArvore(ctx, gx + 36, 560);
+  }
+  R(ctx, '#cfc8ba', x, 360, largura, 128);
+  desenharCanteiroFlores(ctx, x + 10, 344, largura - 20, 12);
+  desenharCanteiroFlores(ctx, x + 10, 492, largura - 20, 12);
+}
 
 // Cache de Telhados Arquitetônicos ("Telhado Inteligente" estilo SimCity / The Sims)
 const cacheTelhadoPorte = new Map();
@@ -2130,8 +2190,9 @@ export function obterCanvasTelhadoPredio(porte = 'sede') {
   c.height = LOTE_H;
   const ctx = c.getContext('2d');
 
+  desenharJardinsPredio(ctx, sp);
   ctx.save();
-  ctx.translate(sp.offsetX, 0);
+  ctx.translate(sp.offsetX, sp.offsetY);
   const bx = 120, by = 144, bw = sp.predioW + 20, bh = 624;
 
   // Sombra externa profunda do volume arquitetônico
@@ -2232,9 +2293,9 @@ export function obterCanvasTelhadoPredio(porte = 'sede') {
 
 export function desenharJanelasAcesasFachada(ctx, geom, trabalhandoQtd, t) {
   if (trabalhandoQtd <= 0) return;
-  const { lote, offsetX, porte } = geom;
+  const { lote, offsetX, offsetY, porte } = geom;
   const sp = SPECS_PORTE[porte] || SPECS_PORTE.sede;
-  const bx = lote.x + offsetX + 120, by = lote.y + 144, bw = sp.predioW + 20, bh = 624;
+  const bx = lote.x + offsetX + 120, by = lote.y + offsetY + 144, bw = sp.predioW + 20, bh = 624;
   let k = 0;
   for (let wx = bx + 38; wx < bx + bw - 56; wx += 64, k++) {
     if (Math.abs(wx - (bx + (bw >> 1))) < 55) continue;
@@ -2440,7 +2501,7 @@ export function atribuirPosicoesAgentesCidade(agentesMap, listaProjetos = []) {
 
   for (const proj of listaProjetos) {
     const geom = obterGeometriaPredio(proj.lote, proj.porte);
-    const ox = geom.lote.x + geom.offsetX, oy = geom.lote.y;
+    const ox = geom.lote.x + geom.offsetX, oy = geom.lote.y + geom.offsetY;
     const contadoresSala = {};
     let idxCopa = 0, idxCama = 0;
 
@@ -2743,7 +2804,7 @@ export function desenharSombrasDinamicasCidade(ctx, solar, projetos = []) {
   ctx.restore();
 }
 
-export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar) {
+export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar, cidade) {
   if (!solar) return;
 
   // 1. Animação suave de água nas fontes das praças e rotatórias (60fps)
@@ -2772,7 +2833,7 @@ export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar) {
   // 3. Banho atmosférico contínuo do horário (Amanhecer / Dia / Golden Hour / Crepúsculo / Noite)
   ctx.save();
   ctx.fillStyle = solar.tintColor;
-  ctx.fillRect(-MAP_PAD_X, -MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H);
+  ctx.fillRect(-MAP_PAD_X, -MAP_PAD_Y, cidade.larguraTotal, cidade.alturaTotal);
   ctx.restore();
 
   // 4. Luzes urbanas noturnas e de crepúsculo (janelas orgânicas estáveis + halos aditivos dos postes)
