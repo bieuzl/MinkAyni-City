@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { on, once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -281,7 +282,7 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
     assert.equal(badOrigin.status, 403);
   });
 
-  it('rejeita WebSocket sem Origin, com Origin externa ou sem token; aceita apenas credencial valida', async () => {
+  it('valida Host, Origin e token no handshake WebSocket', async () => {
     const wsUrl = `ws://127.0.0.1:${porta}`;
 
     const semOrigin = await conectarWs(wsUrl, [WS_SUBPROTOCOL_APP, `${WS_SUBPROTOCOL_TOKEN_PREFIX}${sessionToken}`], {});
@@ -299,6 +300,13 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
     });
     assert.equal(semToken.ok, false);
 
+    const hostExterno = await conectarWs(wsUrl, [WS_SUBPROTOCOL_APP], {
+      Host: `evil.example:${porta}`,
+      Origin: `http://127.0.0.1:${porta}`,
+      [HEADER_TOKEN_AYLLU]: sessionToken
+    });
+    assert.equal(hostExterno.ok, false);
+
     const valido = await conectarWs(
       wsUrl,
       [WS_SUBPROTOCOL_APP, `${WS_SUBPROTOCOL_TOKEN_PREFIX}${sessionToken}`],
@@ -307,6 +315,12 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
     assert.equal(valido.ok, true);
     assert.equal(valido.ws.protocol, WS_SUBPROTOCOL_APP);
     valido.ws.close();
+  });
+
+  it('preserva CSP no HTML servido com a porta ativa', async () => {
+    const res = await requisicaoHttpRaw({ port: porta, path: '/', headers: { Host: `127.0.0.1:${porta}` } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['content-security-policy'], montarHeaderCsp(porta));
   });
 
   it('GET /api/backup/export com token valido mascara segredos com [REDACTED]', async () => {
@@ -352,5 +366,31 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
     assert.equal(exp.json.segredosMascarados, true);
     assert.ok(!exp.body.includes(segredoReal), 'Export nunca deve conter segredo em texto puro');
     assert.equal(exp.json.config.contas[0].apiKey, '[REDACTED]');
+  });
+
+  it('aceita token por cabeçalho, ignora mensagens inválidas e encerra a conexão ativa', { timeout: 5000 }, async t => {
+    const { ok, ws } = await conectarWs(`ws://127.0.0.1:${porta}`, [WS_SUBPROTOCOL_APP], {
+      Origin: `http://127.0.0.1:${porta}`,
+      [HEADER_TOKEN_AYLLU]: sessionToken
+    });
+    assert.equal(ok, true);
+    t.after(() => ws.terminate());
+    assert.equal(ws.protocol, WS_SUBPROTOCOL_APP);
+
+    const mensagens = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
+    ws.send('{');
+    ws.send('null');
+    ws.send(JSON.stringify({ t: 'lerRecursos' }));
+    for await (const [raw] of mensagens) {
+      const evento = JSON.parse(String(raw));
+      if (evento.t !== 'recursosSistema') continue;
+      assert.equal(typeof evento.filhosAtivos, 'number');
+      break;
+    }
+
+    const fechou = once(ws, 'close', { signal: AbortSignal.timeout(4000) });
+    await Promise.all([fechou, serverMod.encerrarServidorAyllu()]);
+    serverMod = undefined;
+    assert.equal(ws.readyState, WebSocket.CLOSED);
   });
 });
