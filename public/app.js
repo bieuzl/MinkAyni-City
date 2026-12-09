@@ -4534,16 +4534,34 @@ $('btn-mob-copiar-ip')?.addEventListener('click', async () => {
   } catch {}
 });
 
-$('btn-verificar-updates')?.addEventListener('click', () => {
-  const btn = $('btn-verificar-updates');
-  const st = $('sobre-status-txt');
-  const verAtual = versaoAtual || 'v1.7.0';
-  if (btn) btn.disabled = true;
-  if (st) st.textContent = 'Verificando versão local…';
-  setTimeout(() => {
-    if (st) st.textContent = `Você já está na versão mais recente (${verAtual}) · Execução local em 127.0.0.1.`;
-    if (btn) btn.disabled = false;
-  }, 400);
+$('btn-verificar-updates')?.addEventListener('click', async ({ currentTarget: btn }) => {
+  const status = $('sobre-status-txt');
+  const release = $('sobre-release');
+  const link = $('sobre-release-link');
+  const erroPadrao = 'Não foi possível verificar atualizações. Tente novamente.';
+  btn.disabled = true;
+  release.hidden = true;
+  link.removeAttribute('href');
+  status.textContent = 'Verificando...';
+  try {
+    const response = await fetchApi('/api/updates/check');
+    const data = await response.json();
+    if (!response.ok) {
+      status.textContent = data.erro || erroPadrao;
+      return;
+    }
+    if (data.updateAvailable) {
+      link.href = data.releaseUrl;
+      release.hidden = false;
+      status.textContent = `A versão v${data.latestVersion} está disponível.`;
+    } else {
+      status.textContent = `Você já está na versão mais recente (v${data.currentVersion}).`;
+    }
+  } catch {
+    status.textContent = erroPadrao;
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // Editor Inline de Projeto dentro da aba Projetos (zero redirecionamento)

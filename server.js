@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
+import packageInfo from './package.json' with { type: 'json' };
 import { abrirBancoAyllu } from './db/database.js';
+import { consultarAtualizacoes } from './build-ts/src/updates.js';
 import {
   gerarTokenSessao,
   verificarRequisicaoHttp,
@@ -36,7 +38,8 @@ import {
 } from './build-ts/src/security/commandGuard.js';
 import { criarCofreSegredos } from './build-ts/src/security/secretVault.js';
 
-const VERSAO = 'v2.0.0';
+const APP_VERSION = packageInfo.version;
+const VERSAO = `v${APP_VERSION}`;
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(ROOT, '..');
 const PUB_DIR = path.join(ROOT, 'public');
@@ -2670,6 +2673,11 @@ async function tratarApiHttp(q, r, urlObj) {
       ...db.obterResumoBanco(),
       execucoesRecentes: db.listarExecucoesTarefas('', 20)
     });
+  }
+
+  if (pathname === '/api/updates/check' && metodo === 'GET') {
+    const { status, payload } = await consultarAtualizacoes(APP_VERSION);
+    return responderJson(r, status, payload);
   }
 
   if (pathname === '/api/backup/export' && metodo === 'GET') {

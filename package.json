@@ -1,6 +1,6 @@
 {
   "name": "ayllu",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Ayllu — Orquestrador Visual de Agentes de IA para macOS e Windows",
   "author": "bieuzl",
   "license": "MIT",
@@ -21,11 +21,13 @@
     "build:win": "npm run build:ts && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
+    "semver": "^7.8.6",
     "ws": "^8.18.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/semver": "^7.8.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "typescript": "^7.0.2"

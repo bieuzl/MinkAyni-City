@@ -7,6 +7,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import packageInfo from '../package.json' with { type: 'json' };
+import { consultarAtualizacoes } from '../build-ts/src/updates.js';
 import {
   HEADER_TOKEN_AYLLU,
   WS_SUBPROTOCOL_APP,
@@ -18,6 +20,64 @@ import {
   validarHostHttp,
   validarOriginHttp
 } from '../build-ts/src/security/auth.js';
+
+const releaseUrl = 'https://github.com/bieuzl/ayllu/releases/tag/v2.0.1';
+const publishedAt = '2026-12-08T12:00:00Z';
+
+function respostaRelease(tag = 'v2.0.1', url = releaseUrl) {
+  return Response.json({ tag_name: tag, html_url: url, published_at: publishedAt });
+}
+
+describe('Serviço de atualizações', () => {
+  it('compara versões, pré-releases e metadados segundo SemVer', async t => {
+    const casos = [
+      ['2.0.0', 'v2.0.1', true],
+      ['2.9.0', 'v2.10.0', true],
+      ['2.0.1', 'v2.0.0', false],
+      ['2.0.1', 'v2.0.1', false],
+      ['2.0.1-rc.2', 'v2.0.1-rc.10', true],
+      ['2.0.1-rc.1', 'v2.0.1', true],
+      ['2.0.1', 'v2.0.1-rc.1', false],
+      ['2.0.1+local', 'v2.0.1+github', false]
+    ];
+    const fetchMock = t.mock.method(globalThis, 'fetch');
+    for (const [currentVersion, tag, updateAvailable] of casos) {
+      fetchMock.mock.mockImplementation(async () => respostaRelease(tag));
+      assert.deepEqual(await consultarAtualizacoes(currentVersion), {
+        status: 200,
+        payload: { currentVersion, latestVersion: tag.slice(1), updateAvailable, releaseUrl, publishedAt }
+      });
+    }
+  });
+
+  it('rejeita tags inválidas e links fora das releases do repositório', async t => {
+    const fetchMock = t.mock.method(globalThis, 'fetch');
+    for (const [tag, url] of [
+      ['v2', releaseUrl],
+      ['v2.0.1', 'https://github.com/outro/ayllu/releases/tag/v2.0.1'],
+      ['v2.0.1', 'https://github.com/bieuzl/ayllu/releases-falsas/tag/v2.0.1'],
+      ['v2.0.1', 'https://github.com/bieuzl/ayllu/releases/../../outro']
+    ]) {
+      fetchMock.mock.mockImplementation(async () => respostaRelease(tag, url));
+      assert.equal((await consultarAtualizacoes('2.0.0')).status, 502);
+    }
+  });
+
+  it('trata a expiração da consulta após o limite de cinco segundos', async t => {
+    const reason = new DOMException('Timeout', 'TimeoutError');
+    t.mock.method(AbortSignal, 'timeout', ms => {
+      assert.equal(ms, 5000);
+      return AbortSignal.abort(reason);
+    });
+    const fetchMock = t.mock.method(globalThis, 'fetch', async (_url, { signal }) => {
+      signal.throwIfAborted();
+    });
+    const resultado = await consultarAtualizacoes('2.0.0');
+    assert.equal(fetchMock.mock.callCount(), 1);
+    assert.equal(resultado.status, 504);
+    assert.match(resultado.payload.erro, /demorou para responder/);
+  });
+});
 
 function encontrarPortaLivre() {
   return new Promise((resolve, reject) => {
@@ -145,6 +205,60 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
       headers: { Host: `127.0.0.1:${porta}` }
     });
     assert.equal(r2.status, 401);
+  });
+
+  it('autentica a consulta antes de buscar a última release no GitHub', async t => {
+    const urlAtual = `https://github.com/bieuzl/ayllu/releases/tag/v${packageInfo.version}`;
+    const fetchMock = t.mock.method(globalThis, 'fetch', async () => respostaRelease(`v${packageInfo.version}`, urlAtual));
+    const headers = { Host: `127.0.0.1:${porta}` };
+    const req = { port: porta, path: '/api/updates/check', headers };
+    assert.equal((await requisicaoHttpRaw(req)).status, 401);
+    assert.equal(fetchMock.mock.callCount(), 0);
+
+    headers[HEADER_TOKEN_AYLLU] = sessionToken;
+    const res = await requisicaoHttpRaw(req);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json, {
+      currentVersion: packageInfo.version,
+      latestVersion: packageInfo.version,
+      updateAvailable: false,
+      releaseUrl: urlAtual,
+      publishedAt
+    });
+    assert.equal(fetchMock.mock.callCount(), 1);
+    const [url, options] = fetchMock.mock.calls[0].arguments;
+    assert.equal(url, 'https://api.github.com/repos/bieuzl/ayllu/releases/latest');
+    assert.equal(options.headers['User-Agent'], 'Ayllu');
+    assert.equal(options.redirect, 'error');
+    assert.ok(options.signal instanceof AbortSignal);
+  });
+
+  it('mantém o servidor disponível após limite do GitHub, falha de rede ou JSON inválido', async t => {
+    const fetchMock = t.mock.method(globalThis, 'fetch');
+    const req = {
+      port: porta,
+      path: '/api/updates/check',
+      headers: { Host: `127.0.0.1:${porta}`, [HEADER_TOKEN_AYLLU]: sessionToken }
+    };
+    for (const status of [403, 429]) {
+      fetchMock.mock.mockImplementation(async () => new Response(null, { status }));
+      const limitada = await requisicaoHttpRaw(req);
+      assert.equal(limitada.status, 503);
+      assert.match(limitada.json.erro, /limitou a consulta/);
+    }
+
+    fetchMock.mock.mockImplementation(async () => { throw new TypeError('fetch failed'); });
+    const offline = await requisicaoHttpRaw(req);
+    assert.equal(offline.status, 503);
+    assert.match(offline.json.erro, /Verifique a conexão/);
+
+    fetchMock.mock.mockImplementation(async () => new Response('JSON inválido'));
+    const invalida = await requisicaoHttpRaw(req);
+    assert.equal(invalida.status, 502);
+    assert.match(invalida.json.erro, /dados inválidos/);
+
+    fetchMock.mock.mockImplementation(async () => respostaRelease());
+    assert.equal((await requisicaoHttpRaw(req)).status, 200);
   });
 
   it('retorna 403 contra DNS Rebinding (Host invalido) e Origin externa', async () => {
