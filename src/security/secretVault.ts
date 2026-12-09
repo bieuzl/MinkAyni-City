@@ -5,7 +5,11 @@ import path from 'node:path';
 export const PREFIXO_CIFRADO = 'enc:v1:';
 export const MARCADOR_REDACTED = '[REDACTED]';
 
-const CHAVES_SENSIVEIS_RE = /^(api[_-]?key|token|access[_-]?token|refresh[_-]?token|secret|client[_-]?secret|password|senha|private[_-]?key|authorization|cookie|credential|credentials|chave[_-]?secreta)$/i;
+const CHAVES_SENSIVEIS_RE = /(?:^|[_-])(?:api[_-]?key|token|secret|password|senha|private[_-]?key|access[_-]?key|authorization|cookie|credentials?|chave[_-]?secreta)$|^(?:accessToken|refreshToken|clientSecret)$/i;
+
+export function nomeDeSegredo(chave: string): boolean {
+  return CHAVES_SENSIVEIS_RE.test(chave);
+}
 
 export interface OpcoesCofreSegredos {
   dataDir: string;
@@ -112,7 +116,7 @@ export function criarCofreSegredos(opcoes: OpcoesCofreSegredos): CofreSegredos {
     if (typeof valor === 'object') {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(valor as Record<string, unknown>)) {
-        if (CHAVES_SENSIVEIS_RE.test(k) && typeof v === 'string') {
+        if (nomeDeSegredo(k) && typeof v === 'string') {
           const limpo = v.trim();
           if (!limpo) {
             out[k] = '';
@@ -154,7 +158,7 @@ export function criarCofreSegredos(opcoes: OpcoesCofreSegredos): CofreSegredos {
           const match = atualArr.find(
             a => a && typeof a === 'object' && !Array.isArray(a) && (a as Record<string, unknown>).id === idItem
           );
-          return mesclarNo(item, match ?? atualArr[idx]);
+          return mesclarNo(item, match);
         }
         return mesclarNo(item, atualArr[idx]);
       });
@@ -165,7 +169,7 @@ export function criarCofreSegredos(opcoes: OpcoesCofreSegredos): CofreSegredos {
         : {};
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(novo as Record<string, unknown>)) {
-        if (CHAVES_SENSIVEIS_RE.test(k) && v === MARCADOR_REDACTED) {
+        if (nomeDeSegredo(k) && v === MARCADOR_REDACTED) {
           const existente = atualObj[k];
           out[k] = typeof existente === 'string' ? decrypt(existente) : '';
         } else {

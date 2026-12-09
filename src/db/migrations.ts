@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 function criarSchemaV1(db: DatabaseSync) {
   db.exec(`
@@ -136,6 +136,16 @@ const UUID_SQL = `
     || '-' || hex(randomblob(6)))
 `;
 
+function criarGatilhoMetadados(db: DatabaseSync, tabela: string, atribuicoesDatas = '') {
+  db.exec(`
+    CREATE TRIGGER preencher_metadados_${tabela} AFTER INSERT ON ${tabela}
+    BEGIN
+      UPDATE ${tabela} SET uuid = COALESCE(uuid, ${UUID_SQL})${atribuicoesDatas}
+      WHERE rowid = NEW.rowid;
+    END;
+  `);
+}
+
 function migrarParaV2(db: DatabaseSync) {
   db.function('ayllu_random_uuid', () => randomUUID());
   for (const [tabela, datas] of Object.entries(DATAS_NOVAS)) {
@@ -151,12 +161,8 @@ function migrarParaV2(db: DatabaseSync) {
       ALTER TABLE ${tabela} ADD COLUMN deleted_at INTEGER;
       UPDATE ${tabela} SET uuid = ayllu_random_uuid()${atribuicoesDatas};
       CREATE UNIQUE INDEX idx_${tabela}_uuid ON ${tabela}(uuid);
-      CREATE TRIGGER preencher_metadados_${tabela} AFTER INSERT ON ${tabela}
-      BEGIN
-        UPDATE ${tabela} SET uuid = COALESCE(uuid, ${UUID_SQL})${atribuicoesDatas}
-        WHERE rowid = NEW.rowid;
-      END;
     `);
+    criarGatilhoMetadados(db, tabela, atribuicoesDatas);
   }
   db.exec(`
     CREATE TABLE sync_queue (
@@ -170,6 +176,39 @@ function migrarParaV2(db: DatabaseSync) {
     );
     CREATE INDEX idx_sync_queue_pending ON sync_queue(id) WHERE synced_at IS NULL;
   `);
+}
+
+function migrarParaV3(db: DatabaseSync) {
+  // O SQLite exige reconstruir a tabela para substituir o UNIQUE de lote por um índice parcial.
+  db.exec(`
+    CREATE TABLE projects_v3 (
+      id TEXT PRIMARY KEY,
+      lote INTEGER,
+      nome TEXT NOT NULL,
+      pasta TEXT NOT NULL,
+      porte TEXT NOT NULL DEFAULT 'sede',
+      cor TEXT DEFAULT '#3b82f6',
+      stack_json TEXT DEFAULT '[]',
+      comando_setup TEXT DEFAULT '',
+      comando_pos_entrega TEXT DEFAULT '',
+      checkpoint_git INTEGER DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      uuid TEXT,
+      deleted_at INTEGER
+    );
+    INSERT INTO projects_v3 (
+      rowid, id, lote, nome, pasta, porte, cor, stack_json, comando_setup, comando_pos_entrega,
+      checkpoint_git, created_at, updated_at, uuid, deleted_at
+    )
+    SELECT rowid, id, lote, nome, pasta, porte, cor, stack_json, comando_setup, comando_pos_entrega,
+      checkpoint_git, created_at, updated_at, uuid, deleted_at FROM projects;
+    DROP TABLE projects;
+    ALTER TABLE projects_v3 RENAME TO projects;
+    CREATE UNIQUE INDEX idx_projects_uuid ON projects(uuid);
+    CREATE UNIQUE INDEX idx_projects_lote_ativo ON projects(lote) WHERE deleted_at IS NULL;
+  `);
+  criarGatilhoMetadados(db, 'projects');
 }
 
 const versaoSchema = z.object({ versao: z.number().int().nonnegative() });
@@ -195,6 +234,10 @@ export function aplicarMigracoes(db: DatabaseSync) {
     if (versao < 2) {
       migrarParaV2(db);
       registrar.run(2, Date.now());
+    }
+    if (versao < 3) {
+      migrarParaV3(db);
+      registrar.run(3, Date.now());
     }
     db.exec('COMMIT');
     return SCHEMA_VERSION;

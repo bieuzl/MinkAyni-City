@@ -4,6 +4,9 @@ export const registroConfigSchema = z.record(z.string(), z.unknown());
 
 export const projetoPersistidoSchema = z.object({
   agentes: z.array(registroConfigSchema).nullish(),
+  equipes: z.array(z.object({
+    id: z.string().min(1), nome: z.string(), config: registroConfigSchema
+  })).nullish(),
   stack: z.array(z.unknown()).nullish()
 }).passthrough();
 

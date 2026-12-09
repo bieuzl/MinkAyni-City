@@ -6,10 +6,11 @@ import { configPersistidaSchema, registroConfigSchema } from '../config/persiste
 import { objetoConfig } from '../config/values.js';
 import { criarCofreSegredos, type CofreSegredos } from '../security/secretVault.js';
 import { backupImportBodySchema, formatarErroZod } from '../security/validators.js';
+import { prepararGravacaoConfig, TABELAS_CONFIG } from './config-writes.js';
 import { aplicarMigracoes } from './migrations.js';
 import {
   agentRows, chatInput, chatRows, countRow, integrationRows, journalRow, limiteConsulta,
-  projectRows, ruleRows, settingsRows, skillRows, taskInput, taskRows
+  projectRows, ruleRows, settingsRows, skillRows, taskInput, taskRows, teamRows
 } from './schemas.js';
 
 const json = z.json();
@@ -44,10 +45,7 @@ interface OpcoesBanco {
   vault?: CofreSegredos | null;
 }
 
-const TABELAS = [
-  'settings', 'projects', 'teams', 'agents', 'chat_messages', 'tasks_runs',
-  'skills', 'orchestration_rules', 'integrations', 'sync_queue'
-] as const;
+const TABELAS = [...TABELAS_CONFIG, 'chat_messages', 'tasks_runs', 'sync_queue'] as const;
 
 export function abrirBancoAyllu({ dataDir, vault, ...opcoes }: OpcoesBanco) {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -71,149 +69,49 @@ function criarRepositorio(
   cofre: CofreSegredos,
   { legacyConfigPath, seedConfigPath, criarConfigPadrao }: Omit<OpcoesBanco, 'dataDir' | 'vault'>
 ) {
-  const stmtSetSetting = db.prepare(`
-    INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
-  `);
-  const stmtGetAllSettings = db.prepare('SELECT key, value_json FROM settings');
+  const gravarConfig = prepararGravacaoConfig(db, cofre, detectarStackProjeto);
 
-  function salvarConfigCompleta(cfgBruta: unknown) {
-    const { valor: cfg } = cofre.cifrarObjetoConfig(configPersistidaSchema.parse(cfgBruta));
-    const now = Date.now();
-    const chavesSettings = [
-      'porta', 'checkpointGit', 'prefixoCommit', 'permitirEscritaApi', 'modoRevisaoPadrao', 'notificacoesAtivas',
-      'contas', 'ambiente', 'confirmacoes', 'fluxos', 'aparencia', 'notificacoes',
-      'sistema', 'seguranca', 'simulacao', 'orquestracao', 'agentesConfig', 'perfisCli',
-      'comandosRapidos', 'estatisticas'
-    ];
-
-    db.exec('BEGIN');
+  function gravarConfigEmTransacao(cfgBruta: unknown, restaurarBackup: boolean) {
+    const entrada = configPersistidaSchema.parse(cfgBruta);
+    db.exec('BEGIN IMMEDIATE');
     try {
-      // 1. Settings gerais
-      for (const k of chavesSettings) {
-        if (cfg[k] !== undefined) {
-          stmtSetSetting.run(k, JSON.stringify(cfg[k]), now);
-        }
-      }
-
-      // 2. Projects, Teams e Agents
-      db.exec('DELETE FROM agents; DELETE FROM teams; DELETE FROM projects;');
-      const insProj = db.prepare(`
-        INSERT INTO projects (id, lote, nome, pasta, porte, cor, stack_json, comando_setup, comando_pos_entrega, checkpoint_git, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      const insTeam = db.prepare(`
-        INSERT INTO teams (id, project_id, nome, config_json, updated_at) VALUES (?, ?, ?, ?, ?)
-      `);
-      const insAg = db.prepare(`
-        INSERT INTO agents (id, project_id, nome, papel, sala, conta, ativo, permissoes, modelo, comando_custom, prompt, skills_json, visual_json, extra_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      for (const p of cfg.projetos ?? []) {
-        const stack = p.stack ?? detectarStackProjeto(String(p.pasta || ''));
-        insProj.run(
-          String(p.id),
-          Number(p.lote ?? 0),
-          String(p.nome || 'Projeto'),
-          String(p.pasta || ''),
-          String(p.porte || 'sede'),
-          String(p.cor || '#3b82f6'),
-          JSON.stringify(stack),
-          String(p.comandoSetup || ''),
-          String(p.comandoPosEntrega || ''),
-          p.checkpointGit === false ? 0 : 1,
-          Number(p.createdAt || now),
-          now
-        );
-        insTeam.run(`team_${p.id}`, String(p.id), `Equipe ${p.nome || p.id}`, JSON.stringify({ porte: p.porte || 'sede' }), now);
-        for (const a of p.agentes ?? []) {
-          const { id, nome, papel, sala, conta, prompt, promptSistema, skills, visual, permissoes, modelo, comandoCustom, ativo, ...resto } = a;
-          insAg.run(
-            String(id),
-            String(p.id),
-            String(nome || 'Agente'),
-            String(papel || 'codador'),
-            String(sala || 'core'),
-            String(conta || ''),
-            ativo === false ? 0 : 1,
-            String(permissoes || 'ask'),
-            String(modelo || ''),
-            String(comandoCustom || ''),
-            String(promptSistema || prompt || ''),
-            JSON.stringify(Array.isArray(skills) ? skills : []),
-            JSON.stringify(visual || {}),
-            JSON.stringify(resto || {}),
-            now
-          );
-        }
-      }
-
-      // 3. Skills
-      db.exec('DELETE FROM skills;');
-      const insSk = db.prepare(`
-        INSERT INTO skills (id, titulo, categoria, descricao, cor, global, ativa, nativa, conteudo, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const s of cfg.skills ?? []) {
-        insSk.run(
-          String(s.id),
-          String(s.titulo || 'Skill'),
-          String(s.categoria || 'Geral'),
-          String(s.descricao || ''),
-          String(s.cor || '#71717a'),
-          s.global ? 1 : 0,
-          s.ativa === false ? 0 : 1,
-          s.nativa ? 1 : 0,
-          String(s.conteudo || ''),
-          now
-        );
-      }
-
-      // 4. Regras de Orquestração
-      db.exec('DELETE FROM orchestration_rules;');
-      const insRegra = db.prepare(`
-        INSERT INTO orchestration_rules (id, sala, keywords_json, regex, prioridade, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `);
-      const regras = cfg.orquestracao?.regrasRoteamento ?? cfg.regrasRoteamento ?? [];
-      regras.forEach((r, idx) => {
-        const kw = r.palavras !== undefined ? r.palavras : (r.keywords !== undefined ? r.keywords : '');
-        insRegra.run(String(r.id || `regra_${idx}_${r.sala || 'core'}`), String(r.sala || 'core'), JSON.stringify(kw), r.regex ? 1 : 0, idx, now);
-      });
-
-      // 5. Integrations (Provedores + Servidores MCP)
-      db.exec('DELETE FROM integrations;');
-      const insInt = db.prepare(`
-        INSERT INTO integrations (id, tipo, nome, status, ativo, config_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `);
-      if (cfg.integracoes) {
-        for (const [provId, provCfg] of Object.entries(cfg.integracoes)) {
-          insInt.run(`prov_${provId}`, 'provider', provId, provCfg?.token ? 'conectado' : '', 1, JSON.stringify(provCfg || {}), now);
-        }
-      }
-      for (const m of cfg.mcps ?? []) {
-        insInt.run(`mcp_${m.id}`, 'mcp', String(m.nome || m.id), '', m.ativo === false ? 0 : 1, JSON.stringify(m), now);
-      }
-
+      const cfg = restaurarBackup
+        ? cofre.mesclarRedacted({ ...criarConfigPadrao?.(), ...entrada }, lerConfigPersistida(true))
+        : entrada;
+      gravarConfig(cofre.cifrarObjetoConfig(cfg).valor, Date.now());
       db.exec('COMMIT');
-    } catch (err) {
+    } catch (erro) {
       db.exec('ROLLBACK');
-      throw err;
+      throw erro;
     }
   }
 
-  function carregarConfigCompleta() {
+  function salvarConfigCompleta(cfgBruta: unknown) {
+    gravarConfigEmTransacao(cfgBruta, false);
+  }
+
+  function importarConfigBackup(dados: unknown) {
+    gravarConfigEmTransacao(dados, true);
+    return carregarConfigCompleta();
+  }
+
+  function lerConfigPersistida(incluirRemovidos = false) {
     const base = registroConfigSchema.parse(criarConfigPadrao?.() ?? {});
-    const rowsSet = settingsRows.parse(stmtGetAllSettings.all());
+    const filtro = incluirRemovidos ? '' : ' WHERE deleted_at IS NULL';
+    const rowsSet = settingsRows.parse(db.prepare('SELECT key, value_json FROM settings' + filtro).all());
     for (const r of rowsSet) {
       base[r.key] = lerJson(r.value_json, json, base[r.key]);
     }
 
     // Projetos + agentes
-    const rowsProj = projectRows.parse(db.prepare('SELECT * FROM projects ORDER BY lote ASC').all());
-    const rowsAg = agentRows.parse(db.prepare('SELECT * FROM agents').all());
+    const rowsProj = projectRows.parse(db.prepare(`SELECT * FROM projects${filtro} ORDER BY lote ASC`).all());
+    const rowsAg = agentRows.parse(db.prepare('SELECT * FROM agents' + filtro).all());
+    const equipesPorProjeto = new Map<string, Array<{ id: string; nome: string; config: Record<string, unknown> }>>();
+    for (const equipe of teamRows.parse(db.prepare('SELECT * FROM teams' + filtro).all())) {
+      const equipes = equipesPorProjeto.get(equipe.project_id) ?? [];
+      equipes.push({ id: equipe.id, nome: equipe.nome, config: lerJson(equipe.config_json, registroConfigSchema, {}) });
+      equipesPorProjeto.set(equipe.project_id, equipes);
+    }
     const agPorProj = new Map<string, Record<string, unknown>[]>();
     for (const a of rowsAg) {
       const lista = agPorProj.get(a.project_id) || [];
@@ -247,36 +145,39 @@ function criarRepositorio(
       comandoPosEntrega: p.comando_pos_entrega,
       checkpointGit: Boolean(p.checkpoint_git),
       createdAt: p.created_at,
+      equipes: equipesPorProjeto.get(p.id) ?? [],
       agentes: agPorProj.get(p.id) || []
     }));
 
     // Skills
-    const rowsSk = skillRows.parse(db.prepare('SELECT * FROM skills').all());
-    if (rowsSk.length) {
-      base.skills = rowsSk.map(s => ({
-        id: s.id,
-        titulo: s.titulo,
-        categoria: s.categoria,
-        descricao: s.descricao,
-        cor: s.cor,
-        global: Boolean(s.global),
-        ativa: Boolean(s.ativa),
-        nativa: Boolean(s.nativa),
-        conteudo: s.conteudo
-      }));
-    }
+    const rowsSk = skillRows.parse(db.prepare('SELECT * FROM skills' + filtro).all());
+    base.skills = rowsSk.map(s => ({
+      id: s.id,
+      titulo: s.titulo,
+      categoria: s.categoria,
+      descricao: s.descricao,
+      cor: s.cor,
+      global: Boolean(s.global),
+      ativa: Boolean(s.ativa),
+      nativa: Boolean(s.nativa),
+      conteudo: s.conteudo
+    }));
 
     // Regras de orquestração
-    const rowsRegras = ruleRows.parse(db.prepare('SELECT * FROM orchestration_rules ORDER BY prioridade ASC').all());
-    if (rowsRegras.length) {
+    const rowsRegras = ruleRows.parse(db.prepare(`SELECT * FROM orchestration_rules${filtro} ORDER BY prioridade ASC`).all());
+    const opcoesOrquestracao = objetoConfig(base.orquestracao);
+    if (rowsRegras.length || contar('orchestration_rules', true) ||
+        (base.orquestracao && !Object.hasOwn(opcoesOrquestracao, 'regrasRoteamento'))) {
       base.orquestracao = {
-        ...objetoConfig(base.orquestracao),
-        regrasRoteamento: rowsRegras.map(r => ({ sala: r.sala, palavras: lerJson(r.keywords_json, json, '') }))
+        ...opcoesOrquestracao,
+        regrasRoteamento: rowsRegras.map(r => ({
+          id: r.id, sala: r.sala, palavras: lerJson(r.keywords_json, json, ''), regex: Boolean(r.regex)
+        }))
       };
     }
 
     // Integrações e MCPs
-    const rowsInt = integrationRows.parse(db.prepare('SELECT * FROM integrations').all());
+    const rowsInt = integrationRows.parse(db.prepare('SELECT * FROM integrations' + filtro).all());
     const provs: Record<string, unknown> = {};
     const mcps: Record<string, unknown>[] = [];
     for (const row of rowsInt) {
@@ -284,10 +185,13 @@ function criarRepositorio(
       if (row.tipo === 'provider') provs[row.nome] = data;
       else if (row.tipo === 'mcp') mcps.push({ ...data, ativo: Boolean(row.ativo) });
     }
-    if (Object.keys(provs).length) base.integracoes = provs;
+    base.integracoes = provs;
     base.mcps = mcps;
+    return base;
+  }
 
-    const { valor: decifrada, encontrouTextoPuro } = cofre.decifrarObjetoConfig(base);
+  function carregarConfigCompleta() {
+    const { valor: decifrada, encontrouTextoPuro } = cofre.decifrarObjetoConfig(lerConfigPersistida());
     if (encontrouTextoPuro) {
       try {
         salvarConfigCompleta(decifrada);
@@ -298,19 +202,20 @@ function criarRepositorio(
     return decifrada;
   }
 
-  function contar(tabela: typeof TABELAS[number]) {
-    return countRow.parse(db.prepare(`SELECT COUNT(*) AS n FROM ${tabela}`).get()).n;
+  function contar(tabela: typeof TABELAS[number], incluirRemovidos = false) {
+    const filtro = incluirRemovidos || tabela === 'sync_queue' ? '' : ' WHERE deleted_at IS NULL';
+    return countRow.parse(db.prepare(`SELECT COUNT(*) AS n FROM ${tabela}${filtro}`).get()).n;
   }
 
   // Uma tabela settings vazia não implica que o banco inteiro possa receber o seed.
   let migradoDeJson = false;
-  if (TABELAS.every(tabela => contar(tabela) === 0)) {
+  if (TABELAS.every(tabela => contar(tabela, true) === 0)) {
     const fonteJson = [legacyConfigPath, seedConfigPath].find(p => p && fs.existsSync(p));
     if (fonteJson) {
       try {
         const parsed = backupImportBodySchema.safeParse(JSON.parse(fs.readFileSync(fonteJson, 'utf8')));
         if (!parsed.success) throw new Error(formatarErroZod(parsed.error));
-        salvarConfigCompleta(parsed.data.config ?? parsed.data);
+        gravarConfigEmTransacao(parsed.data.config ?? parsed.data, true);
         migradoDeJson = true;
       } catch (err) {
         console.warn('[Ayllu SQLite] Aviso ao migrar config.json legado:', err instanceof Error ? err.message : String(err));
@@ -435,6 +340,7 @@ function criarRepositorio(
     migradoDeJson,
     carregarConfigCompleta,
     salvarConfigCompleta,
+    importarConfigBackup,
     registrarMensagemChat,
     listarMensagensChat,
     registrarExecucaoTarefa,

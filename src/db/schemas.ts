@@ -20,12 +20,16 @@ export const agentRows = z.array(z.object({
   visual_json: textoOuNulo, extra_json: textoOuNulo
 }));
 
+export const teamRows = z.array(z.object({
+  id: texto, project_id: texto, nome: texto, config_json: textoOuNulo
+}));
+
 export const skillRows = z.array(z.object({
   id: texto, titulo: texto, categoria: textoOuNulo, descricao: textoOuNulo, cor: textoOuNulo,
   global: numeroOuNulo, ativa: numeroOuNulo, nativa: numeroOuNulo, conteudo: textoOuNulo
 }));
 
-export const ruleRows = z.array(z.object({ sala: texto, keywords_json: texto }));
+export const ruleRows = z.array(z.object({ id: texto, sala: texto, keywords_json: texto, regex: numeroOuNulo }));
 
 export const integrationRows = z.array(z.object({
   tipo: texto, nome: texto, ativo: numeroOuNulo, config_json: texto

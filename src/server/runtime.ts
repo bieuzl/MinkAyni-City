@@ -2,7 +2,6 @@ import { AGENT_PROFILES, MOTORES_SISTEMA_BLOQUEADOS } from '../config/agent-prof
 import { DIRETRIZES_SETOR, PORTES_VALIDOS, gerarSalasPorPorte } from '../config/project-presets.js';
 import { criarEstadoConfig } from '../config/settings.js';
 import type { prepararArmazenamento } from '../config/storage.js';
-import { objetoConfig } from '../config/values.js';
 import type { BancoAyllu } from '../db/database.js';
 import type { criarLogger } from '../logging/logger.js';
 import { criarHandlerApi } from '../routes/index.js';
@@ -23,7 +22,7 @@ import { criarTerminalIntegrado } from '../services/terminal.js';
 type BancoRuntime = Parameters<typeof criarHandlerApi>[0]['db']
   & Parameters<typeof criarRuntimeProjetos>[0]['db']
   & Parameters<typeof criarOrquestradorProjetos>[0]['db']
-  & Pick<BancoAyllu, 'limparHistorico'>;
+  & Pick<BancoAyllu, 'limparHistorico' | 'importarConfigBackup'>;
 
 interface DependenciasServidor {
   appVersion: string;
@@ -98,9 +97,9 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
   const tratarApiHttp = criarHandlerApi({
     appVersion, versao, dataDir, config, db,
     importarConfigBackup: dadosBrutos => {
-      config.importarConfigBackup(objetoConfig(dadosBrutos));
+      config.importarConfigBackup(db.importarConfigBackup(dadosBrutos));
       sincronizarCidade();
-      persistirConfigDisco();
+      projetos.sincronizarArquivosMcp();
       snap();
     },
     docker: {

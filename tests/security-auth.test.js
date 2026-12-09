@@ -371,6 +371,48 @@ describe('Seguranca HTTP, WebSocket e CSP (auth.ts + server.js)', () => {
     assert.equal(exp.json.config.contas[0].apiKey, '[REDACTED]');
   });
 
+  it('reimporta o envelope exportado e recupera configuração e segredos locais', async () => {
+    const headers = { Host: `127.0.0.1:${porta}`, [HEADER_TOKEN_AYLLU]: sessionToken };
+    const importar = dados => {
+      const body = JSON.stringify(dados);
+      return requisicaoHttpRaw({
+        port: porta, path: '/api/backup/import', method: 'POST', body,
+        headers: { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+      });
+    };
+    const exportar = () => requisicaoHttpRaw({ port: porta, path: '/api/backup/export', headers });
+    const config = {
+      contas: [{ id: 'conta-backup', nome: 'Conta', adapter: 'openai', apiKey: 'credencial-conta-backup' }],
+      projetos: [{
+        id: 'restauravel', nome: 'Projeto salvo', lote: 3,
+        equipes: [{ id: 'equipe-legada', nome: 'Equipe salva', config: { personalizado: true } }],
+        agentes: [{ id: 'restauravel_ag', nome: 'Agente salvo', permissoes: 'full_access',
+          comandoCustom: 'cli-fixture', apiKey: 'credencial-agente-backup' }]
+      }],
+      skills: [{ id: 'manual-backup', titulo: 'Manual', conteudo: 'Conteúdo do manual' }],
+      orquestracao: { regrasRoteamento: [{ id: 'regra-legada', sala: 'core', palavras: 'foo|bar', regex: true }] },
+      integracoes: { github: { token: 'credencial-integracao-backup' } },
+      mcps: [{ id: 'mcp-backup', nome: 'Servidor', env: { GITHUB_TOKEN: 'credencial-mcp-backup', MODO: 'teste' } }],
+      estatisticas: { tarefasConcluidas: 12, tempoTotalMs: 30, tokensTotais: 40, passagensBastao: 1 }
+    };
+    assert.equal((await importar(config)).status, 200);
+    const original = await exportar();
+    assert.equal(original.status, 200);
+    assert.doesNotMatch(original.body, /credencial-(conta|agente|integracao|mcp)-backup/);
+    assert.equal(original.json.config.projetos[0].equipes[0].id, 'equipe-legada');
+    assert.equal(original.json.config.projetos[0].agentes[0].comandoCustom, 'cli-fixture');
+    assert.deepEqual(original.json.config.orquestracao.regrasRoteamento, config.orquestracao.regrasRoteamento);
+    assert.equal(original.json.config.mcps[0].env.GITHUB_TOKEN, '[REDACTED]');
+    assert.equal(original.json.config.estatisticas.tarefasConcluidas, 12);
+
+    assert.equal((await importar({ contas: config.contas, projetos: [], skills: [], integracoes: {}, mcps: [] })).status, 200);
+    assert.deepEqual((await exportar()).json.config.projetos, []);
+    assert.equal((await importar(original.json)).status, 200);
+    const restaurado = await exportar();
+    assert.equal(restaurado.status, 200);
+    assert.deepEqual(restaurado.json.config, original.json.config);
+  });
+
   it('autentica a exportação de diagnóstico e exclui segredos da configuração e dos logs', async () => {
     const headers = { Host: `127.0.0.1:${porta}` };
     const req = { port: porta, path: '/api/diagnostics/export', headers };

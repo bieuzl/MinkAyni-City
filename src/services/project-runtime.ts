@@ -342,7 +342,9 @@ export function criarRuntimeProjetos({
     for (const pCfg of cfg.projetos) {
       const rt = PROJETOS.get(pCfg.id ?? '');
       if (!rt) continue;
+      const agentesConfigurados = new Map(pCfg.agentes?.map(agente => [agente.id, agente]));
       pCfg.agentes = Object.values(rt.A).map(a => ({
+        ...agentesConfigurados.get(a.id),
         id: a.id,
         nome: a.nome,
         papel: a.papel,

@@ -377,6 +377,10 @@ export function criarEstadoConfig(carregarConfigCompleta: () => unknown, vault: 
     const dados = vault.mesclarRedacted(dadosBrutos, cfg);
     cfg = { ...criarConfigLimpa(), ...dados } as ConfigAyllu;
     normalizarConfiguracaoLocal(cfg);
+    estatisticas.tarefasConcluidas = Number(cfg.estatisticas?.tarefasConcluidas || 0);
+    estatisticas.tempoTotalMs = Number(cfg.estatisticas?.tempoTotalMs || 0);
+    estatisticas.tokensTotais = Number(cfg.estatisticas?.tokensTotais || 0);
+    estatisticas.passagensBastao = Number(cfg.estatisticas?.passagensBastao || 0);
   }
 
   function restaurarConfigLimpa() {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { MARCADOR_REDACTED, nomeDeSegredo } from './secretVault.js';
 
 export const HEADER_TOKEN_AYLLU = 'x-ayllu-token';
 export const WS_SUBPROTOCOL_APP = 'ayllu-v1';
@@ -158,8 +159,6 @@ export function selecionarSubprotocoloWs(protocolos: Set<string>): string | fals
   return false;
 }
 
-const CAMPOS_SENSIVEIS_RE = /^(api[_-]?key|token|access[_-]?token|refresh[_-]?token|secret|client[_-]?secret|password|senha|private[_-]?key|authorization|cookie|credential|credentials|chave[_-]?secreta)$/i;
-
 export function sanitizarSegredosRecursivo<T>(valor: T): T {
   if (valor === null || valor === undefined) return valor;
   if (Array.isArray(valor)) {
@@ -168,8 +167,8 @@ export function sanitizarSegredosRecursivo<T>(valor: T): T {
   if (typeof valor === 'object') {
     const saida: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(valor as Record<string, unknown>)) {
-      if (CAMPOS_SENSIVEIS_RE.test(k)) {
-        saida[k] = typeof v === 'string' && v.trim() ? '[REDACTED]' : '';
+      if (nomeDeSegredo(k)) {
+        saida[k] = typeof v === 'string' && v.trim() ? MARCADOR_REDACTED : '';
       } else {
         saida[k] = sanitizarSegredosRecursivo(v);
       }
