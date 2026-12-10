@@ -25,7 +25,14 @@ function criarFixture(t) {
   const opcoes = { dataDir, homeDir: dataDir, obterExtraPath: () => '' };
   const executor = criarExecutorCli(opcoes);
   const pasta = path.join(dataDir, 'active-pids');
-  const arquivos = () => fs.readdirSync(pasta, { throwIfNoEntry: false }) ?? [];
+  const arquivos = () => {
+    try {
+      return fs.readdirSync(pasta);
+    } catch (erro) {
+      if (erro.code === 'ENOENT') return [];
+      throw erro;
+    }
+  };
   t.after(async () => {
     await executor.encerrarFilhos();
     fs.rmSync(dataDir, { recursive: true, force: true });

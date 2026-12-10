@@ -31,7 +31,7 @@
       <div class="kpis" aria-label="Indicadores da cidade">
         <span class="kpi-inline mono" id="k-resumo-cidade">0 prédios · 0 agentes</span>
         <span class="kpi-pill-live" id="box-trab" style="display:none"><b id="k-trab">0</b> trabalhando</span>
-        <span class="kpi-pill-warn" id="box-prec" style="display:none" title="Clique para ir ao prédio com aprovação pendente"><b id="k-prec">0</b> revisão</span>
+        <button class="kpi-pill-warn" id="box-prec" type="button" style="display:none" title="Ir ao prédio com aprovação pendente"><b id="k-prec">0</b> revisão</button>
       </div>
     </div>
 
@@ -100,7 +100,7 @@
     <div class="busca-box" id="esq-busca-box">
       <div class="busca-wrap-hud">
         <span data-ico="search" data-sz="13"></span>
-        <input id="busca" type="search" placeholder="Buscar agente, setor ou conta">
+        <input id="busca" type="search" aria-label="Buscar agente, setor ou conta" placeholder="Buscar agente, setor ou conta">
       </div>
     </div>
     <div class="filtros" id="filtros-bar"></div>
@@ -173,7 +173,7 @@
         </select>
         <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
       </div>
-      <textarea id="t" rows="2" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
+      <textarea id="t" rows="2" aria-label="Tarefa para o Diretor Geral" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
       <div class="cmd-acoes">
         <label class="chk-mono-wrap"><input type="checkbox" class="chk-mono" id="rev" checked><span>Revisar prompt antes de codar</span></label>
         <div class="cmd-acoes-btns">
@@ -187,12 +187,12 @@
 
   <div id="dock-inf">
     <section id="painel-ativ" class="minimizado" aria-label="Registro de atividade">
-      <div class="ativ-head" id="ativ-toggle" role="button" tabindex="0" aria-label="Alternar painel de atividade">
-        <span style="display:inline-flex;align-items:center;gap:7px"><b>Atividade</b> <span id="ativ-count-lbl" class="mono" style="font-size:10.5px;color:var(--mt)"></span></span>
-        <span style="display:inline-flex;align-items:center;gap:6px">
-          <button type="button" id="btn-ativ-limpar" class="ghost-btn" style="height:20px;width:auto;padding:0 6px;font-size:10.5px" title="Limpar histórico visual de atividade">Limpar</button>
-          <span id="ativ-seta" style="color:var(--mt)"><span data-ico="chevronUp" data-sz="14"></span></span>
-        </span>
+      <div class="ativ-head">
+        <button type="button" class="ativ-toggle" id="ativ-toggle" aria-controls="log" aria-expanded="false">
+          <span class="ativ-label"><b>Atividade</b> <span id="ativ-count-lbl" class="mono"></span></span>
+          <span id="ativ-seta" aria-hidden="true"><span data-ico="chevronUp" data-sz="14"></span></span>
+        </button>
+        <button type="button" id="btn-ativ-limpar" class="ghost-btn" title="Limpar histórico visual de atividade">Limpar</button>
       </div>
       <div id="log" aria-live="polite"></div>
     </section>
@@ -1692,7 +1692,7 @@
   </section>
 
   <!-- Botão Fixo da Janela Flutuante Multi-Ferramenta (Cidade + Configurações) -->
-  <button type="button" id="btn-fw-toggle" class="fw-fab" aria-label="Abrir janela flutuante (Terminal, Notas, Navegador)" title="Workspace Flutuante (Terminal, Notas, Navegador)">
+  <button type="button" id="btn-fw-toggle" class="fw-fab" aria-controls="fw-window" aria-expanded="false" aria-label="Abrir janela flutuante (Terminal, Notas, Navegador)" title="Workspace Flutuante (Terminal, Notas, Navegador)">
     <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.2"/>
       <path d="M6.25 2.25v11.5"/>

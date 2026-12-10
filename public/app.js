@@ -14,8 +14,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<':
 
 injetarIcones(document);
 
-const palco = $('palco'), canvas = $('c'), ctx = canvas.getContext('2d');
-const miniCanvas = $('c-mini'), miniCtx = miniCanvas.getContext('2d');
+const palco = $('palco'), canvas = $('c'), ctx = canvas.getContext('2d', { alpha: false });
+const miniCanvas = $('c-mini'), miniCtx = miniCanvas.getContext('2d', { alpha: false });
 let cidade = obterLotesCidade(0, new Map());
 const cacheMapa = criarCacheMapa();
 let projetosPorLote = new Map();
@@ -53,7 +53,7 @@ let transicaoCamera = null;
 const ZOOM_MAX = 2.2;
 const ZOOM_ABRIR_TELHADO = 0.32;
 let enquadramento = 'inicial';
-let areaMapa, telaMapa, dprMapa;
+let areaMapa, telaMapa, dprMapa, estadoMinimapa;
 let arrastando = null, moveuDrag = false;
 
 const projetoAtivo = () => projetos.find(p => p.id === projetoAtivoId) || projetos[0] || null;
@@ -113,6 +113,7 @@ function ajustarCanvas() {
   canvas.height = Math.max(1, Math.round(telaMapa.height * dprMapa));
   miniCanvas.width = Math.max(1, Math.round(miniCanvas.clientWidth * dprMapa));
   miniCanvas.height = Math.max(1, Math.round(miniCanvas.clientHeight * dprMapa));
+  estadoMinimapa = null;
   const p = projetoAtivo();
   if (enquadramento === 'predio' && p && precisaRecolherChat(caixaPredio(p))) definirChatDirRecolhido(true);
   else reenquadrarMapa();
@@ -146,6 +147,10 @@ function moverCamera(destino, suave) {
 
 function atualizarTransicaoCamera(t) {
   if (!transicaoCamera) return;
+  if (movimentoReduzido.matches) {
+    moverCamera(transicaoCamera.destino, false);
+    return;
+  }
   const { inicio, duracao, origemX, origemY, destinoX, destinoY, origemZ, destino } = transicaoCamera;
   const p = Math.max(0, Math.min(1, (t - inicio) / duracao));
   const k = p * p * (3 - 2 * p);
@@ -1158,6 +1163,7 @@ function renderizarSidebar() {
   const cont = $('lista-salas');
   const buscaBox = $('esq-busca-box');
   const filtrosBar = $('filtros-bar');
+  const agenteFocado = document.activeElement?.dataset.cardAgente;
   cont.innerHTML = '';
   const p = projetoAtivo();
   if (!p) {
@@ -1214,19 +1220,21 @@ function renderizarSidebar() {
     grupo.append(tit, camS);
 
     for (const a of membros) {
-      const card = document.createElement('div');
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.dataset.cardAgente = a.id;
       card.className = 'card-agente' + (selecionadoId === a.id ? ' selecionado' : '');
       card.onclick = () => focarAgente(a.id);
 
-      const rw = document.createElement('div');
+      const rw = document.createElement('span');
       rw.className = 'retrato-wrap';
       const img = document.createElement('img');
       img.src = gerarRetratoDataURL(a.id, a.visual);
-      img.alt = `Retrato de ${a.nome}`;
+      img.alt = '';
       rw.append(img);
 
       if (a.limite > 0) {
-        const me = document.createElement('div');
+        const me = document.createElement('span');
         me.className = 'mini-energia';
         const bar = document.createElement('i');
         bar.style.width = `${a.energia}%`;
@@ -1235,10 +1243,10 @@ function renderizarSidebar() {
         rw.append(me);
       }
 
-      const corpo = document.createElement('div');
+      const corpo = document.createElement('span');
       corpo.className = 'ag-corpo';
 
-      const l1 = document.createElement('div');
+      const l1 = document.createElement('span');
       l1.className = 'ag-linha1';
       const nm = document.createElement('span');
       nm.className = 'ag-nome';
@@ -1253,7 +1261,7 @@ function renderizarSidebar() {
       tmp.textContent = formatarTempoRelativo(a);
       l1.append(nm, bConta, tmp);
 
-      const l2 = document.createElement('div');
+      const l2 = document.createElement('span');
       l2.className = `ag-linha2 ${a.statusTipo || ''}`;
       l2.insertAdjacentHTML('beforeend', iconePorStatusTipo(a.statusTipo));
       const stSpan = document.createElement('span');
@@ -1267,6 +1275,7 @@ function renderizarSidebar() {
     }
     cont.append(grupo);
   }
+  if (agenteFocado) cont.querySelector(`[data-card-agente="${CSS.escape(agenteFocado)}"]`)?.focus();
 }
 
 setInterval(() => {
@@ -1292,9 +1301,13 @@ function renderizarLogs() {
 }
 
 function adicionarLinhaLog(m, rolar = true) {
-  const row = document.createElement('div');
+  const temAgente = m.id && ag[m.id];
+  const row = document.createElement(temAgente ? 'button' : 'div');
   row.className = 'log-row';
-  if (m.id && ag[m.id]) row.onclick = () => focarAgente(m.id);
+  if (temAgente) {
+    row.type = 'button';
+    row.onclick = () => focarAgente(m.id);
+  }
 
   const h = document.createElement('span');
   h.className = 'log-hora';
@@ -1579,7 +1592,7 @@ function renderizarChecklist() {
       if (e.target.closest('button')) return;
       irParaPasso();
     };
-    card.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); irParaPasso(); } };
+    card.onkeydown = e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); irParaPasso(); } };
     card.querySelector('[data-ini-act]').onclick = e => {
       e.stopPropagation();
       irParaPasso();
@@ -2040,7 +2053,7 @@ $('ag-open-mode-grid')?.addEventListener('click', e => {
 });
 
 $('btn-ag-scroll-cat')?.addEventListener('click', () => {
-  $('sec-cat-agentes')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('sec-cat-agentes')?.scrollIntoView({ behavior: movimentoReduzido.matches ? 'instant' : 'smooth', block: 'start' });
 });
 
 $('seg-ag-keepawake')?.addEventListener('click', e => {
@@ -4699,7 +4712,7 @@ function abrirEditorInlineProjeto(projId) {
     sw.append(b);
   }
   $('btn-prj-remover').style.display = projetos.length > 1 ? 'inline-flex' : 'none';
-  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  box.scrollIntoView({ behavior: movimentoReduzido.matches ? 'instant' : 'smooth', block: 'nearest' });
 }
 
 $('btn-prj-fechar-ed')?.addEventListener('click', () => {
@@ -5518,23 +5531,32 @@ function fwAplicarGeometria() {
     fwState.y = Math.max(54, Math.round((window.innerHeight - fwState.h) / 2));
     fwState.posInit = true;
   }
-  const maxX = Math.max(8, window.innerWidth - 120);
-  const maxY = Math.max(48, window.innerHeight - 60);
+  const largura = Math.min(fwState.w, Math.max(1, window.innerWidth - 16));
+  const altura = Math.min(fwState.h, Math.max(1, window.innerHeight - 56));
+  const maxX = Math.max(8, window.innerWidth - largura - 8);
+  const maxY = Math.max(48, window.innerHeight - altura - 8);
   fwState.x = Math.min(maxX, Math.max(8, fwState.x));
   fwState.y = Math.min(maxY, Math.max(48, fwState.y));
   win.style.left = `${fwState.x}px`;
   win.style.top = `${fwState.y}px`;
-  win.style.width = `${fwState.w}px`;
-  win.style.height = `${fwState.h}px`;
+  win.style.width = `${largura}px`;
+  win.style.height = `${altura}px`;
 }
+
+window.addEventListener('resize', () => {
+  if (fwState.aberta) fwAplicarGeometria();
+});
 
 function fwAbrirJanela(forcar = null) {
   const win = $('fw-window');
   if (!win) return;
   const abrir = forcar === null ? !fwState.aberta : Boolean(forcar);
+  const devolverFoco = !abrir && win.contains(document.activeElement);
   fwState.aberta = abrir;
   win.classList.toggle('aberta', abrir);
-  win.setAttribute('aria-hidden', abrir ? 'false' : 'true');
+  win.setAttribute('aria-hidden', String(!abrir));
+  $('btn-fw-toggle')?.setAttribute('aria-expanded', String(abrir));
+  if (devolverFoco) $('btn-fw-toggle')?.focus();
   if (abrir) {
     fwAplicarGeometria();
     if (!fwState.tabs.length) fwCriarAbaLauncher();
@@ -5715,18 +5737,39 @@ function fwReceberNotaSalva(m) {
 function fwRenderizarAbas() {
   const cont = $('fw-tabs');
   if (!cont) return;
+  const foco = cont.contains(document.activeElement) ? document.activeElement : null;
+  const idFocado = foco?.closest('[data-fw-tab]')?.dataset.fwTab;
+  const seletorFoco = foco?.classList.contains('fw-tab-x') ? '.fw-tab-x' : '.fw-tab';
   cont.innerHTML = '';
   for (const t of fwState.tabs) {
+    const ativa = t.id === fwState.ativaId;
+    const grupo = document.createElement('div');
+    grupo.className = 'fw-tab-group' + (ativa ? ' ativa' : '');
+    grupo.dataset.fwTab = t.id;
+
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'fw-tab' + (t.id === fwState.ativaId ? ' ativa' : '');
-    b.innerHTML = `${icone(fwIconeAba(t.tipo), 12)}<span class="fw-tab-lbl">${esc(t.titulo)}</span><span class="fw-tab-x" title="Fechar aba">×</span>`;
-    b.addEventListener('click', e => {
-      if (e.target.closest('.fw-tab-x')) { e.stopPropagation(); fwFecharAba(t.id); return; }
+    b.className = 'fw-tab';
+    b.setAttribute('aria-pressed', String(ativa));
+    b.innerHTML = `${icone(fwIconeAba(t.tipo), 12)}<span class="fw-tab-lbl">${esc(t.titulo)}</span>`;
+    b.onclick = () => {
       fwState.ativaId = t.id;
       fwRenderizarTudo();
-    });
-    cont.append(b);
+    };
+
+    const fechar = document.createElement('button');
+    fechar.type = 'button';
+    fechar.className = 'fw-tab-x';
+    fechar.title = 'Fechar aba';
+    fechar.setAttribute('aria-label', `Fechar aba ${t.titulo}`);
+    fechar.innerHTML = icone('close', 11);
+    fechar.onclick = () => fwFecharAba(t.id);
+    grupo.append(b, fechar);
+    cont.append(grupo);
+  }
+  if (idFocado) {
+    const mesmoControle = cont.querySelector(`[data-fw-tab="${CSS.escape(idFocado)}"] ${seletorFoco}`);
+    (mesmoControle || cont.querySelector('.ativa .fw-tab'))?.focus();
   }
   fwAtualizarFabBadge();
 }
@@ -6156,7 +6199,7 @@ function destinoIdeal(a) {
   return a.mesa;
 }
 
-function passoAgente(a, t) {
+function passoAgente(a, t, reduzirMovimento) {
   if (a.wait && t < a.wait) { a.walk = 0; return; }
   a.wait = 0;
   let p = a.q[0];
@@ -6171,7 +6214,15 @@ function passoAgente(a, t) {
       a.walk = 0; a.carry = 0; return;
     }
   }
+  if (!p) return;
   if (p.w) { a.wait = t + p.w; a.q.shift(); a.carry = 0; return; }
+  if (reduzirMovimento) {
+    // Salta os pontos intermediários e mantém as pausas e o estado da tarefa.
+    while (a.q[1] && !a.q[1].w) a.q.shift();
+    [a.x, a.y] = a.q.shift();
+    a.walk = 0;
+    return;
+  }
   const multVel = Math.max(0.4, Number(configServidor.simulacao?.velocidadeBonecos ?? 1));
   const dx = p[0] - a.x, dy = p[1] - a.y, dist = Math.hypot(dx, dy);
   const vel = (a.carry === 2 ? 3.5 : 2.8) * multVel;
@@ -6417,6 +6468,12 @@ function obterProjecaoMinimapa() {
 
 let ultimaPorcentagemZoom;
 function renderizarMinimapa() {
+  // A animação da cidade não suja o minimapa enquanto a vista e os projetos não mudam.
+  if (estadoMinimapa && estadoMinimapa.x === cam.x && estadoMinimapa.y === cam.y &&
+      estadoMinimapa.z === cam.z && estadoMinimapa.area === areaMapa &&
+      estadoMinimapa.projetos === projetos && estadoMinimapa.ativo === projetoAtivoId) return;
+  estadoMinimapa = { ...cam, area: areaMapa, projetos, ativo: projetoAtivoId };
+
   const { w, h, escala, x, y } = obterProjecaoMinimapa();
   miniCtx.setTransform(dprMapa, 0, 0, dprMapa, 0, 0);
   miniCtx.fillStyle = '#20391a';
@@ -6529,7 +6586,9 @@ function obterLoteNoPonto(x, y) {
 }
 
 function tick(t) {
-  Object.values(ag).forEach(a => passoAgente(a, t));
+  const reduzirMovimento = movimentoReduzido.matches;
+  const tempoAnimacao = reduzirMovimento ? 0 : t;
+  Object.values(ag).forEach(a => passoAgente(a, t, reduzirMovimento));
 
   if (!$('aba-config').classList.contains('aberta')) {
     if ((window.devicePixelRatio || 1) !== dprMapa) ajustarCanvas();
@@ -6584,7 +6643,7 @@ function tick(t) {
       const deveAbrirTelhado = !modoVisaoCidade && cam.z >= ZOOM_ABRIR_TELHADO && (proj.id === projetoAtivoId || (cam.z >= 0.38 && cameraSobreEsteLote));
       const alvoAlpha = deveAbrirTelhado ? 0 : 1;
       const atualAlpha = alphaTelhado[proj.id] ?? (proj.id === projetoAtivoId ? 0 : 1);
-      alphaTelhado[proj.id] = atualAlpha + (alvoAlpha - atualAlpha) * 0.16;
+      alphaTelhado[proj.id] = reduzirMovimento ? alvoAlpha : atualAlpha + (alvoAlpha - atualAlpha) * 0.16;
 
       if (!visivel) continue;
       const geom = geometriasPorLote.get(lt.idx);
@@ -6594,8 +6653,8 @@ function tick(t) {
       if (alphaTelhado[proj.id] < 0.99) {
         ctx.drawImage(obterCanvasInteriorPredio(proj.porte), lt.x, lt.y);
         const agPredio = Object.values(ag).filter(a => a.projetoId === proj.id);
-        desenharDetalhesDinamicosPredio(ctx, t, geom, agPredio);
-        agPredio.sort((a, b) => a.y - b.y).forEach(a => desenharAgenteNoMundo(a, t));
+        desenharDetalhesDinamicosPredio(ctx, tempoAnimacao, geom, agPredio);
+        agPredio.sort((a, b) => a.y - b.y).forEach(a => desenharAgenteNoMundo(a, tempoAnimacao));
         visivelAgora.agentes = agPredio;
       }
 
@@ -6608,8 +6667,8 @@ function tick(t) {
       }
     }
 
-    desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista);
-    desenharTrafegoCidade(t, solar, vista);
+    desenharIluminacaoEAnimacoesCidade(ctx, tempoAnimacao, solar, camadas, vista);
+    if (!reduzirMovimento) desenharTrafegoCidade(t, solar, vista);
     // Sinalização e fontes emissivas são compostas após a atmosfera.
     for (const { proj, geom, agentes } of prediosVisiveis) {
       const telhado = alphaTelhado[proj.id];
@@ -6623,7 +6682,7 @@ function tick(t) {
         desenharLetreiroTelhado(proj, geom, modoVisaoCidade ? 1 : telhado);
       } else {
         desenharPlacasSalasPredio(proj, geom);
-        for (const agente of agentes) desenharPlaquetaAgente(agente, t);
+        for (const agente of agentes) desenharPlaquetaAgente(agente, tempoAnimacao);
       }
     }
     ctx.restore();
@@ -6737,8 +6796,16 @@ function definirSidebarEsqRecolhida(recolher) {
   medirAreaMapa();
   reenquadrarMapa();
 }
-$('btn-toggle-esq').onclick = () => definirSidebarEsqRecolhida(true);
-$('btn-reabrir-esq')?.addEventListener('click', () => definirSidebarEsqRecolhida(false));
+$('btn-toggle-esq').onclick = e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirSidebarEsqRecolhida(true);
+  if (porTeclado) $('btn-reabrir-esq')?.focus();
+};
+$('btn-reabrir-esq')?.addEventListener('click', e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirSidebarEsqRecolhida(false);
+  if (porTeclado) $('btn-toggle-esq')?.focus();
+});
 
 function definirChatDirRecolhido(recolher) {
   const p = $('painel-cmd');
@@ -6751,8 +6818,16 @@ function definirChatDirRecolhido(recolher) {
   medirAreaMapa();
   reenquadrarMapa();
 }
-$('btn-toggle-chat')?.addEventListener('click', () => definirChatDirRecolhido(true));
-$('btn-reabrir-chat')?.addEventListener('click', () => definirChatDirRecolhido(false));
+$('btn-toggle-chat')?.addEventListener('click', e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirChatDirRecolhido(true);
+  if (porTeclado) $('btn-reabrir-chat')?.focus();
+});
+$('btn-reabrir-chat')?.addEventListener('click', e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirChatDirRecolhido(false);
+  if (porTeclado) $('btn-toggle-chat')?.focus();
+});
 
 function ajustarAlturaPromptDiretor() {
   const ta = $('t');
@@ -6796,8 +6871,9 @@ document.addEventListener('keydown', e => {
 });
 $('ativ-toggle').onclick = () => {
   const p = $('painel-ativ');
-  p.classList.toggle('minimizado');
-  $('ativ-seta').innerHTML = icone(p.classList.contains('minimizado') ? 'chevronUp' : 'chevronDown', 14);
+  const minimizado = p.classList.toggle('minimizado');
+  $('ativ-toggle').setAttribute('aria-expanded', String(!minimizado));
+  $('ativ-seta').innerHTML = icone(minimizado ? 'chevronUp' : 'chevronDown', 14);
   medirAreaMapa();
   reenquadrarMapa();
 };
@@ -7065,7 +7141,7 @@ function abrirDockerParaProjeto(projetoId, abrirConfig = true) {
   if (abrirConfig) alternarSuperficie('config', 'pane-workspaces');
   else carregarDockerProjeto();
   setTimeout(() => {
-    $('cfg-docker-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('cfg-docker-section')?.scrollIntoView({ behavior: movimentoReduzido.matches ? 'instant' : 'smooth', block: 'center' });
   }, 80);
 }
 
