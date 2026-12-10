@@ -96,8 +96,8 @@ test('o servidor migra uma cópia SQLite v1 preservando IDs, histórico e dados 
   const banco = abrirBancoAyllu({ dataDir, vault });
   try {
     const { db } = banco;
-    assert.equal(banco.obterResumoBanco().schemaVersion, 3);
-    assert.deepEqual(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(r => r.version), [1, 2, 3]);
+    assert.equal(banco.obterResumoBanco().schemaVersion, 4);
+    assert.deepEqual(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(r => r.version), [1, 2, 3, 4]);
     assert.equal(db.prepare('PRAGMA quick_check').get().quick_check, 'ok');
     const uuids = new Set();
     for (const { tabela, rows, timestamps } of antes) {

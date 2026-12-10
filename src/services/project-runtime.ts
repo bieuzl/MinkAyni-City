@@ -3,7 +3,7 @@ import path from 'node:path';
 import { gerarEquipePorPorte } from '../config/project-presets.js';
 import type { BancoAyllu } from '../db/database.js';
 import type { GitInfo } from './git.js';
-import { carregarEstadoProjeto, resolverPastaReal, validarPastaExistente } from './project-files.js';
+import { carregarEstadoProjeto, criarPastaProjeto, resolverPastaReal, validarPastaExistente } from './project-files.js';
 import { cancelarFilaProjeto, type EstadoFilaProjeto } from './project-queue.js';
 
 interface ConfigMotor {
@@ -411,7 +411,7 @@ export function criarRuntimeProjetos({
     return validarPastaExistente(pasta, homeDir, dataDir);
   }
 
-  function criarProjetoLote(d: { lote?: unknown; nome?: unknown; pasta?: unknown; porte?: unknown; contaPadrao?: unknown; equipeInicial?: unknown }) {
+  function criarProjetoLote(d: { lote?: unknown; nome?: unknown; pasta?: unknown; porte?: unknown; contaPadrao?: unknown; equipeInicial?: unknown; criarPasta?: boolean }) {
     const cfg = obterConfig();
     const lote = Number(d.lote ?? 0);
     const maiorLote = cfg.projetos.reduce((maior, p) => Math.max(maior, p.lote ?? -1), -1);
@@ -425,7 +425,9 @@ export function criarRuntimeProjetos({
     const id = `${slug}-${Math.random().toString(36).slice(2, 5)}`;
     const porte = typeof d.porte === 'string' && portesValidos.has(d.porte) ? d.porte : 'agencia';
     const pastaBruta = String(d.pasta || '').trim();
-    const wdValidado = validarPasta(pastaBruta);
+    const wdValidado = d.criarPasta
+      ? criarPastaProjeto(pastaBruta, homeDir, dataDir)
+      : validarPasta(pastaBruta);
     const contaA = typeof d.contaPadrao === 'string' && CONTAS[d.contaPadrao] ? d.contaPadrao : (Object.keys(CONTAS)[0] || '');
     const contaB = Object.keys(CONTAS).find(k => k !== contaA) || contaA;
     const agentesIniciais = d.equipeInicial === 'estrutura'

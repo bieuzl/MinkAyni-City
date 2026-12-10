@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 function criarSchemaV1(db: DatabaseSync) {
   db.exec(`
@@ -238,6 +238,15 @@ export function aplicarMigracoes(db: DatabaseSync) {
     if (versao < 3) {
       migrarParaV3(db);
       registrar.run(3, Date.now());
+    }
+    if (versao < 4) {
+      db.exec(`
+        CREATE TABLE onboarding (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          estado TEXT NOT NULL CHECK (estado IN ('pendente', 'concluido', 'pulado'))
+        );
+      `);
+      registrar.run(4, Date.now());
     }
     db.exec('COMMIT');
     return SCHEMA_VERSION;

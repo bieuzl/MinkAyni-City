@@ -39,7 +39,7 @@
       <button class="ghost-btn" id="btn-som" type="button" aria-label="Alternar áudio" title="Alternar áudio"><span data-ico="volumeOff" data-sz="14"></span></button>
       <button class="ghost-btn" id="btn-arqs" type="button" aria-label="Abrir pasta e arquivos" title="Arquivos do projeto" style="display:none"><span data-ico="folder" data-sz="14"></span></button>
       <button class="ghost-btn" id="btn-cidade-term" type="button" aria-label="Abrir terminal na janela flutuante" title="Terminal"><span data-ico="terminal" data-sz="14"></span></button>
-      <button class="ghost-btn" id="btn-ajuda" type="button" aria-label="Atalhos e guia" title="Atalhos (?)"><span data-ico="help" data-sz="14"></span></button>
+      <button class="ghost-btn" id="btn-ajuda" type="button" aria-label="Atalhos e guia" aria-haspopup="dialog" aria-controls="modal-ajuda"><span data-ico="help" data-sz="14"></span></button>
 
       <span class="tb-sep" aria-hidden="true"></span>
 
@@ -173,7 +173,7 @@
         </select>
         <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
       </div>
-      <textarea id="t" rows="2" aria-label="Tarefa para o Diretor Geral" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
+      <textarea id="t" rows="2" aria-label="Tarefa para o Diretor Geral" placeholder="Descreva a tarefa para o Diretor Geral"></textarea>
       <div class="cmd-acoes">
         <label class="chk-mono-wrap"><input type="checkbox" class="chk-mono" id="rev" checked><span>Revisar prompt antes de codar</span></label>
         <div class="cmd-acoes-btns">
@@ -1827,13 +1827,62 @@
     </div>
   </div>
 
-  <!-- Modal: Guia Operacional -->
-  <div class="modal-bg" id="modal-ajuda" role="dialog" aria-modal="true" aria-labelledby="ajuda-title">
-    <div class="modal-card">
-      <div class="modal-head">
-        <h3 id="ajuda-title"><span data-ico="help" data-sz="16"></span> Arquitetura Operacional do Ayllu</h3>
-        <button class="cfg-close-btn" data-close="modal-ajuda" type="button" aria-label="Fechar"><span data-ico="close" data-sz="14"></span></button>
+  <dialog class="modal-guia" id="modal-onboarding" aria-labelledby="onboarding-title">
+    <div class="modal-head">
+      <h3 id="onboarding-title" tabindex="-1">Seu primeiro projeto</h3>
+      <span id="onboarding-progresso" class="guia-progresso">Passo 1 de 3</span>
+    </div>
+    <form id="onboarding-form">
+      <section id="onboarding-projeto">
+        <p id="onboarding-pasta-ajuda">Escolha uma pasta no computador onde o Ayllu está rodando ou digite o caminho de uma nova pasta.</p>
+        <label for="onboarding-nome">Nome do projeto</label>
+        <input class="cfg-input" id="onboarding-nome" maxlength="60" required>
+        <label for="onboarding-pasta">Caminho da pasta</label>
+        <div class="guia-linha">
+          <input class="cfg-input" id="onboarding-pasta" aria-describedby="onboarding-pasta-ajuda" required>
+          <button class="cfg-btn" id="onboarding-escolher" type="button" hidden>Escolher pasta…</button>
+        </div>
+        <label class="guia-opcao"><input type="checkbox" id="onboarding-criar-pasta"> Criar a pasta se ela ainda não existir</label>
+        <button class="cfg-btn" id="onboarding-usar-projeto" type="button" hidden></button>
+      </section>
+      <section id="onboarding-cli" hidden>
+        <p>Conecte uma CLI instalada. Se ela pedir login, entre pelo terminal e teste novamente.</p>
+        <label for="onboarding-cli-id">CLI de IA</label>
+        <div class="guia-linha">
+          <select class="cfg-input" id="onboarding-cli-id"></select>
+          <button class="cfg-btn" id="onboarding-scan" type="button">Detectar CLIs</button>
+        </div>
+        <p id="onboarding-cli-status" role="status"></p>
+      </section>
+      <section id="onboarding-pedido" hidden>
+        <p id="onboarding-pedido-ajuda"></p>
+        <label for="onboarding-texto">Pedido para o Diretor Geral</label>
+        <textarea id="onboarding-texto" rows="3" maxlength="4000" aria-describedby="onboarding-pedido-ajuda"></textarea>
+        <div class="guia-sugestoes" aria-label="Sugestões de pedido" role="group">
+          <button class="cfg-btn" type="button" data-pedido="Resuma a estrutura do projeto e indique por onde começar.">Explorar a estrutura</button>
+          <button class="cfg-btn" type="button" data-pedido="Leia a documentação e sugira três próximos passos para o projeto.">Planejar próximos passos</button>
+        </div>
+      </section>
+      <p id="onboarding-erro" class="guia-erro" role="alert"></p>
+      <div class="guia-acoes">
+        <button class="cfg-btn guia-link" id="onboarding-pular" type="button">Pular onboarding</button>
+        <button class="cfg-btn" id="onboarding-voltar" type="button" hidden>Voltar</button>
+        <button class="cfg-btn" id="onboarding-pular-cli" type="button" hidden>Pular esta etapa</button>
+        <button class="cfg-btn-primary" id="onboarding-avancar" type="submit">Criar projeto</button>
       </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Atalhos e guia operacional -->
+  <dialog class="modal-guia" id="modal-ajuda" aria-labelledby="ajuda-title">
+      <div class="modal-head">
+        <h3 id="ajuda-title">Atalhos de teclado</h3>
+        <button class="cfg-close-btn" id="ajuda-fechar" type="button" aria-label="Fechar atalhos" autofocus><span data-ico="close" data-sz="14"></span></button>
+      </div>
+      <dl id="ajuda-atalhos" class="guia-atalhos"></dl>
+      <button class="cfg-btn" id="ajuda-onboarding" type="button">Rever onboarding</button>
+      <details class="guia-arquitetura">
+      <summary>Como o Ayllu funciona</summary>
       <div class="guia-lista">
         <div class="guia-item">
           <div class="guia-ico"><span data-ico="crown" data-sz="15"></span></div>
@@ -1857,8 +1906,8 @@
           </div>
         </div>
       </div>
-    </div>
-  </div>
+      </details>
+  </dialog>
 
   <!-- Modal: + Novo Agente com Especialização (Catálogo / Automática / Personalizada) -->
   <div class="modal-bg" id="modal-novo-agente" role="dialog" aria-modal="true" aria-labelledby="na-title">

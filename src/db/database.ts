@@ -15,6 +15,7 @@ import {
 
 const json = z.json();
 const listaJson = z.array(json);
+const estadoOnboarding = z.enum(['pendente', 'concluido', 'pulado']);
 
 function lerJson<T, F>(raw: string | null, schema: z.ZodType<T>, fallback: F): T | F {
   if (!raw?.trim()) return fallback;
@@ -45,7 +46,7 @@ interface OpcoesBanco {
   vault?: CofreSegredos | null;
 }
 
-const TABELAS = [...TABELAS_CONFIG, 'chat_messages', 'tasks_runs', 'sync_queue'] as const;
+const TABELAS = [...TABELAS_CONFIG, 'chat_messages', 'tasks_runs', 'sync_queue', 'onboarding'] as const;
 
 export function abrirBancoAyllu({ dataDir, vault, ...opcoes }: OpcoesBanco) {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -203,7 +204,7 @@ function criarRepositorio(
   }
 
   function contar(tabela: typeof TABELAS[number], incluirRemovidos = false) {
-    const filtro = incluirRemovidos || tabela === 'sync_queue' ? '' : ' WHERE deleted_at IS NULL';
+    const filtro = incluirRemovidos || tabela === 'sync_queue' || tabela === 'onboarding' ? '' : ' WHERE deleted_at IS NULL';
     return countRow.parse(db.prepare(`SELECT COUNT(*) AS n FROM ${tabela}${filtro}`).get()).n;
   }
 
@@ -329,6 +330,18 @@ function criarRepositorio(
     } catch {}
   }
 
+  function obterOnboarding() {
+    return estadoOnboarding.optional().parse(db.prepare('SELECT estado FROM onboarding WHERE id = 1').get()?.estado) ?? null;
+  }
+
+  function salvarOnboarding(estado: z.infer<typeof estadoOnboarding>) {
+    db.prepare(`
+      INSERT INTO onboarding (id, estado) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET estado = excluded.estado
+      WHERE onboarding.estado = 'pendente' OR excluded.estado = 'concluido'
+    `).run(estado);
+  }
+
   function fechar() {
     try { db.close(); } catch {}
   }
@@ -346,6 +359,8 @@ function criarRepositorio(
     registrarExecucaoTarefa,
     listarExecucoesTarefas,
     limparHistorico,
+    obterOnboarding,
+    salvarOnboarding,
     obterResumoBanco,
     fechar
   };

@@ -48,7 +48,7 @@ export function criarServicoConexoes({ executorCli, CONTAS, ad }: DependenciasCo
         if (!bin) throw new Error(`Binário "${cmd}" não encontrado no PATH`);
         const ver = await new Promise<string>((ok, no) => {
           execFileSeguro(bin, ['--version'], { env: montarEnvCli(), timeout: 8000 }, (err, out, errOut) => {
-            if (err && !out && !errOut) return no(new Error(`Falha ao invocar ${cmd}: ${err.message}`));
+            if (err) return no(new Error(`Falha ao invocar ${cmd}: ${err.message}`));
             ok(String(out || errOut || '').split(/\r?\n/)[0]?.trim().slice(0, 80) || '');
           });
         });

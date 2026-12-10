@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolverCaminhoSeguro, validarCwdProjetoSeguro } from '../security/pathGuard.js';
+import { obterRaizesSensiveisSistema, resolverCaminhoSeguro, validarCwdProjetoSeguro } from '../security/pathGuard.js';
 import type { ProjetoRuntime } from './project-runtime.js';
 
 type FluxoContexto = { injetarAgentesMd?: boolean };
@@ -27,6 +27,16 @@ export function validarPastaExistente(pastaBruta: unknown, homeDir: string, data
     throw new Error(guard.erro || 'Pasta bloqueada por política de segurança.');
   }
   return guard.cwd || abs;
+}
+
+export function criarPastaProjeto(pasta: string, homeDir: string, dataDir: string) {
+  const abs = resolverPastaReal(pasta, homeDir, dataDir);
+  const guard = resolverCaminhoSeguro(abs, path.parse(abs).root, {
+    blockedRoots: obterRaizesSensiveisSistema([dataDir])
+  });
+  if (!guard.realPath) throw new Error(guard.erro || 'Informe um caminho válido para a pasta.');
+  fs.mkdirSync(guard.realPath, { recursive: true });
+  return validarPastaExistente(guard.realPath, homeDir, dataDir);
 }
 
 export function carregarEstadoProjeto(rt: ProjetoRuntime) {

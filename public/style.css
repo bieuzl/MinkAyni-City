@@ -2218,6 +2218,133 @@ input::placeholder, textarea::placeholder {
   font: 12.5px/1.5 var(--font-mono);
 }
 
+.modal-guia {
+  width: min(530px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 22px;
+  overflow: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  color: var(--tx);
+  background: var(--glass-raised);
+  box-shadow: var(--glass-shadow-raised);
+  font: 13px/1.5 var(--font-sans);
+  color-scheme: dark;
+}
+.modal-guia::backdrop {
+  background: var(--glass-scrim);
+}
+.modal-guia .modal-head h3 {
+  font-size: 18px;
+}
+.modal-guia [hidden],
+.guia-erro:empty {
+  display: none;
+}
+.modal-guia p,
+.guia-progresso {
+  color: var(--mt);
+}
+.guia-progresso {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.modal-guia label:not(.guia-opcao) {
+  display: block;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+.guia-linha,
+.guia-sugestoes,
+.guia-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.guia-linha .cfg-input {
+  flex: 1 1 200px;
+}
+.modal-guia .cfg-input,
+.modal-guia textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  color: var(--tx);
+  background: var(--hud-solid);
+  font: inherit;
+}
+.modal-guia textarea {
+  resize: vertical;
+}
+.modal-guia .cfg-btn,
+.modal-guia .cfg-btn-primary {
+  min-height: 32px;
+  white-space: normal;
+}
+.modal-guia .cfg-btn {
+  border-color: var(--control-border);
+}
+.modal-guia :disabled {
+  cursor: default;
+}
+.modal-guia .cfg-btn-primary:disabled {
+  background: var(--hud-hover);
+  border-color: var(--control-border);
+  color: var(--mt);
+}
+.guia-opcao {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+.guia-acoes {
+  justify-content: flex-end;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--glass-border);
+}
+.guia-acoes .guia-link {
+  margin-inline-end: auto;
+  background: transparent;
+  border-color: transparent;
+  color: var(--mt);
+}
+.modal-guia .guia-erro {
+  overflow-wrap: anywhere;
+  color: #fca5a5;
+}
+.guia-atalhos {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 14px 0 18px;
+}
+.guia-atalhos dd {
+  margin: 0;
+  justify-self: end;
+}
+.guia-atalhos kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid var(--glass-border);
+  border-radius: 5px;
+  background: var(--hud-hover);
+  color: var(--tx);
+  font: 12px/1.4 var(--font-mono);
+}
+.guia-arquitetura {
+  margin-top: 14px;
+  color: var(--mt);
+}
+.guia-arquitetura summary {
+  cursor: pointer;
+}
+
 .guia-lista {
   display: flex;
   flex-direction: column;

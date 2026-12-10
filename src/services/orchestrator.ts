@@ -125,6 +125,7 @@ export function criarOrquestradorProjetos({
       nome: rt.nome,
       cor: rt.cor,
       pasta: rt.pasta,
+      pastaValida: rt.pastaValida,
       porte: rt.porte,
       comandoSetup: rt.comandoSetup || '',
       comandoPosEntrega: rt.comandoPosEntrega || '',

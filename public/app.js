@@ -8,6 +8,7 @@ import {
 } from './world.js?v=2.0.0';
 import { criarCacheMapa, desenharCamadaMapa } from './map-cache.js';
 import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=2.0.0';
+import { criarOnboarding } from './onboarding.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -394,7 +395,11 @@ function dispararNotificacao(titulo, corpo, forcar = false) {
   }
 }
 
-const enviar = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+function enviar(mensagem) {
+  if (ws?.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(mensagem));
+  return true;
+}
 
 function atualizarIndicadorSave(txt, cls = '', persistir = false) {
   clearTimeout(saveFadeTimer);
@@ -500,6 +505,7 @@ async function conecta() {
     if ($('ayllu-brand')) $('ayllu-brand').title = `Servidor local conectado · ${versaoAtual}`;
   };
   ws.onclose = () => {
+    onboarding.desconectar();
     $('st-dot')?.classList.add('off');
     if ($('ayllu-brand')) $('ayllu-brand').title = 'Servidor desconectado · reconectando…';
     $('modal-rev').style.display = 'none';
@@ -507,6 +513,7 @@ async function conecta() {
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
+    if (onboarding.receber(m)) return;
     if (m.t === 'snap') {
       const primeiraVez = !recebeuCidade;
       recebeuCidade = true;
@@ -558,6 +565,10 @@ async function conecta() {
         renderizarModalConectarIaClis();
       }
       sincronizarContextoProjetoUI();
+      onboarding.atualizar({
+        estado: m.onboarding, projetos, projetoAtivoId, iaConectada,
+        contas: Object.values(contas), clis: clisDetectadas.filter(c => c.categoria === 'agente-cli' && c.id !== 'ollama')
+      });
       aplicarAparenciaGlobal();
       renderizarComandosRapidosCampus();
       atualizarStatusBarConfig();
@@ -781,9 +792,22 @@ function sincronizarSeletorProjetosTopbar() {
 $('sel-projeto-hud').onchange = e => { if (e.target.value) focarPredio(e.target.value, true); };
 $('sel-projeto-chat')?.addEventListener('change', e => { if (e.target.value) focarPredio(e.target.value, true); });
 $('btn-visao-cidade').onclick = () => {
-  if (enquadramento === 'cidade' && projetoAtivoId) focarPredio(projetoAtivoId, true);
-  else mostrarVisaoPanoramicaCidade(true);
+  if (!modoVisaoCidade) mostrarVisaoPanoramicaCidade(true);
+  else voltarDaPanoramica();
 };
+
+function voltarDaPanoramica() {
+  if (!modoVisaoCidade) return;
+  if (projetoAtivoId) {
+    focarPredio(projetoAtivoId, true);
+  } else {
+    modoVisaoCidade = false;
+    $('btn-visao-cidade').classList.remove('ativa');
+    enquadramento = 'inicial';
+    medirAreaMapa();
+    reenquadrarMapa();
+  }
+}
 
 function renderizarFeedChatDiretor() {
   const feed = $('chat-feed');
@@ -918,6 +942,15 @@ function vincularSeletorPastaProjeto(botaoId, inputId, erroId) {
 vincularSeletorPastaProjeto('btn-lote-escolher-pasta', 'lote-pasta', 'lote-erro');
 vincularSeletorPastaProjeto('btn-prj-escolher-pasta', 'prj-det-pasta', 'prj-det-erro');
 
+const onboarding = criarOnboarding({
+  $, enviar, vincularSeletorPasta: vincularSeletorPastaProjeto,
+  conectarCli: item => alternarCliComoConta(item, true, { onboarding: true }),
+  focarProjeto: id => {
+    alternarSuperficie('campus');
+    focarPredio(id, true);
+  }
+});
+
 // Abrir Modal de Construção em Lote Livre
 function abrirModalConstruirLote(loteIdx) {
   const lt = cidade.lotes[loteIdx];
@@ -985,15 +1018,15 @@ function contaCorrespondeCli(c, item, prefComando = '') {
   return c.cliId === item.id || (item.comando && cmd === item.comando) || (prefComando && cmd === prefComando);
 }
 
-function persistirContasIaImediato(novaLista, agentePadrao = '') {
+function persistirContasIaImediato(novaLista, agentePadrao = '', onboarding = false) {
   const payloadContas = (novaLista || []).map(({ tokensUsados, chaveDefinida, pronta, ...c }) => structuredClone(c));
   if (rascunho) {
     rascunho.contas = structuredClone(payloadContas);
     if (agentePadrao) (rascunho.agentesConfig ||= {}).agentePadrao = agentePadrao;
   }
-  const msg = { t: 'salvarContasIa', contas: payloadContas };
+  const msg = { t: 'salvarContasIa', contas: payloadContas, onboarding };
   if (agentePadrao) msg.agentePadrao = agentePadrao;
-  enviar(msg);
+  return enviar(msg);
 }
 
 function renderizarContasTopbar() {
@@ -2068,17 +2101,18 @@ $('seg-ag-keepawake')?.addEventListener('click', e => {
 
 $('inp-filtro-clis')?.addEventListener('input', () => renderizarClisDetectadas());
 
-function alternarCliComoConta(item, ativar) {
+function alternarCliComoConta(item, ativar, { onboarding = false } = {}) {
   if (!item || item.categoria !== 'agente-cli') return;
   const pref = obterPrefAgenteCli(item);
+  if (onboarding) pref.comando = item.comando;
   const calc = calcularComandoPreviewAgente(item, pref);
   const novaLista = obterContasOficiais().map(({ tokensUsados, chaveDefinida, pronta, ...c }) => structuredClone(c));
   const idx = novaLista.findIndex(c => contaCorrespondeCli(c, item, pref.comando));
   let agentePadrao = '';
 
   if (ativar) {
-    if (idx >= 0) return;
-    const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !novaLista.some(c => c.id === l)) || ('X' + novaLista.length);
+    if (idx >= 0 && !onboarding) return;
+    const idNovo = novaLista[idx]?.id || [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !novaLista.some(c => c.id === l)) || ('X' + novaLista.length);
     const cor = CORES_CONTAS_IA[novaLista.length % CORES_CONTAS_IA.length];
     if (item.id === 'ollama') {
       novaLista.push({
@@ -2087,7 +2121,7 @@ function alternarCliComoConta(item, ativar) {
         comando: '', args: [], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
       });
     } else {
-      novaLista.push({
+      novaLista.splice(idx < 0 ? novaLista.length : idx, idx < 0 ? 0 : 1, {
         id: idNovo, cliId: item.id, nome: item.nome, subtitulo: `${item.nome} · CLI (${pref.comando})`, cor,
         adapter: 'cli', modelo: pref.modelo || `${pref.comando}-cli`, chaveEnv: '', url: '',
         comando: pref.comando, args: [...calc.allPreviewArgs, ...(calc.profile.promptFlag || ['-p'])], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
@@ -2101,7 +2135,7 @@ function alternarCliComoConta(item, ativar) {
     return;
   }
 
-  persistirContasIaImediato(novaLista, agentePadrao);
+  return persistirContasIaImediato(novaLista, agentePadrao, onboarding);
 }
 
 function conectarCliComoConta(item) {
@@ -4528,7 +4562,9 @@ $('btn-buscar-sessoes')?.addEventListener('click', dispararBuscaSessoes);
 $('inp-busca-sessoes')?.addEventListener('keydown', e => { if (e.key === 'Enter') dispararBuscaSessoes(); });
 
 // Atalhos (Pesquisável — adapta ⌘/⌥ no macOS vs Ctrl/Alt no Windows e Linux)
-const EH_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+const EH_MAC = window.aylluBridge?.platform
+  ? window.aylluBridge.platform === 'darwin'
+  : /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent);
 const MOD_KEY = EH_MAC ? '⌘' : 'Ctrl';
 const ALT_KEY = EH_MAC ? '⌥' : 'Alt';
 if ($('t')) $('t').placeholder = `Descreva a tarefa para o Diretor Geral (${MOD_KEY}+Enter envia)`;
@@ -4536,22 +4572,60 @@ document.querySelectorAll('[data-mod-key]').forEach(el => { el.textContent = MOD
 if ($('voz-ptt-kbd')) $('voz-ptt-kbd').textContent = `${ALT_KEY} Espaço`;
 
 const LISTA_ATALHOS = [
-  { keys: [MOD_KEY, 'K'], desc: 'Abrir Command Palette (projetos, telas, terminal e atalhos)', cat: 'Global' },
-  { keys: [MOD_KEY, 'Enter'], desc: 'Enviar pedido na Sala do Diretor Geral', cat: 'Cidade' },
-  { keys: ['/'], desc: 'Focar o campo de novo pedido no edifício ativo', cat: 'Cidade' },
-  { keys: ['P'], desc: 'Alternar visão panorâmica de todos os edifícios da cidade', cat: 'Cidade' },
-  { keys: ['1', '–', '6'], desc: 'Voar diretamente para o Lote 1 a 6 da cidade', cat: 'Cidade' },
-  { keys: [MOD_KEY, 'F'], desc: 'Pesquisar configurações (quando em Settings)', cat: 'Configurações' },
-  { keys: ['Esc'], desc: 'Fechar popover, modal ou voltar das Configurações para a Cidade', cat: 'Global' },
-  { keys: ['Scroll'], desc: 'Zoom progressivo no mapa urbano (abre/fecha telhados)', cat: 'Mapa' },
-  { keys: ['Arrastar'], desc: 'Mover câmera livremente entre os quarteirões da cidade', cat: 'Mapa' }
+  { id: 'ajuda', tecla: '/', keys: [MOD_KEY, '/'], alias: '?', desc: 'Abrir ou fechar atalhos', cat: 'Global', alvos: ['btn-ajuda'] },
+  { id: 'panoramica', tecla: 'p', keys: [MOD_KEY, ALT_KEY, 'P'], desc: 'Alternar Panorâmica', cat: 'Cidade', alvos: ['btn-visao-cidade'] },
+  { id: 'agentes', tecla: 'a', keys: [MOD_KEY, ALT_KEY, 'A'], desc: 'Buscar agentes', cat: 'Cidade', alvos: ['busca', 'btn-reabrir-esq'] },
+  { id: 'diretor', tecla: 'm', keys: [MOD_KEY, ALT_KEY, 'M'], desc: 'Focar o pedido ao Diretor Geral', cat: 'Cidade', alvos: ['t', 'btn-reabrir-chat'] },
+  { id: 'projeto', tecla: 'o', keys: [MOD_KEY, ALT_KEY, 'O'], desc: 'Trocar de projeto', cat: 'Cidade', alvos: ['sel-projeto-hud', 'sel-projeto-chat'] },
+  { id: 'enviar', tecla: 'Enter', keys: [MOD_KEY, 'Enter'], desc: 'Enviar pedido ao Diretor Geral', cat: 'Cidade', alvos: ['env', 'onboarding-texto'] },
+  { id: 'paleta', tecla: 'k', keys: [MOD_KEY, 'K'], desc: 'Abrir paleta de comandos', cat: 'Global' },
+  { id: 'config', tecla: 'f', keys: [MOD_KEY, 'F'], desc: 'Buscar nas Configurações', cat: 'Configurações', alvos: ['cfg-busca-input'] },
+  { id: 'fechar', keys: ['Esc'], desc: 'Fechar o modal ou voltar à Cidade', cat: 'Global', alvos: ['ajuda-fechar', 'btn-fechar-config'] }
 ];
+
+function correspondeAtalho(e, atalho) {
+  const semMod = !e.metaKey && !e.ctrlKey && !e.altKey;
+  if (atalho.alias && e.key === atalho.alias && semMod) return true;
+  const mod = EH_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  const usaAlt = atalho.keys.includes(ALT_KEY);
+  // Option muda o caractere digitado em alguns layouts do macOS.
+  const tecla = usaAlt && EH_MAC && e.code.startsWith('Key') ? e.code[3].toLowerCase() : e.key;
+  return mod && !e.shiftKey && e.altKey === usaAlt && tecla.toLowerCase() === atalho.tecla?.toLowerCase();
+}
+
+function emCampoEditavel(e) {
+  return e.composedPath().some(el => el instanceof HTMLElement &&
+    (el.matches('input, textarea, select') || el.isContentEditable));
+}
+
+function rotuloAtalho({ keys, alias }) {
+  return alias ? `${alias} ou ${keys.join('+')}` : keys.join('+');
+}
+
+function configurarAjudaAtalhos() {
+  const lista = $('ajuda-atalhos');
+  for (const atalho of LISTA_ATALHOS) {
+    const rotulo = rotuloAtalho(atalho);
+    const termo = document.createElement('dt');
+    termo.textContent = atalho.desc;
+    const definicao = document.createElement('dd');
+    const teclas = document.createElement('kbd');
+    teclas.textContent = rotulo;
+    definicao.append(teclas);
+    lista.append(termo, definicao);
+    const teclaAcessivel = atalho.keys.map(k => k === MOD_KEY ? (EH_MAC ? 'Meta' : 'Control') : k === ALT_KEY ? 'Alt' : k === 'Esc' ? 'Escape' : k).join('+');
+    for (const id of atalho.alvos || []) {
+      $(id).title = `${atalho.desc} (${rotulo})`;
+      $(id).setAttribute('aria-keyshortcuts', atalho.alias ? `${atalho.alias} ${teclaAcessivel}` : teclaAcessivel);
+    }
+  }
+}
 
 function renderizarAtalhos(filtro = '') {
   const grp = $('cfg-lista-atalhos');
   if (!grp) return;
   const q = filtro.toLowerCase().trim();
-  const lista = LISTA_ATALHOS.filter(a => !q || `${a.desc} ${a.cat} ${a.keys.join(' ')}`.toLowerCase().includes(q));
+  const lista = LISTA_ATALHOS.filter(a => !q || `${a.desc} ${a.cat} ${rotuloAtalho(a)}`.toLowerCase().includes(q));
   grp.innerHTML = '';
   if (!lista.length) {
     grp.innerHTML = '<div class="cfg-row"><div class="cfg-row-info"><div class="cfg-row-desc">Nenhum atalho corresponde ao filtro.</div></div></div>';
@@ -4565,8 +4639,8 @@ function renderizarAtalhos(filtro = '') {
         <div class="cfg-row-title">${esc(a.desc)}</div>
         <div class="cfg-row-desc">${esc(a.cat)}</div>
       </div>
-      <div class="cfg-row-ctrl" style="display:flex;gap:4px">
-        ${a.keys.map(k => `<span class="kbd-badge">${esc(k)}</span>`).join('')}
+      <div class="cfg-row-ctrl">
+        <kbd class="kbd-badge">${esc(rotuloAtalho(a))}</kbd>
       </div>
     `;
     grp.append(r);
@@ -6071,7 +6145,8 @@ window.addEventListener('mouseup', () => { fwDrag = null; fwResize = null; });
 
 // Atalhos de teclado da Janela Flutuante quando aberta (⌘ no macOS / Ctrl no Windows/Linux)
 document.addEventListener('keydown', e => {
-  if (!fwState.aberta) return;
+  if (!fwState.aberta || e.defaultPrevented || e.isComposing || emCampoEditavel(e) ||
+      document.querySelector('dialog[open]') || obterModalLegadoAberto()) return;
   const mod = EH_MAC ? e.metaKey : e.ctrlKey;
   if (!mod || e.shiftKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -6864,11 +6939,6 @@ function alternarExpandirPrompt(forcar = null) {
 $('t')?.addEventListener('input', ajustarAlturaPromptDiretor);
 $('btn-cmd-expandir')?.addEventListener('click', () => alternarExpandirPrompt());
 $('cmd-backdrop')?.addEventListener('click', () => alternarExpandirPrompt(false));
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && $('painel-cmd')?.classList.contains('expandido')) {
-    alternarExpandirPrompt(false);
-  }
-});
 $('ativ-toggle').onclick = () => {
   const p = $('painel-ativ');
   const minimizado = p.classList.toggle('minimizado');
@@ -6933,7 +7003,6 @@ const enviarPedido = async () => {
   $('cmd-titulo-txt').textContent = `${projetoAtivo()?.nome || ''} · Diretor Geral`;
 };
 $('env').onclick = enviarPedido;
-$('t').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) enviarPedido(); };
 
 $('btn-resetar-estado-limpo')?.addEventListener('click', async () => {
   const ok = await pedirConfirmacao(
@@ -7211,44 +7280,88 @@ $('btn-arqs').onclick = () => {
   $('modal-arqs').style.display = 'grid';
 };
 
-$('btn-ajuda').onclick = () => { $('modal-ajuda').style.display = 'grid'; };
+const ajudaAtalhos = $('modal-ajuda');
+function alternarAjudaAtalhos() {
+  if (ajudaAtalhos.open) ajudaAtalhos.close();
+  else ajudaAtalhos.showModal();
+}
+
+$('btn-ajuda').onclick = alternarAjudaAtalhos;
+$('ajuda-fechar').onclick = () => ajudaAtalhos.close();
+$('ajuda-onboarding').onclick = () => {
+  ajudaAtalhos.close();
+  onboarding.abrir();
+};
+configurarAjudaAtalhos();
+
 document.querySelectorAll('[data-close]').forEach(b => {
   b.onclick = () => { $(b.dataset.close).style.display = 'none'; };
 });
 
+function obterModalLegadoAberto() {
+  if ($('modal-confirm').style.display === 'grid') return $('modal-confirm');
+  return [...document.querySelectorAll('.modal-bg')].findLast(m => m.style.display === 'grid');
+}
+
+function focarControleCidade(id) {
+  alternarSuperficie('campus');
+  voltarDaPanoramica();
+  if (id === 'busca') definirSidebarEsqRecolhida(false);
+  if (id === 't') definirChatDirRecolhido(false);
+  const controle = $(id);
+  controle.focus();
+  return controle;
+}
+
 window.addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault();
-    if ($('modal-cmdk')?.style.display === 'grid') $('modal-cmdk').style.display = 'none';
-    else abrirCommandPalette();
-    return;
-  }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && $('aba-config').classList.contains('aberta')) {
-    e.preventDefault();
-    $('cfg-busca-input').focus();
-    $('cfg-busca-input').select();
-    return;
-  }
+  if (e.defaultPrevented || e.isComposing || e.repeat) return;
+  const dialog = document.querySelector('dialog[open]');
+  const modal = obterModalLegadoAberto();
+  const configAberta = $('aba-config').classList.contains('aberta');
   if (e.key === 'Escape') {
-    if ($('modal-cmdk')?.style.display === 'grid') { $('modal-cmdk').style.display = 'none'; return; }
-    if (document.querySelector('.sb-popover.aberto, .topbar-ias-pop.aberto')) { fecharTodosPopovers(); return; }
-    if ($('modal-confirm').style.display === 'grid') { $('confirm-cancel').click(); return; }
-    if ($('modal-rev').style.display === 'grid') { tentarDescartarRevisao(); return; }
-    for (const mid of ['modal-mcp-editor', 'modal-ag-skills', 'modal-skill-editor', 'modal-novo-agente', 'modal-prompt-full', 'modal-lote', 'modal-arqs', 'modal-ajuda']) {
-      if ($(mid).style.display === 'grid') { $(mid).style.display = 'none'; return; }
-    }
-    if ($('aba-config').classList.contains('aberta')) alternarSuperficie('campus');
-  } else if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !$('aba-config').classList.contains('aberta')) {
-    if (e.key === '/') {
+    if (dialog) return; // O navegador fecha o dialog nativo ou envia o evento cancel.
+    if (modal?.id === 'modal-confirm') $('confirm-cancel').click();
+    else if (modal?.id === 'modal-rev') tentarDescartarRevisao();
+    else if (modal) modal.style.display = 'none';
+    else if (document.querySelector('.sb-popover.aberto, .topbar-ias-pop.aberto')) fecharTodosPopovers();
+    else if ($('painel-cmd').classList.contains('expandido')) alternarExpandirPrompt(false);
+    else if (configAberta) alternarSuperficie('campus');
+    else return;
+    e.preventDefault();
+    return;
+  }
+  const atalho = LISTA_ATALHOS.find(a => correspondeAtalho(e, a));
+  if (!atalho) return;
+  if (atalho.id === 'enviar') {
+    if (e.target === $('t') && !dialog && !modal) {
       e.preventDefault();
+      enviarPedido();
+    } else if (e.target === $('onboarding-texto') && dialog?.id === 'modal-onboarding') {
+      e.preventDefault();
+      $('onboarding-avancar').click();
+    }
+    return;
+  }
+  if (emCampoEditavel(e) || modal || (dialog && (dialog !== ajudaAtalhos || atalho.id !== 'ajuda'))) return;
+  if (atalho.id === 'config' && !configAberta) return;
+  e.preventDefault();
+  switch (atalho.id) {
+    case 'ajuda': alternarAjudaAtalhos(); break;
+    case 'paleta': abrirCommandPalette(); break;
+    case 'config':
+      $('cfg-busca-input').focus();
+      $('cfg-busca-input').select();
+      break;
+    case 'panoramica':
       alternarSuperficie('campus');
-      $('t').focus();
-    } else if (e.key.toLowerCase() === 'p') {
       $('btn-visao-cidade').click();
-    } else if (e.key >= '1' && e.key <= '6') {
-      const idx = Number(e.key) - 1;
-      const p = projetos.find(x => x.lote === idx);
-      if (p) focarPredio(p.id, true);
+      break;
+    case 'agentes': focarControleCidade('busca'); break;
+    case 'diretor': focarControleCidade('t'); break;
+    case 'projeto': {
+      const seletor = focarControleCidade('sel-projeto-hud');
+      try { seletor.showPicker?.(); } catch { /* O foco permite trocar o projeto pelas setas. */ }
+      break;
     }
   }
 });
