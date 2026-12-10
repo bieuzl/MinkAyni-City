@@ -133,7 +133,16 @@ test('timeout da CLI mantém o diagnóstico já recebido de stderr', async t => 
 });
 
 test('Codex recebe o prompt em stdin e Codex e Antigravity publicam somente respostas no Chat', async t => {
-  const { ad, cwd, executorCli } = criarFixture(t, AGENT_PROFILES, { codex: { effort: 'high', permissoes: 'agent_own' } });
+  const codexPrefs = {
+    effort: 'high',
+    permissoes: 'agent_own',
+    extraArgs: [
+      '--ask-for-approval', 'on-request', '--sandbox=danger-full-access',
+      '--approve-for-me', '-c', 'approval_policy="on-request"',
+      '-c', 'mcp_servers.exemplo.enabled=true', '--strict-config'
+    ]
+  };
+  const { ad, cwd, executorCli } = criarFixture(t, AGENT_PROFILES, { codex: codexPrefs });
   const spawn = executorCli.spawnSeguro;
   const entradas = [];
   const simulacoes = {
@@ -172,13 +181,27 @@ test('Codex recebe o prompt em stdin e Codex e Antigravity publicam somente resp
   }
   assert.equal(entradas[0].args.at(-1), '-');
   assert.equal(entradas[0].entrada, 'Qual IA é você?');
+  assert.deepEqual(entradas[0].args.slice(0, 4), ['--sandbox', 'read-only', '-c', 'approval_policy="never"']);
   assert.ok(entradas[0].args.includes('model_reasoning_effort="low"'));
-  assert.ok(entradas[0].args.includes('--ephemeral'));
+  assert.ok(entradas[0].args.includes('--strict-config'));
+  assert.ok(!entradas[0].args.some(arg => /on-request|--ask-for-approval|--approve-for-me|danger-full-access|^mcp_servers\./.test(arg)));
+  assert.deepEqual(entradas[0].args.slice(entradas[0].args.indexOf('--ephemeral'), -1), [
+    '--ephemeral', '--ignore-user-config',
+    '--disable', 'plugins', '--disable', 'apps',
+    '--disable', 'shell_tool', '--disable', 'unified_exec',
+    '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0'
+  ]);
   assert.equal(entradas[1].args.at(-1), 'Qual IA é você?');
   assert.equal(entradas[1].entrada, '');
 
-  await ad.cli('Corrija o bug', undefined, { cliId: 'codex', comando: process.execPath }, cwd);
-  assert.ok(entradas[2].args.includes('model_reasoning_effort="high"'));
-  assert.ok(!entradas[2].args.includes('model_reasoning_effort="low"'));
-  assert.ok(!entradas[2].args.includes('--ephemeral'));
+  for (const permissoes of ['herdar', 'ask', 'approve_for_me', 'full_access', 'agent_own']) {
+    codexPrefs.permissoes = permissoes;
+    await ad.cli('Corrija o bug', undefined, { cliId: 'codex', comando: process.execPath }, cwd);
+    const { args } = entradas.at(-1);
+    assert.deepEqual(args.slice(0, 4), ['--sandbox', 'workspace-write', '-c', 'approval_policy="never"'], permissoes);
+    assert.ok(!args.some(arg => /on-request|--ask-for-approval|--approve-for-me|danger-full-access/.test(arg)), permissoes);
+    assert.ok(args.includes('model_reasoning_effort="high"'), permissoes);
+    assert.ok(args.includes('mcp_servers.exemplo.enabled=true'), permissoes);
+    assert.ok(!args.includes('--ephemeral') && !args.includes('--ignore-user-config') && !args.includes('--disable'), permissoes);
+  }
 });

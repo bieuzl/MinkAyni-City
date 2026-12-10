@@ -95,6 +95,39 @@ export class Limite extends Error {
 }
 export class Cancelado extends Error {}
 
+// O Codex mescla tabelas TOML. Ignorar a camada do usuário evita carregar seus MCPs.
+const CODEX_CHAT_FLAGS = [
+  '--ephemeral', '--ignore-user-config',
+  '--disable', 'plugins', '--disable', 'apps',
+  '--disable', 'shell_tool', '--disable', 'unified_exec',
+  '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0'
+];
+
+function filtrarOpcoesCodex(args: readonly string[], conversa: boolean) {
+  const filtrados: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (/^(?:--ask-for-approval|--sandbox|-a|-s)$/.test(arg)) {
+      i++;
+      continue;
+    }
+    if (/^(?:--(?:ask-for-approval|sandbox)=|-[as].)/.test(arg)
+      || ['--approve-for-me', '--dangerously-bypass-approvals-and-sandbox', '--full-auto', '--yolo'].includes(arg)) continue;
+
+    const configSeparada = arg === '-c' || arg === '--config';
+    const config = configSeparada ? args[i + 1] : /^(?:--config=|-c=?)(.+)$/.exec(arg)?.[1];
+    const chave = config?.split('=', 1)[0]?.trim();
+    if (chave === 'approval_policy' || chave === 'sandbox_mode'
+      || (conversa && (chave === 'mcp_servers' || chave?.startsWith('mcp_servers.')))) {
+      if (configSeparada) i++;
+      continue;
+    }
+    filtrados.push(arg);
+    if (configSeparada && config !== undefined) filtrados.push(args[++i]!);
+  }
+  return filtrados;
+}
+
 export function descreverFalhaCli(motivo: string, stderr: string, stdout = '') {
   const diagnostico = sanitizarTexto(stripVTControlCharacters(stderr || stdout)).trim();
   const linhas = diagnostico.split(/\r?\n/).filter(linha => linha.trim());
@@ -214,8 +247,9 @@ export function criarAdaptadoresIa({
     const { bin, profile, pref, ac } = cli;
     const permEfetiva = (pref.permissoes && pref.permissoes !== 'herdar') ? pref.permissoes : (ac.permissoesPadrao || 'ask');
     const codex = profile?.id === 'codex';
+    const codexChat = codex && ef.conversa === true;
     const agy = profile?.id === 'agy';
-    const permFlags = ef.conversa && codex ? ['--sandbox', 'read-only', '-c', 'approval_policy="never"']
+    const permFlags = codexChat ? ['--sandbox', 'read-only', '-c', 'approval_policy="never"']
       : ef.conversa && agy ? ['--mode', 'plan', '--disable-slash-commands']
       : (profile?.permissionFlags?.[permEfetiva] || []);
     const modelVal = String(pref.modelo || (ef.modelo && !ef.modelo.endsWith('-cli') ? ef.modelo : '') || '').trim();
@@ -224,7 +258,9 @@ export function criarAdaptadoresIa({
     const effortFlags = codex
       ? (effortVal ? ['-c', `model_reasoning_effort=${JSON.stringify(effortVal)}`] : [])
       : (profile?.supportsEffort && profile.effortFlag && effortVal) ? [profile.effortFlag, effortVal] : [];
-    const extraArgs = Array.isArray(pref.extraArgs) && pref.extraArgs.length ? pref.extraArgs : [];
+    const argsConfigurados = Array.isArray(pref.extraArgs) ? pref.extraArgs : [];
+    const extraArgs = codex ? filtrarOpcoesCodex(argsConfigurados, codexChat) : argsConfigurados;
+    const chatFlags = codexChat ? CODEX_CHAT_FLAGS : [];
     const promptFlags = Array.isArray(profile?.promptFlag) && profile.promptFlag.length
       ? profile.promptFlag
       : (Array.isArray(ef.args) && ef.args.length ? ef.args : ['-p']);
@@ -232,7 +268,7 @@ export function criarAdaptadoresIa({
     // Evita duplicar subcomando (ex.: kiro-cli "chat" em full_access + promptFlag "chat")
     const managed = [...permFlags, ...modelFlags, ...effortFlags, ...extraArgs];
     const pfLimpo = promptFlags.filter(f => !(f === 'chat' && managed.includes('chat')));
-    const finalArgs = [...managed, ...pfLimpo, ...(ef.conversa && codex ? ['--ephemeral'] : []), codex ? '-' : promptFull];
+    const finalArgs = [...managed, ...pfLimpo, ...chatFlags, codex ? '-' : promptFull];
 
     const permEnv = profile?.permissionEnv?.[permEfetiva] || {};
     const finalEnv = { ...executorCli.montarEnvCli(), ...permEnv, ...(pref.env || {}) };
@@ -245,7 +281,7 @@ export function criarAdaptadoresIa({
       ...(effortFlags.length ? [effortFlags[0], '<esforço>'] : []),
       ...(extraArgs.length || !profile ? ['<opções configuradas>'] : []),
       ...(profile ? pfLimpo : []),
-      ...(ef.conversa && codex ? ['--ephemeral'] : []),
+      ...chatFlags,
       codex ? '- [prompt via stdin]' : '<prompt>'
     ].join(' ');
     return { finalArgs, finalEnv, comando };

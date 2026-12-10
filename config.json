@@ -95,8 +95,8 @@
         "exec",
         "--sandbox",
         "workspace-write",
-        "--ask-for-approval",
-        "never"
+        "-c",
+        "approval_policy=\"never\""
       ],
       "modoPermissao": "workspace-write",
       "descricao": "OpenAI Codex CLI não-interativo"

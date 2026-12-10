@@ -258,8 +258,7 @@ export function criarOrquestradorProjetos({
     }
   }
 
-  const cfgEfetiva = (a: AgenteRuntime, conta?: ContaRuntime) => {
-    const c: Partial<ContaRuntime> = conta || CONTAS[a.conta] || Object.values(CONTAS)[0] || {};
+  const instrucoesProjeto = (a: AgenteRuntime) => {
     const partes = [];
     if (a.promptSistema) partes.push(a.promptSistema.trim());
     const todasSkills = skillsLista();
@@ -282,7 +281,14 @@ export function criarOrquestradorProjetos({
     if (flux().injetarSkillsSetor !== false && diretriz) {
       partes.push(diretriz);
     }
-    const promptSis = partes.join('\n\n');
+    return { promptSistema: partes.join('\n\n'), mcpsAtivos };
+  };
+
+  const cfgEfetiva = (a: AgenteRuntime, conta?: ContaRuntime, conversa = false) => {
+    const c: Partial<ContaRuntime> = conta || CONTAS[a.conta] || Object.values(CONTAS)[0] || {};
+    const instrucoes = conversa
+      ? { promptSistema: 'Responda em poucas frases, no idioma do pedido, sem usar ferramentas.', mcpsAtivos: [] }
+      : instrucoesProjeto(a);
     const adEf = a.adapter || c.adapter || '';
     const urlPadrao = adEf === 'gemini'
       ? 'https://generativelanguage.googleapis.com/v1beta'
@@ -301,8 +307,7 @@ export function criarOrquestradorProjetos({
       args: a.args || c.args || [],
       temperatura: a.temperatura ?? c.temperatura ?? 0.3,
       maxTokens: a.maxTokens ?? c.maxTokens ?? 8192,
-      promptSistema: promptSis,
-      mcpsAtivos
+      ...instrucoes
     };
   };
 
@@ -461,16 +466,14 @@ export function criarOrquestradorProjetos({
       const elegiveis = [...new Set([...(preferida ? [preferida] : []), ...contas])];
       const conta = elegiveis.find(c => c.adapter === 'cli' && contaEstaPronta(c))
         || elegiveis.find(contaEstaPronta) || elegiveis.find(c => c.adapter && c.adapter !== 'demo');
-      const base = cfgEfetiva(agente, conta);
+      const base = cfgEfetiva(agente, conta, true);
       const ef = {
         ...base,
         ...(conta && {
           ...conta, contaId: conta.id, modelo: conta.modelo || '', cliId: conta.cliId || '',
           comando: conta.comando || '', args: conta.args || [], apiKey: conta.apiKey || '',
           chaveEnv: conta.chaveEnv || base.chaveEnv, url: conta.url || base.url
-        }),
-        promptSistema: 'Responda diretamente em poucas frases, no idioma do pedido. Não use ferramentas nem altere o projeto.',
-        mcpsAtivos: []
+        })
       };
       await rodaNoProjeto(rt, agente, texto, 'Respondendo', sig, { exibirResposta: true, conversa: true, ef });
       return;

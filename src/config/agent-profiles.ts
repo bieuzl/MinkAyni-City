@@ -18,6 +18,8 @@ interface PerfilAgente {
   efforts: string[];
 }
 
+const CODEX_EXEC_WORKSPACE = ['--sandbox', 'workspace-write', '-c', 'approval_policy="never"'];
+
 export const AGENT_PROFILES: Record<string, PerfilAgente> = {
   agy: {
     id: 'agy', nome: 'Antigravity', bin: 'agy', aliases: ['agy'],
@@ -48,7 +50,12 @@ export const AGENT_PROFILES: Record<string, PerfilAgente> = {
     installSpec: { cmd: 'npm', args: ['install', '-g', '@openai/codex'] },
     descricao: 'OpenAI Codex CLI',
     promptFlag: ['exec', '--json', '--color', 'never', '--skip-git-repo-check'],
-    permissionFlags: { ask: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], approve_for_me: ['--approve-for-me'], full_access: ['--dangerously-bypass-approvals-and-sandbox'], agent_own: [] },
+    permissionFlags: {
+      ask: CODEX_EXEC_WORKSPACE,
+      approve_for_me: CODEX_EXEC_WORKSPACE,
+      full_access: CODEX_EXEC_WORKSPACE,
+      agent_own: CODEX_EXEC_WORKSPACE
+    },
     supportsModel: true, modelFlag: '--model', models: ['o3', 'o4-mini', 'gpt-4.1', 'gpt-5-codex'],
     supportsEffort: true, effortFlag: '--effort', efforts: ['low', 'medium', 'high', 'max']
   },
