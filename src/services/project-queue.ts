@@ -2,7 +2,8 @@ import { Cancelado } from './ai-adapters.js';
 
 export interface PedidoProjeto {
   texto: string;
-  modo: 'auto' | 'revisar';
+  modo: 'auto' | 'chat' | 'tarefa';
+  revisarPrompt: boolean;
   salaAlvo: string;
   agenteAlvo: string;
 }

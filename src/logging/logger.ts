@@ -19,7 +19,7 @@ const VALOR_NOMEADO = new RegExp(
 const CREDENCIAL_DE_AUTORIZACAO = /\b(?:Bearer|Basic)[ \t]+[-\w.~+/=]+/gi;
 const CHAVE_CONHECIDA = /(?<![\w-])(?:sk-[\w-]+|AIza[\w-]+|ayllu-token\.[\w.-]+)/g;
 
-function sanitizarTexto(texto: string) {
+export function sanitizarTexto(texto: string) {
   return texto
     .replace(VALOR_NOMEADO, (_todo, prefixo: string) => prefixo + REDIGIDO)
     .replace(CREDENCIAL_DE_AUTORIZACAO, REDIGIDO)

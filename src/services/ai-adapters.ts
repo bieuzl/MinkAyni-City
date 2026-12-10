@@ -1,5 +1,10 @@
+import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { sanitizarTexto } from '../logging/logger.js';
 import { validarCwdProjetoSeguro } from '../security/pathGuard.js';
 import type { criarExecutorCli } from './cli-runner.js';
+
+export type EventoCli = { tipo: 'comando' | 'stdout' | 'stderr' | 'resposta'; texto: string };
 
 interface ConfiguracaoAdaptador {
   apiKey?: string;
@@ -13,6 +18,8 @@ interface ConfiguracaoAdaptador {
   comando?: string;
   args?: readonly string[];
   mcpsAtivos?: readonly object[];
+  conversa?: boolean;
+  observar?: (evento: EventoCli) => void;
 }
 
 type Adaptador = (
@@ -82,11 +89,19 @@ interface RespostaOllama {
 }
 
 export class Limite extends Error {
-  constructor(readonly retryAfterMin: number | null = null) {
-    super('rate-limit');
+  constructor(readonly retryAfterMin: number | null = null, detalhe = 'Limite de uso ou cota atingida.', readonly codigo?: number) {
+    super(detalhe);
   }
 }
 export class Cancelado extends Error {}
+
+export function descreverFalhaCli(motivo: string, stderr: string, stdout = '') {
+  const diagnostico = sanitizarTexto(stripVTControlCharacters(stderr || stdout)).trim();
+  const linhas = diagnostico.split(/\r?\n/).filter(linha => linha.trim());
+  const erro = linhas.findIndex(linha => /\b(?:error|fatal|failed|quota|unauthorized)\b/i.test(linha));
+  const trecho = erro >= 0 ? linhas[erro] : linhas.slice(-3).join('\n');
+  return trecho ? `${motivo}\n${stderr.trim() ? 'stderr' : 'stdout'}\n${trecho.slice(0, 900)}` : motivo;
+}
 
 function extrairCooldownMinDeErro(texto: string) {
   const s = String(texto || '');
@@ -181,24 +196,34 @@ export function criarAdaptadoresIa({
   motoresBloqueados,
   dataDir,
   verificarComandoDestrutivo
-}: DependenciasAdaptadores): Record<string, Adaptador | undefined> {
-  function montarComandoFinalCli(ef: ConfiguracaoAdaptador, promptFull: string) {
+}: DependenciasAdaptadores) {
+  function resolverCli(ef: ConfiguracaoAdaptador) {
     const ac = obterConfigAgentes();
     const cmdBase = String(ef.comando || '').trim();
+    const nomeBin = path.basename(cmdBase).replace(/\.(?:exe|cmd|bat)$/i, '');
     const profile = perfis[ef.cliId || '']
-      || Object.values(perfis).find(p => p.bin === cmdBase || (p.aliases || []).includes(cmdBase))
-      || null;
+      || Object.values(perfis).find(p => p.bin === nomeBin || (p.aliases || []).includes(nomeBin));
     const pref = profile ? (ac.preferencias?.[profile.id] || {}) : {};
     const cmdExec = String(pref.comando || cmdBase || profile?.bin || '').trim();
-    const found = executorCli.procurarBinarioComAliases(cmdExec, profile?.aliases || []);
-    const bin = found.caminho || cmdExec;
+    const bloqueado = motoresBloqueados.has(cmdExec);
+    const bin = bloqueado ? '' : executorCli.procurarBinarioComAliases(cmdExec, profile?.aliases || []).caminho;
+    return { bin, cmdExec, bloqueado, profile, pref, ac };
+  }
 
+  function montarComandoFinalCli(ef: ConfiguracaoAdaptador, promptFull: string, cli: ReturnType<typeof resolverCli>) {
+    const { bin, profile, pref, ac } = cli;
     const permEfetiva = (pref.permissoes && pref.permissoes !== 'herdar') ? pref.permissoes : (ac.permissoesPadrao || 'ask');
-    const permFlags = (profile?.permissionFlags?.[permEfetiva] || []);
+    const codex = profile?.id === 'codex';
+    const agy = profile?.id === 'agy';
+    const permFlags = ef.conversa && codex ? ['--sandbox', 'read-only', '-c', 'approval_policy="never"']
+      : ef.conversa && agy ? ['--mode', 'plan', '--disable-slash-commands']
+      : (profile?.permissionFlags?.[permEfetiva] || []);
     const modelVal = String(pref.modelo || (ef.modelo && !ef.modelo.endsWith('-cli') ? ef.modelo : '') || '').trim();
     const modelFlags = (profile?.supportsModel && profile.modelFlag && modelVal) ? [profile.modelFlag, modelVal] : [];
-    const effortVal = String(pref.effort || '').trim();
-    const effortFlags = (profile?.supportsEffort && profile.effortFlag && effortVal) ? [profile.effortFlag, effortVal] : [];
+    const effortVal = ef.conversa && (codex || agy) ? 'low' : String(pref.effort || '').trim();
+    const effortFlags = codex
+      ? (effortVal ? ['-c', `model_reasoning_effort=${JSON.stringify(effortVal)}`] : [])
+      : (profile?.supportsEffort && profile.effortFlag && effortVal) ? [profile.effortFlag, effortVal] : [];
     const extraArgs = Array.isArray(pref.extraArgs) && pref.extraArgs.length ? pref.extraArgs : [];
     const promptFlags = Array.isArray(profile?.promptFlag) && profile.promptFlag.length
       ? profile.promptFlag
@@ -207,50 +232,120 @@ export function criarAdaptadoresIa({
     // Evita duplicar subcomando (ex.: kiro-cli "chat" em full_access + promptFlag "chat")
     const managed = [...permFlags, ...modelFlags, ...effortFlags, ...extraArgs];
     const pfLimpo = promptFlags.filter(f => !(f === 'chat' && managed.includes('chat')));
-    const finalArgs = [...managed, ...pfLimpo, promptFull];
+    const finalArgs = [...managed, ...pfLimpo, ...(ef.conversa && codex ? ['--ephemeral'] : []), codex ? '-' : promptFull];
 
     const permEnv = profile?.permissionEnv?.[permEfetiva] || {};
     const finalEnv = { ...executorCli.montarEnvCli(), ...permEnv, ...(pref.env || {}) };
     if (ef.mcpsAtivos?.length) finalEnv.AYLLU_MCPS_JSON = JSON.stringify(ef.mcpsAtivos);
 
-    return { bin, cmdExec, finalArgs, finalEnv };
+    const comando = [
+      path.basename(bin),
+      ...permFlags,
+      ...(modelFlags.length ? [modelFlags[0], '<modelo>'] : []),
+      ...(effortFlags.length ? [effortFlags[0], '<esforço>'] : []),
+      ...(extraArgs.length || !profile ? ['<opções configuradas>'] : []),
+      ...(profile ? pfLimpo : []),
+      ...(ef.conversa && codex ? ['--ephemeral'] : []),
+      codex ? '- [prompt via stdin]' : '<prompt>'
+    ].join(' ');
+    return { finalArgs, finalEnv, comando };
   }
 
   const cli: Adaptador = (p, sig, ef, cwdAlvo) => {
     return new Promise((ok, no) => {
       if (sig?.aborted) return no(sig.reason ?? new Cancelado());
       const promptFull = ef.promptSistema ? `${ef.promptSistema}\n\n${p}` : p;
-      const { bin, cmdExec, finalArgs, finalEnv } = montarComandoFinalCli(ef, promptFull);
-      if (motoresBloqueados.has(cmdExec)) {
+      const resolvida = resolverCli(ef);
+      const { bin, cmdExec, bloqueado, profile } = resolvida;
+      if (bloqueado) {
         return no(new Error(`"${cmdExec}" é ferramenta de sistema e não pode ser usada como motor de IA`));
       }
+      if (!bin) return no(new Error(`Binário "${cmdExec || 'CLI'}" não encontrado no PATH configurado (ENOENT).`));
       const cwdCheck = validarCwdProjetoSeguro(cwdAlvo, dataDir);
       if (!cwdCheck.ok || !cwdCheck.cwd) {
         return no(new Error(cwdCheck.erro || 'Diretorio de trabalho do projeto invalido ou nao autorizado.'));
       }
+      const { finalArgs, finalEnv, comando } = montarComandoFinalCli(ef, promptFull, resolvida);
       const bloq = verificarComandoDestrutivo(`${cmdExec} ${finalArgs.slice(0, -1).join(' ')}`);
       if (bloq) return no(new Error(`Comando bloqueado pela política de Segurança (${bloq})`));
-      const c = executorCli.spawnSeguro(bin, finalArgs, { cwd: cwdCheck.cwd, env: finalEnv });
-      let o = '', e = '';
+      ef.observar?.({ tipo: 'comando', texto: comando });
+      const c = executorCli.spawnSeguro(bin, finalArgs, {
+        cwd: cwdCheck.cwd, env: finalEnv, entrada: profile?.id === 'codex' ? promptFull : ''
+      });
+      const estruturado = profile?.id === 'codex' || profile?.id === 'agy';
+      const limiteResposta = 512 * 1024;
+      let resposta = '', respostaFinal = '', stderr = '', stdout = '', pendente = '', erroProtocolo = '';
+      let erroSpawn: Error | undefined;
+      const acrescentarResposta = (texto: string) => {
+        const parte = texto.slice(0, limiteResposta - resposta.length);
+        resposta += parte;
+        if (parte) ef.observar?.({ tipo: 'resposta', texto: sanitizarTexto(stripVTControlCharacters(parte)) });
+      };
+      const lerEvento = (linha: string) => {
+        try {
+          const evento = JSON.parse(linha);
+          if (evento.type === 'item.completed' && evento.item?.type === 'agent_message' && typeof evento.item.text === 'string') {
+            respostaFinal = evento.item.text.slice(0, limiteResposta);
+            acrescentarResposta((resposta ? '\n\n' : '') + evento.item.text);
+          } else if (evento.event === 'step_update' && evento.step_update?.step_type === 'agent_response' && typeof evento.step_update.text_delta === 'string') {
+            acrescentarResposta(evento.step_update.text_delta);
+          } else if (evento.event === 'result') {
+            if (evento.result?.status === 'ERROR') erroProtocolo = String(evento.result.error || 'Falha reportada pelo Antigravity.');
+            else if (typeof evento.result?.response === 'string') {
+              respostaFinal = evento.result.response.slice(0, limiteResposta);
+              if (!resposta) acrescentarResposta(respostaFinal);
+            }
+          } else if (evento.type === 'turn.failed' || evento.type === 'error') {
+            erroProtocolo = String(evento.error?.message || evento.message || 'Falha reportada pelo Codex.');
+          } else if (evento.type === 'turn.completed') {
+            erroProtocolo = ''; // O Codex pode reportar erros transitórios durante reconexões.
+          }
+        } catch { /* Diagnósticos fora do protocolo continuam visíveis no terminal. */ }
+      };
       let encerramento: Promise<void> | undefined;
       const matar = () => { encerramento = executorCli.pararProcesso(c); };
       sig?.addEventListener('abort', matar, { once: true });
-      c.stdout.on('data', d => o += d);
-      c.stderr.on('data', d => e += d);
-      c.on('error', err => { sig?.removeEventListener('abort', matar); no(err); });
+      c.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        ef.observar?.({ tipo: 'stdout', texto: sanitizarTexto(stripVTControlCharacters(chunk)) });
+        stdout = (stdout + chunk).slice(-4000);
+        if (!estruturado) { acrescentarResposta(chunk); return; }
+        const linhas = (pendente + chunk).split('\n');
+        pendente = (linhas.pop() || '').slice(-limiteResposta);
+        for (const linha of linhas) if (linha.trim()) lerEvento(linha);
+      });
+      c.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-8000);
+        ef.observar?.({ tipo: 'stderr', texto: sanitizarTexto(stripVTControlCharacters(chunk)) });
+      });
+      c.once('error', err => { erroSpawn = err; });
       c.on('close', async (code, signal) => {
         sig?.removeEventListener('abort', matar);
+        if (pendente.trim()) lerEvento(pendente);
         if (sig?.aborted) {
           await encerramento;
-          return no(sig.reason ?? new Cancelado());
+          const motivo = sig.reason ?? new Cancelado();
+          if (motivo instanceof Cancelado || motivo instanceof Limite || !stderr.trim()) return no(motivo);
+          return no(new Error(descreverFalhaCli(String(motivo.message || motivo), stderr)));
         }
-        if (signal) return no(new Cancelado());
-        if (/quota|rate.?limit|limit reached|429/i.test(e + o.slice(-500))) return no(new Limite(extrairCooldownMinDeErro(e + o.slice(-500))));
-        if (code !== 0) return no(new Error((e || o || `CLI encerrou com código ${code}`).trim().slice(-300)));
-        ok({ texto: o, tokens: Math.ceil((promptFull.length + o.length) / 4) });
+        const codigo = code ?? undefined;
+        if (erroSpawn || code !== 0 || signal || erroProtocolo) {
+          const causa = erroSpawn?.message || (signal ? `CLI encerrada por ${signal}.` : code ? `CLI encerrou com código ${code}.` : '');
+          const mensagemProtocolo = sanitizarTexto(erroProtocolo).trim();
+          const detalhe = [causa, mensagemProtocolo && !stderr.includes(mensagemProtocolo) ? mensagemProtocolo : ''].filter(Boolean).join(' ');
+          const diagnostico = stderr + '\n' + (erroProtocolo || stdout);
+          const falha = descreverFalhaCli(detalhe, stderr, estruturado && erroProtocolo ? '' : stdout);
+          if (/\b429\b|(?:exceeded|exhausted|insufficient) quota|quota|rate.?limit|limit reached/i.test(diagnostico)) {
+            return no(new Limite(extrairCooldownMinDeErro(diagnostico), falha, codigo));
+          }
+          return no(Object.assign(new Error(falha), { codigo }));
+        }
+        const texto = stripVTControlCharacters(respostaFinal || resposta);
+        if (!texto.trim()) return no(new Error(descreverFalhaCli('A CLI terminou sem enviar uma resposta.', stderr, stdout)));
+        ok({ texto, tokens: Math.ceil((promptFull.length + resposta.length) / 4) });
       });
     });
   };
 
-  return { ...adaptadoresHttp, cli };
+  const adaptadores: Record<string, Adaptador | undefined> = { ...adaptadoresHttp, cli };
+  return Object.assign(adaptadores, { resolverCli });
 }

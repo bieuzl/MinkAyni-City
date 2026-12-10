@@ -73,7 +73,7 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
 
   const orquestrador = criarOrquestradorProjetos({
     PROJETOS, CONTAS, obterConfig, orq, flux, seg, estatisticas, skillsLista, mcpsLista,
-    DIRETRIZES_SETOR, ad, git, sh, analisarComando, aprovacoesCmd, dataDir,
+    DIRETRIZES_SETOR, ad, contaEstaPronta: conexoesIa.contaEstaPronta, git, sh, analisarComando, aprovacoesCmd, dataDir,
     blockedRoots: raizesBloqueadasProjeto, persistirConfigDisco, db, send, snap
   });
   const cicloTimer = setInterval(() => orquestrador.ciclarProjetos(amb().limpezaAutoMin), 1000);

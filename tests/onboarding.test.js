@@ -122,3 +122,17 @@ test('pular onboarding persiste no SQLite sem projetos e sobrevive a uma gravaç
     reaberto.fechar();
   }
 });
+
+test('revisão de prompt começa desmarcada e persiste ao ser marcada no Chat', async t => {
+  const { cliente, abrirBanco } = criarFixture(t);
+  const app = cliente();
+  assert.equal(app.snapshot().configCompleta.orquestracao.revisaoPadrao, false);
+  const alterado = await app.enviar({ t: 'definirRevisaoPadrao', valor: true }, 'snap');
+  assert.equal(alterado.configCompleta.orquestracao.revisaoPadrao, true);
+  const reaberto = abrirBanco();
+  try {
+    assert.equal(reaberto.carregarConfigCompleta().orquestracao.revisaoPadrao, true);
+  } finally {
+    reaberto.fechar();
+  }
+});

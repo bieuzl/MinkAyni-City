@@ -5,8 +5,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { criarAdaptadoresIa, Limite } from '../build-ts/src/services/ai-adapters.js';
 import { criarExecutorCli } from '../build-ts/src/services/cli-runner.js';
+import { AGENT_PROFILES } from '../build-ts/src/config/agent-profiles.js';
 
-function criarFixture(t) {
+function criarFixture(t, perfis = {}, preferencias = {}) {
   const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-ai-services-'));
   t.after(() => fs.rmSync(raiz, { recursive: true, force: true }));
   const dataDir = path.join(raiz, 'dados');
@@ -17,8 +18,8 @@ function criarFixture(t) {
   const comandosVerificados = [];
   const ad = criarAdaptadoresIa({
     executorCli,
-    perfis: {},
-    obterConfigAgentes: () => ({}),
+    perfis,
+    obterConfigAgentes: () => ({ preferencias }),
     motoresBloqueados: new Set(['git']),
     dataDir,
     verificarComandoDestrutivo: comando => {
@@ -116,4 +117,68 @@ test('adaptador CLI encerra o filho por AbortController e mantém o motivo origi
 
   await assert.rejects(ad.cli('Pergunta', ctrl.signal, config, cwd), err => err === timeout);
   assert.equal(executorCli.contarFilhos(), 0);
+});
+
+test('timeout da CLI mantém o diagnóstico já recebido de stderr', async t => {
+  const { ad, cwd } = criarFixture(t);
+  const ctrl = new AbortController();
+  const comando = process.execPath;
+  await assert.rejects(ad.cli('Pergunta', ctrl.signal, {
+    comando,
+    args: ['-e', 'process.stderr.write("Aguardando conexão"); setInterval(() => {}, 1000)', '--'],
+    observar(evento) {
+      if (evento.tipo === 'stderr') ctrl.abort(new Error('Tempo limite excedido'));
+    }
+  }, cwd), /Tempo limite excedido\nstderr\nAguardando conexão/);
+});
+
+test('Codex recebe o prompt em stdin e Codex e Antigravity publicam somente respostas no Chat', async t => {
+  const { ad, cwd, executorCli } = criarFixture(t, AGENT_PROFILES, { codex: { effort: 'high', permissoes: 'agent_own' } });
+  const spawn = executorCli.spawnSeguro;
+  const entradas = [];
+  const simulacoes = {
+    codex: [
+      { type: 'item.completed', item: { type: 'reasoning', text: 'raciocínio' } },
+      { type: 'item.completed', item: { type: 'agent_message', text: 'Olá, Codex!' } }
+    ],
+    agy: [
+      { event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'Olá, ' } },
+      { event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'Antigravity!' } },
+      { event: 'result', result: { status: 'SUCCESS', response: 'Olá, Antigravity!' } }
+    ]
+  };
+  t.mock.method(executorCli, 'spawnSeguro', (bin, args, opts) => {
+    const codex = args.includes('exec');
+    const linhas = simulacoes[codex ? 'codex' : 'agy'].map(evento => JSON.stringify(evento)).join('\n');
+    const script = [
+      'let entrada = ""; process.stdin.setEncoding("utf8").on("data", parte => entrada += parte);',
+      'process.stdin.on("end", () => {',
+      'process.stderr.write(entrada);',
+      'const json = process.argv[1]; process.stdout.write(json.slice(0, 13));',
+      'setTimeout(() => process.stdout.write(json.slice(13)), 30); });'
+    ].join(' ');
+    entradas.push({ args, entrada: opts.entrada });
+    return spawn(bin, ['-e', script, '--', linhas], opts);
+  });
+  for (const [cliId, esperado] of [['codex', 'Olá, Codex!'], ['agy', 'Olá, Antigravity!']]) {
+    const eventos = [];
+    const resultado = await ad.cli('Qual IA é você?', undefined, {
+      cliId, comando: process.execPath, conversa: true, observar: evento => eventos.push(evento)
+    }, cwd);
+    assert.equal(resultado.texto, esperado);
+    assert.equal(eventos.filter(e => e.tipo === 'resposta').map(e => e.texto).join(''), esperado);
+    assert.ok(eventos.filter(e => e.tipo === 'stdout').length >= 2);
+    assert.equal(eventos.some(e => e.tipo === 'comando' && e.texto.includes('Qual IA')), false);
+  }
+  assert.equal(entradas[0].args.at(-1), '-');
+  assert.equal(entradas[0].entrada, 'Qual IA é você?');
+  assert.ok(entradas[0].args.includes('model_reasoning_effort="low"'));
+  assert.ok(entradas[0].args.includes('--ephemeral'));
+  assert.equal(entradas[1].args.at(-1), 'Qual IA é você?');
+  assert.equal(entradas[1].entrada, '');
+
+  await ad.cli('Corrija o bug', undefined, { cliId: 'codex', comando: process.execPath }, cwd);
+  assert.ok(entradas[2].args.includes('model_reasoning_effort="high"'));
+  assert.ok(!entradas[2].args.includes('model_reasoning_effort="low"'));
+  assert.ok(!entradas[2].args.includes('--ephemeral'));
 });

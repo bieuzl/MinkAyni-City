@@ -64,6 +64,7 @@ interface Sala {
 }
 
 export interface LogProjeto {
+  execucaoId?: string;
   projetoId: string;
   projetoNome: string;
   h: string;

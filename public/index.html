@@ -145,7 +145,7 @@
   </button>
 
   <!-- Painel Lateral Direito Dedicado: Chat / Diretor Geral -->
-  <aside id="painel-cmd" class="chat-panel-dir" aria-label="Chat do Diretor Geral">
+  <aside id="painel-cmd" class="chat-panel-dir" aria-label="Diretor Geral">
     <div class="chat-panel-head">
       <div class="chat-head-left">
         <b id="cmd-titulo"><span data-ico="crown" data-sz="13"></span> <span id="cmd-titulo-txt">Diretor Geral</span></b>
@@ -164,25 +164,55 @@
       </div>
     </div>
 
-    <div class="chat-feed" id="chat-feed" aria-live="polite"></div>
-
-    <div class="chat-composer">
-      <div class="chat-composer-meta">
-        <select id="sala-alvo" aria-label="Setor preferencial">
-          <option value="auto">Roteamento automático</option>
-        </select>
-        <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
+    <div class="chat-view-bar">
+      <div class="chat-view-toggle" role="group" aria-label="Visualização do painel">
+        <button type="button" id="chat-modo-chat" aria-pressed="true" aria-controls="chat-conversa">Chat</button>
+        <button type="button" id="chat-modo-terminal" aria-pressed="false" aria-controls="chat-terminal">Terminal</button>
       </div>
-      <textarea id="t" rows="2" aria-label="Tarefa para o Diretor Geral" placeholder="Descreva a tarefa para o Diretor Geral"></textarea>
-      <div class="cmd-acoes">
-        <label class="chk-mono-wrap"><input type="checkbox" class="chk-mono" id="rev" checked><span>Revisar prompt antes de codar</span></label>
-        <div class="cmd-acoes-btns">
-          <button class="btn-stop" id="par" type="button" style="display:none"><span data-ico="stop" data-sz="12"></span> Parar</button>
-          <button class="btn-primario-white" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
-        </div>
-      </div>
-      <div id="cmd-aviso-pronto" class="cmd-aviso-pronto"></div>
+      <button class="ghost-btn" id="chat-terminal-ativo" type="button" aria-label="Abrir terminal do agente ativo" title="Abrir terminal do agente ativo" hidden>
+        <span data-ico="terminal" data-sz="14" aria-hidden="true"></span>
+      </button>
     </div>
+    <div class="chat-live" id="chat-live" hidden>
+      <span id="chat-live-motor" role="status"></span>
+      <span id="chat-live-seg" class="mono" aria-hidden="true"></span>
+    </div>
+
+    <section class="chat-conversa" id="chat-conversa" aria-label="Conversa">
+      <div class="chat-feed" id="chat-feed" role="log" aria-relevant="additions" aria-label="Mensagens da conversa" tabindex="0"></div>
+      <div class="chat-composer">
+        <div class="chat-composer-meta">
+          <select id="modo-pedido" aria-label="Modo de envio" title="Modo de envio">
+            <option value="auto" selected>Auto</option>
+            <option value="chat">Chat</option>
+            <option value="tarefa">Tarefa</option>
+          </select>
+          <select id="sala-alvo" aria-label="Setor preferencial">
+            <option value="auto">Roteamento automático</option>
+          </select>
+          <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
+        </div>
+        <textarea id="t" rows="2" aria-label="Mensagem para o Diretor Geral" placeholder="Faça uma pergunta ou descreva uma tarefa" title="Enter envia · Shift+Enter insere uma quebra de linha"></textarea>
+        <div class="cmd-acoes">
+          <label class="chk-mono-wrap" id="chat-revisao"><input type="checkbox" class="chk-mono" id="rev"><span>Revisar prompt antes de codar</span></label>
+          <div class="cmd-acoes-btns">
+            <button class="btn-stop" id="par" type="button" style="display:none"><span data-ico="stop" data-sz="12"></span> Parar</button>
+            <button class="btn-primario-white" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
+          </div>
+        </div>
+        <div id="cmd-aviso-pronto" class="cmd-aviso-pronto"></div>
+      </div>
+    </section>
+
+    <section class="chat-terminal" id="chat-terminal" aria-label="Terminal dos agentes" hidden>
+      <div class="chat-terminal-bar">
+        <span id="chat-terminal-status" class="mono" role="status">Aguardando execução</span>
+        <button class="ghost-btn" id="chat-terminal-copiar" type="button" disabled>Copiar</button>
+        <button class="ghost-btn" id="chat-terminal-limpar" type="button" disabled>Limpar</button>
+      </div>
+      <pre id="chat-terminal-saida" class="chat-terminal-saida" aria-label="Saída do terminal" tabindex="0"></pre>
+      <div id="chat-terminal-feedback" class="chat-terminal-feedback" role="status"></div>
+    </section>
   </aside>
 
   <div id="dock-inf">

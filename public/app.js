@@ -39,6 +39,9 @@ let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
 let chkSelecionadoIdx = 0, projetoDetalheId = '', popUsoModo = 'detalhado', popRecTab = 'recursos';
 let ws = null, revId = 0, revisaoPendente = null, promptOriginalRevisao = '';
 let selecionadoId = null, agenteAlvoDireto = '';
+const execucoesChat = new Map();
+let modoChat = 'chat', projetoFeedChat = '', saidaChatAgendada = false;
+let projetoTerminalChat = '', ultimaEntradaTerminal;
 let filtroAtivo = '', termoBusca = '', somAtivo = false, audioCtx = null;
 let loteHoverIdx = -1, loteConstrucaoIdx = 0, porteEscolhido = 'agencia';
 
@@ -506,6 +509,11 @@ async function conecta() {
   };
   ws.onclose = () => {
     onboarding.desconectar();
+    for (const estado of execucoesChat.values()) {
+      if (estado.execucao?.estado === 'running') estado.execucao.estado = 'desconectado';
+    }
+    atualizarIndicadorChat();
+    agendarSaidaChat();
     $('st-dot')?.classList.add('off');
     if ($('ayllu-brand')) $('ayllu-brand').title = 'Servidor desconectado · reconectando…';
     $('modal-rev').style.display = 'none';
@@ -535,6 +543,10 @@ async function conecta() {
         rascunho.contas = Object.values(contas).map(({ tokensUsados, chaveDefinida, ...c }) => structuredClone(c));
       }
       configServidor = m.configCompleta || configServidor;
+      $('rev').checked = Boolean(configServidor.orquestracao?.revisaoPadrao);
+      for (const id of execucoesChat.keys()) {
+        if (!projetos.some(projeto => projeto.id === id)) execucoesChat.delete(id);
+      }
       clisDetectadas = m.clisDetectadas || [];
       if (m.agentProfiles) agentProfiles = m.agentProfiles;
       integracoesStatus = m.integracoesStatus || {};
@@ -547,9 +559,6 @@ async function conecta() {
       if (primeiraVez) {
         if (areaMapa.w < telaMapa.width / 2 && !$('painel-cmd').classList.contains('expandido')) {
           definirChatDirRecolhido(true);
-        }
-        if (configServidor.orquestracao?.revisaoPadrao !== undefined) {
-          $('rev').checked = Boolean(configServidor.orquestracao.revisaoPadrao);
         }
         if (projetoAtivoId) focarPredio(projetoAtivoId, false);
         else reenquadrarMapa();
@@ -596,7 +605,12 @@ async function conecta() {
         p.logs.push(m);
         if (p.logs.length > 120) p.logs.shift();
       }
-      if (!m.projetoId || m.projetoId === projetoAtivoId) adicionarLinhaLog(m, true);
+      if (!m.projetoId || m.projetoId === projetoAtivoId) {
+        adicionarLinhaLog(m, true);
+        const execucao = execucoesChat.get(projetoAtivoId)?.execucao;
+        if (execucao && m.execucaoId === execucao.execucaoId) execucao.resposta = '';
+        renderizarFeedChatDiretor();
+      }
       if (m.tipo === 'ok') {
         if (configServidor.notificacoes?.tarefaConcluida !== false) dispararNotificacao(`Entrega concluída · ${p?.nome || 'Ayllu'}`, m.msg || 'Tarefa finalizada.');
         else beep(660, 0.08, 'triangle');
@@ -604,6 +618,8 @@ async function conecta() {
         if (configServidor.notificacoes?.passagemBastao) dispararNotificacao(`Passagem de Bastão · ${p?.nome || 'Ayllu'}`, m.msg);
         else { beep(440, 0.07, 'square'); setTimeout(() => beep(660, 0.11, 'triangle'), 85); }
       }
+    } else if (m.t === 'execucaoIa') {
+      receberExecucaoChat(m);
     } else if (m.t === 'passagem') {
       const a = ag[m.de], b = ag[m.para];
       if (a && b) {
@@ -691,7 +707,6 @@ async function conecta() {
       }
       if (m.ok) {
         atualizarIndicadorSave('Salvo', 'salvo');
-        $('rev').checked = Boolean(rascunho?.orquestracao?.revisaoPadrao);
       } else atualizarIndicadorSave('Erro: ' + m.erro, 'erro');
     } else if (m.t === 'contasIaAtualizadas') {
       if (!m.ok) {
@@ -809,43 +824,232 @@ function voltarDaPanoramica() {
   }
 }
 
+function escreverTextoChat(destino, texto) {
+  const partes = texto.split(/^```[^\r\n]*\r?\n|^\s*```[ \t]*(?:\r?\n|$)/m);
+  const blocos = partes.map((parte, indice) => {
+    if (indice % 2 === 0) return document.createTextNode(parte);
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    code.textContent = parte.replace(/\r?\n$/, '');
+    pre.append(code);
+    return pre;
+  });
+  destino.replaceChildren(...blocos);
+}
+
+function criarItemChat({ tipo, nome, h, ts, msg }) {
+  const item = document.createElement('div');
+  const hora = document.createElement('time');
+  hora.className = 'mono';
+  hora.textContent = h || new Date(ts).toLocaleTimeString('pt-BR');
+  if (ts) hora.dateTime = new Date(ts).toISOString();
+  const voce = tipo === 'chat-pedido';
+  const erro = tipo === 'chat-erro';
+  if (voce || erro || tipo === 'chat-resposta') {
+    item.className = 'chat-msg' + (voce ? ' voce' : erro ? ' erro' : '');
+    const meta = document.createElement('div');
+    meta.className = 'chat-msg-meta';
+    const autor = document.createElement('strong');
+    autor.textContent = voce ? 'Você' : 'Diretor Geral';
+    meta.append(autor);
+    if (!voce && nome && nome !== 'Diretor Geral') {
+      const badge = document.createElement('span');
+      badge.className = 'chat-motor';
+      badge.textContent = nome;
+      meta.append(badge);
+    }
+    meta.append(hora);
+    const corpo = document.createElement('div');
+    corpo.className = 'chat-msg-texto';
+    escreverTextoChat(corpo, String(msg || ''));
+    item.append(meta, corpo);
+  } else {
+    item.className = 'chat-timeline';
+    const linha = document.createElement('span');
+    const status = tipo === 'ok' && msg?.startsWith('Entregue ao Diretor (') ? 'Entregue ao Diretor' : msg || '';
+    linha.textContent = nome && nome !== 'Sistema' && !status.startsWith(nome) ? `${nome} · ${status}` : status;
+    item.append(hora, linha);
+  }
+  return item;
+}
+
+function atualizarRespostaChat() {
+  const feed = $('chat-feed');
+  const execucao = execucoesChat.get(projetoAtivoId)?.execucao;
+  let resposta = $('chat-resposta-ativa');
+  if (!execucao?.resposta) { resposta?.remove(); return; }
+  const rolar = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 50;
+  if (!resposta) {
+    resposta = criarItemChat({ tipo: 'chat-resposta', nome: execucao.motor, ts: execucao.inicio });
+    resposta.id = 'chat-resposta-ativa';
+    feed.append(resposta);
+  }
+  escreverTextoChat(resposta.querySelector('.chat-msg-texto'), execucao.resposta);
+  if (rolar) feed.scrollTop = feed.scrollHeight;
+}
+
 function renderizarFeedChatDiretor() {
   const feed = $('chat-feed');
-  if (!feed) return;
   const p = projetoAtivo();
-  if (!p) {
-    feed.innerHTML = `
-      <div class="chat-empty">
-        <b>Pronto para coordenar sua equipe</b>
-        <span>Clique em um lote livre no mapa para fundar um projeto local e enviar pedidos ao Diretor Geral.</span>
-      </div>
-    `;
-    return;
+  const rolar = projetoFeedChat !== projetoAtivoId || feed.scrollHeight - feed.clientHeight - feed.scrollTop < 50;
+  const scroll = feed.scrollTop;
+  projetoFeedChat = projetoAtivoId;
+  const itens = (p?.logs || []).slice(-60);
+  if (itens.length) {
+    feed.replaceChildren(...itens.map(log => log.id === 'voce' && log.msg?.startsWith('Pedido recebido: ')
+      ? criarItemChat({ ...log, tipo: 'chat-pedido', msg: log.msg.slice('Pedido recebido: '.length) })
+      : criarItemChat(log)));
+  } else {
+    const vazio = document.createElement('div');
+    vazio.className = 'chat-empty';
+    vazio.textContent = p ? 'Faça uma pergunta ou envie uma tarefa ao Diretor Geral.' : 'Funde um projeto local para iniciar a conversa.';
+    feed.replaceChildren(vazio);
   }
-  const itens = (p.logs || []).slice(-40);
-  if (!itens.length) {
-    feed.innerHTML = `
-      <div class="chat-empty">
-        <b>${esc(p.nome)}</b>
-        <span>${iaConectada ? 'Descreva uma tarefa abaixo para o Diretor Geral planejar e delegar aos setores.' : 'Conecte uma IA em Configurações → Agentes para enviar tarefas reais.'}</span>
-      </div>
-    `;
-    return;
-  }
-  feed.innerHTML = itens.map(l => {
-    const ehVoce = l.quem === 'voce' || l.quem === 'Você';
-    return `
-      <div class="chat-msg ${ehVoce ? 'voce' : ''}">
-        <div class="chat-msg-meta">
-          <strong>${esc(ehVoce ? 'Você' : (l.quem || 'Diretor Geral'))}</strong>
-          <span class="mono">${esc(l.hora || '')}</span>
-        </div>
-        <div>${esc(l.msg || '')}</div>
-      </div>
-    `;
-  }).join('');
-  feed.scrollTop = feed.scrollHeight;
+  atualizarRespostaChat();
+  feed.scrollTop = rolar ? feed.scrollHeight : scroll;
+  atualizarIndicadorChat();
+  agendarSaidaChat();
 }
+
+function atualizarIndicadorChat() {
+  const execucao = execucoesChat.get(projetoAtivoId)?.execucao;
+  const rodando = execucao?.estado === 'running';
+  $('chat-live').hidden = !rodando;
+  $('chat-terminal-ativo').hidden = !rodando || modoChat === 'terminal';
+  const legenda = rodando ? `${execucao.etapa === 'Refinando escopo' ? 'Refinando via' : 'Executando via'} ${execucao.motor}` : '';
+  if ($('chat-live-motor').textContent !== legenda) $('chat-live-motor').textContent = legenda;
+  if (rodando) $('chat-live-seg').textContent = `· ${Math.max(0, Math.floor((Date.now() - execucao.inicio) / 1000))}s`;
+}
+
+function statusExecucaoChat(execucao) {
+  if (execucao.estado === 'running') return 'running';
+  if (execucao.estado === 'desconectado') return 'Conexão interrompida';
+  if (execucao.estado === 'cancelado') return 'Interrompido';
+  if (execucao.estado === 'ok') return execucao.codigo === 0 ? 'exit 0' : 'Concluído';
+  return Number.isInteger(execucao.codigo) && execucao.codigo !== 0 ? `Erro · exit ${execucao.codigo}` : 'Erro';
+}
+
+function renderizarTerminalChat() {
+  if (modoChat !== 'terminal') return;
+  const estado = execucoesChat.get(projetoAtivoId);
+  const saida = $('chat-terminal-saida');
+  const rolar = projetoTerminalChat !== projetoAtivoId || saida.scrollHeight - saida.clientHeight - saida.scrollTop < 50;
+  const execucao = estado?.execucao;
+  const status = execucao ? `${execucao.motor} · ${statusExecucaoChat(execucao)}` : 'Aguardando execução';
+  if ($('chat-terminal-status').textContent !== status) $('chat-terminal-status').textContent = status;
+  const entradas = estado?.saida || [];
+  const indice = projetoTerminalChat === projetoAtivoId ? entradas.indexOf(ultimaEntradaTerminal) : -1;
+  projetoTerminalChat = projetoAtivoId;
+  ultimaEntradaTerminal = entradas.at(-1);
+  if (indice < 0) saida.replaceChildren();
+  while (saida.childElementCount > indice + 1) saida.firstElementChild.remove();
+  saida.append(...entradas.slice(indice + 1).map(({ tipo, texto }) => {
+    const span = document.createElement('span');
+    span.className = `chat-term-${tipo}`;
+    span.textContent = texto;
+    return span;
+  }));
+  $('chat-terminal-copiar').disabled = $('chat-terminal-limpar').disabled = !entradas.length;
+  if (rolar) saida.scrollTop = saida.scrollHeight;
+}
+
+function agendarSaidaChat() {
+  if (saidaChatAgendada) return;
+  saidaChatAgendada = true;
+  queueMicrotask(() => {
+    saidaChatAgendada = false;
+    atualizarRespostaChat();
+    renderizarTerminalChat();
+  });
+}
+
+function receberExecucaoChat(evento) {
+  const { projetoId, execucaoId, tipo } = evento;
+  let estado = execucoesChat.get(projetoId);
+  if (!estado) {
+    estado = { execucao: null, saida: [], tamanho: 0 };
+    execucoesChat.set(projetoId, estado);
+  }
+  if (estado.execucao?.execucaoId !== execucaoId) estado.execucao = { ...evento, estado: 'running', resposta: '' };
+  const execucao = estado.execucao;
+  const reconectou = execucao.estado === 'desconectado';
+  if (reconectou) execucao.estado = 'running';
+  let textoSaida = '';
+  let estilo = tipo;
+  if (tipo === 'inicio') textoSaida = `\n[${evento.agente} · ${evento.motor}] running\n`;
+  if (tipo === 'comando') textoSaida = `$ ${evento.texto}\n`;
+  if (tipo === 'stdout' || tipo === 'stderr') textoSaida = evento.texto;
+  if (tipo === 'resposta') execucao.resposta += evento.texto;
+  if (tipo === 'fim') {
+    execucao.estado = evento.estado;
+    execucao.codigo = evento.codigo;
+    if (evento.estado !== 'ok') execucao.resposta = '';
+    textoSaida = `\n[${statusExecucaoChat(execucao)}]${evento.estado === 'erro' ? '\n' + evento.texto : ''}\n`;
+    estilo = evento.estado;
+  }
+  if (textoSaida) {
+    const anterior = estado.saida.at(-1);
+    const separador = (tipo === 'stdout' || tipo === 'stderr') && anterior &&
+      anterior.tipo !== tipo && !anterior.texto.endsWith('\n') ? '\n' : '';
+    const texto = separador + textoSaida.slice(-255_999);
+    estado.saida.push({ tipo: estilo, texto });
+    estado.tamanho += texto.length;
+    while (estado.saida.length > 600 || estado.tamanho > 256_000) estado.tamanho -= estado.saida.shift().texto.length;
+  }
+  if (projetoAtivoId === projetoId) {
+    if (tipo === 'inicio' || tipo === 'fim' || reconectou) atualizarIndicadorChat();
+    agendarSaidaChat();
+  }
+}
+
+function abrirModoChat(modo) {
+  if (modo === 'terminal' && $('painel-cmd').classList.contains('expandido')) alternarExpandirPrompt(false);
+  modoChat = modo;
+  const terminal = modo === 'terminal';
+  $('chat-conversa').hidden = terminal;
+  $('chat-terminal').hidden = !terminal;
+  $('btn-cmd-expandir').hidden = terminal;
+  $('chat-modo-chat').setAttribute('aria-pressed', String(!terminal));
+  $('chat-modo-terminal').setAttribute('aria-pressed', String(terminal));
+  $('chat-terminal-feedback').textContent = '';
+  atualizarIndicadorChat();
+  renderizarTerminalChat();
+  if (!terminal) $('chat-feed').scrollTop = $('chat-feed').scrollHeight;
+}
+
+function focarCompositorChat() {
+  if ($('painel-cmd').classList.contains('recolhido')) definirChatDirRecolhido(false);
+  if (modoChat !== 'chat') abrirModoChat('chat');
+  const compositor = $('t');
+  compositor.focus();
+  return compositor;
+}
+
+$('chat-modo-chat').onclick = () => abrirModoChat('chat');
+$('chat-modo-terminal').onclick = () => abrirModoChat('terminal');
+$('chat-terminal-ativo').onclick = () => {
+  abrirModoChat('terminal');
+  $('chat-terminal-saida').scrollTop = $('chat-terminal-saida').scrollHeight;
+  $('chat-modo-terminal').focus();
+};
+$('chat-terminal-limpar').onclick = () => {
+  const estado = execucoesChat.get(projetoAtivoId);
+  if (!estado) return;
+  estado.saida.length = 0;
+  estado.tamanho = 0;
+  renderizarTerminalChat();
+  $('chat-terminal-feedback').textContent = 'Saída limpa';
+  $('chat-terminal-saida').focus();
+};
+$('chat-terminal-copiar').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('chat-terminal-saida').textContent);
+    $('chat-terminal-feedback').textContent = 'Saída copiada';
+  } catch {
+    $('chat-terminal-feedback').textContent = 'Não foi possível copiar a saída.';
+  }
+};
+setInterval(atualizarIndicadorChat, 1000);
 
 function sincronizarContextoProjetoUI() {
   const p = projetoAtivo();
@@ -884,15 +1088,19 @@ function sincronizarContextoProjetoUI() {
   renderizarFeedChatDiretor();
 }
 
+function motorIaConfigurado() {
+  return Object.values(contas).some(conta => conta.adapter && conta.adapter !== 'demo');
+}
+
 function atualizarEstadoCaixaComando() {
   const p = projetoAtivo();
   const rodando = Boolean(p && ((p.trabalhandoQtd > 0) || (p.filaTamanho > 0) || p.revisaoAtiva));
-  const podeEnviar = Boolean(p && iaConectada);
+  const podeEnviar = Boolean(p && motorIaConfigurado());
   if ($('env')) $('env').disabled = !podeEnviar;
   if ($('par')) $('par').style.display = rodando ? 'inline-flex' : 'none';
   if ($('cmd-aviso-pronto')) {
     if (!p) $('cmd-aviso-pronto').textContent = 'Funde um projeto local para enviar';
-    else if (!iaConectada) $('cmd-aviso-pronto').textContent = 'Conecte uma IA em Agentes para enviar';
+    else if (!motorIaConfigurado()) $('cmd-aviso-pronto').textContent = 'Conecte uma IA em Agentes para enviar';
     else $('cmd-aviso-pronto').textContent = '';
   }
 }
@@ -1423,7 +1631,7 @@ $('ins-pedir').onclick = () => {
   agenteAlvoDireto = a.papel === 'codador' ? a.id : '';
   if ([...$('sala-alvo').options].some(o => o.value === a.sala)) $('sala-alvo').value = a.sala;
   $('cmd-titulo-txt').textContent = a.papel === 'codador' ? `Tarefa direta · ${a.nome}` : `${projetoAtivo()?.nome || ''} · Diretor Geral`;
-  $('t').focus();
+  focarCompositorChat();
 };
 
 // =========================================================================
@@ -1605,7 +1813,7 @@ function renderizarChecklist() {
     const irParaPasso = () => {
       if (!it.pane) {
         alternarSuperficie('campus');
-        $('t')?.focus();
+        focarCompositorChat();
       } else {
         ativarPaneConfig(it.pane);
       }
@@ -1704,7 +1912,7 @@ function preencherCamposFixos() {
   $('ws-prefixo').value = rascunho.prefixoCommit || 'ayllu: ';
 
   $('orq-prompter').checked = o.usarPrompter !== false;
-  $('orq-revisao').checked = o.revisaoPadrao !== false;
+  $('orq-revisao').checked = Boolean(o.revisaoPadrao);
   $('orq-qa').checked = o.usarQA !== false;
   $('orq-fallback').checked = o.fallbackEntreSalas !== false;
   $('orq-ctxarqs').checked = o.incluirArquivosContexto !== false;
@@ -3967,7 +4175,7 @@ function renderizarPipelineOrquestracao() {
   const o = rascunho.orquestracao || {}, fl = rascunho.fluxos || {};
   const etapas = [
     { nome: 'Prompt', ativa: o.usarPrompter !== false },
-    { nome: 'Aprovação', ativa: o.revisaoPadrao !== false },
+    { nome: 'Aprovação', ativa: Boolean(o.revisaoPadrao) },
     { nome: 'Codificação', ativa: true },
     { nome: 'QA', ativa: o.usarQA !== false },
     { nome: 'Validação', ativa: Boolean(fl.verificacaoPosEntrega) }
@@ -4567,7 +4775,6 @@ const EH_MAC = window.aylluBridge?.platform
   : /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent);
 const MOD_KEY = EH_MAC ? '⌘' : 'Ctrl';
 const ALT_KEY = EH_MAC ? '⌥' : 'Alt';
-if ($('t')) $('t').placeholder = `Descreva a tarefa para o Diretor Geral (${MOD_KEY}+Enter envia)`;
 document.querySelectorAll('[data-mod-key]').forEach(el => { el.textContent = MOD_KEY; });
 if ($('voz-ptt-kbd')) $('voz-ptt-kbd').textContent = `${ALT_KEY} Espaço`;
 
@@ -6190,7 +6397,7 @@ function montarItensCommandPalette(filtro = '') {
         alternarSuperficie('campus');
         if (c.salaAlvo && [...$('sala-alvo').options].some(o => o.value === c.salaAlvo)) $('sala-alvo').value = c.salaAlvo;
         $('t').value = c.prompt || '';
-        $('t').focus();
+        focarCompositorChat();
       }
     });
   }
@@ -6975,6 +7182,24 @@ $('filtros-bar').onclick = e => {
   renderizarSidebar();
 };
 
+$('modo-pedido').addEventListener('change', () => {
+  const conversa = $('modo-pedido').value === 'chat';
+  $('chat-revisao').hidden = conversa;
+  $('rev').disabled = conversa;
+  $('sala-alvo').disabled = conversa;
+});
+
+$('rev').addEventListener('change', () => {
+  const valor = $('rev').checked;
+  if (enviar({ t: 'definirRevisaoPadrao', valor })) {
+    if (rascunho?.orquestracao) rascunho.orquestracao.revisaoPadrao = valor;
+    $('orq-revisao').checked = valor;
+  } else {
+    $('rev').checked = !valor;
+    $('cmd-aviso-pronto').textContent = 'Reconectando ao servidor local. Tente novamente em instantes.';
+  }
+});
+
 const enviarPedido = async () => {
   const texto = $('t').value.trim();
   if (!texto) return;
@@ -6983,19 +7208,23 @@ const enviarPedido = async () => {
     if (ir) alternarSuperficie('config', 'pane-workspaces');
     return;
   }
-  if (!iaConectada) {
+  if (!motorIaConfigurado()) {
     const ir = await pedirConfirmacao('Nenhuma IA conectada', 'Conecte pelo menos uma IA real (CLI local, chave de API ou Ollama) antes de enviar pedidos ao Diretor Geral.\n\nDeseja abrir Motores IA agora?');
     if (ir) alternarSuperficie('config', 'pane-motores');
     return;
   }
-  enviar({
+  if (!enviar({
     t: 'comando',
     projetoId: projetoAtivoId,
     texto,
-    modo: $('rev').checked ? 'revisar' : 'auto',
+    modo: $('modo-pedido').value,
+    revisarPrompt: !$('rev').disabled && $('rev').checked,
     salaAlvo: $('sala-alvo').value,
     agenteAlvo: agenteAlvoDireto
-  });
+  })) {
+    $('cmd-aviso-pronto').textContent = 'Reconectando ao servidor local. Tente novamente em instantes.';
+    return;
+  }
   $('t').value = '';
   ajustarAlturaPromptDiretor();
   if ($('painel-cmd')?.classList.contains('expandido')) alternarExpandirPrompt(false);
@@ -7307,7 +7536,7 @@ function focarControleCidade(id) {
   alternarSuperficie('campus');
   voltarDaPanoramica();
   if (id === 'busca') definirSidebarEsqRecolhida(false);
-  if (id === 't') definirChatDirRecolhido(false);
+  if (id === 't') return focarCompositorChat();
   const controle = $(id);
   controle.focus();
   return controle;
@@ -7330,13 +7559,15 @@ window.addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
+  if (e.key === 'Enter' && e.target === $('t') && !e.shiftKey && !e.altKey && !dialog && !modal) {
+    e.preventDefault();
+    enviarPedido();
+    return;
+  }
   const atalho = LISTA_ATALHOS.find(a => correspondeAtalho(e, a));
   if (!atalho) return;
   if (atalho.id === 'enviar') {
-    if (e.target === $('t') && !dialog && !modal) {
-      e.preventDefault();
-      enviarPedido();
-    } else if (e.target === $('onboarding-texto') && dialog?.id === 'modal-onboarding') {
+    if (e.target === $('onboarding-texto') && dialog?.id === 'modal-onboarding') {
       e.preventDefault();
       $('onboarding-avancar').click();
     }

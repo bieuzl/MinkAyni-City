@@ -8,7 +8,7 @@
     "cooldownMinPadrao": 5,
     "descansoAutoRateLimit": true,
     "usarPrompter": true,
-    "revisaoPadrao": true,
+    "revisaoPadrao": false,
     "usarQA": true,
     "fallbackEntreSalas": true,
     "incluirEstadoBriefing": true,

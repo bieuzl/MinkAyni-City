@@ -74,7 +74,7 @@ export function criarHandlersWs({ runtime, conexoes, obterSessao }: Dependencias
           avisar('sem-projeto', 'Nenhum projeto ativo. Funde um projeto em um lote apontando para uma pasta local existente.');
           return;
         }
-        if (!Object.keys(CONTAS).length || !algumaIaConectada()) {
+        if (!Object.values(CONTAS).some(c => c.adapter && c.adapter !== 'demo') || (onboarding && !algumaIaConectada())) {
           avisar('sem-ia', 'Nenhuma IA conectada. Configure uma CLI local, API Key ou Ollama em Motores IA antes de enviar pedidos.');
           return;
         }
@@ -96,11 +96,20 @@ export function criarHandlersWs({ runtime, conexoes, obterSessao }: Dependencias
         }
         enfileirarPedidoProjeto(rt, {
           texto: String(d.texto).trim().slice(0, 4000),
-          modo: d.modo === 'revisar' ? 'revisar' : 'auto',
+          modo: d.modo === 'chat' ? 'chat' : d.modo === 'tarefa' || (onboarding && d.modo === 'revisar') ? 'tarefa' : 'auto',
+          revisarPrompt: d.revisarPrompt === true || d.modo === 'revisar',
           salaAlvo: String(d.salaAlvo || 'auto'),
           agenteAlvo: d.agenteAlvo ? String(d.agenteAlvo) : ''
         });
         if (onboarding) responder({ t: 'onboardingPedido', ok: true });
+      } else if (d.t === 'definirRevisaoPadrao' && typeof d.valor === 'boolean') {
+        try {
+          config.definirRevisaoPadrao(d.valor);
+          persistirConfigDisco();
+          snap();
+        } catch (err) {
+          responder({ t: 'configSalva', ok: false, erro: mensagemErro(err) });
+        }
       } else if (d.t === 'pularOnboarding') {
         try {
           salvarOnboarding('pulado');

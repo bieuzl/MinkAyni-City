@@ -1,5 +1,4 @@
-import { MOTORES_SISTEMA_BLOQUEADOS } from '../config/agent-profiles.js';
-import type { criarAdaptadoresIa } from './ai-adapters.js';
+import { descreverFalhaCli, type criarAdaptadoresIa } from './ai-adapters.js';
 import type { criarExecutorCli } from './cli-runner.js';
 import type { ContaConfig, ContaRuntime, McpConfig } from './project-runtime.js';
 
@@ -19,9 +18,7 @@ export function criarServicoConexoes({ executorCli, CONTAS, ad }: DependenciasCo
   function contaEstaPronta(c: ContaConfig) {
     if (!c || !c.adapter || c.adapter === 'demo') return false;
     if (c.adapter === 'cli') {
-      const cmd = String(c.comando || '').trim();
-      if (!cmd || MOTORES_SISTEMA_BLOQUEADOS.has(cmd)) return false;
-      return Boolean(procurarBinarioNoSistema(cmd));
+      return Boolean(ad.resolverCli(c).bin);
     }
     if (c.adapter === 'gemini' || c.adapter === 'openai' || c.adapter === 'anthropic') {
       return Boolean((c.apiKey && String(c.apiKey).trim()) || (c.chaveEnv && process.env[c.chaveEnv]));
@@ -42,13 +39,12 @@ export function criarServicoConexoes({ executorCli, CONTAS, ad }: DependenciasCo
     const tmr = setTimeout(() => ctrl.abort(new Error('Timeout (15s)')), 15000);
     try {
       if (c.adapter === 'cli') {
-        const cmd = String(c.comando || '').trim();
-        if (!cmd || MOTORES_SISTEMA_BLOQUEADOS.has(cmd)) throw new Error(`Executável CLI inválido: "${cmd}"`);
-        const bin = procurarBinarioNoSistema(cmd);
-        if (!bin) throw new Error(`Binário "${cmd}" não encontrado no PATH`);
+        const { bin, cmdExec, bloqueado } = ad.resolverCli(c);
+        if (!cmdExec || bloqueado) throw new Error(`Executável CLI inválido: "${cmdExec}"`);
+        if (!bin) throw new Error(`Binário "${cmdExec}" não encontrado no PATH configurado (ENOENT).`);
         const ver = await new Promise<string>((ok, no) => {
           execFileSeguro(bin, ['--version'], { env: montarEnvCli(), timeout: 8000 }, (err, out, errOut) => {
-            if (err) return no(new Error(`Falha ao invocar ${cmd}: ${err.message}`));
+            if (err) return no(new Error(descreverFalhaCli(`Falha ao invocar ${cmdExec}: ${err.message}`, errOut, out)));
             ok(String(out || errOut || '').split(/\r?\n/)[0]?.trim().slice(0, 80) || '');
           });
         });

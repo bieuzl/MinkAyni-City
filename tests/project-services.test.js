@@ -6,13 +6,32 @@ import { test } from 'node:test';
 import { Cancelado } from '../build-ts/src/services/ai-adapters.js';
 import { backupImportBodySchema } from '../build-ts/src/security/validators.js';
 import { criarServicoGit } from '../build-ts/src/services/git.js';
-import { criarOrquestradorProjetos } from '../build-ts/src/services/orchestrator.js';
+import { criarOrquestradorProjetos, resolverModoPedido } from '../build-ts/src/services/orchestrator.js';
 import { cancelarFilaProjeto, criarFilaProjeto } from '../build-ts/src/services/project-queue.js';
 import { cancelarExecucoesProjeto, criarRuntimeProjetos } from '../build-ts/src/services/project-runtime.js';
 import { obterGeometriaPredio, obterLotesCidade } from '../public/world.js';
 
-const pedido = (texto, modo = 'auto') => ({ texto, modo, salaAlvo: 'auto', agenteAlvo: '' });
+const pedido = (texto, modo = 'auto', revisarPrompt = false) => ({ texto, modo, revisarPrompt, salaAlvo: 'auto', agenteAlvo: '' });
 const fila = (...itens) => ({ fila: itens, rodando: false, abortAtual: null });
+
+test('Auto direciona perguntas e explicações ao Chat e ações explícitas à Tarefa', () => {
+  for (const texto of [
+    'qual seu modelo ?', 'qual modelo é voce ?', 'o que você faz?', 'Olá!', 'Boa tarde! Como vai?',
+    'Como corrigir o bug no arquivo X?', 'Você pode me explicar como rodar os testes?',
+    'Explique o que é um PR', 'Crie um exemplo de código em JS', 'Liste as diferenças entre Git e SVN'
+  ]) {
+    assert.equal(resolverModoPedido({ ...pedido(texto, 'auto', true), salaAlvo: 'core' }), 'chat', texto);
+  }
+  for (const texto of [
+    'corrija o bug no arquivo X', 'Olá! Pode editar o README?', 'Rode os testes', 'Revise o PR #42',
+    'Quero que você implemente um filtro', 'Precisamos refatorar o componente', 'Please run npm test',
+    'Crie um exemplo no arquivo X'
+  ]) {
+    assert.equal(resolverModoPedido(pedido(texto)), 'tarefa', texto);
+  }
+  assert.equal(resolverModoPedido({ ...pedido('corrija o bug', 'chat', true), agenteAlvo: 'dev' }), 'chat');
+  assert.equal(resolverModoPedido(pedido('qual seu modelo ?', 'tarefa')), 'tarefa');
+});
 
 test('fila executa em ordem por projeto e continua depois de uma falha', async () => {
   const a = fila(pedido('a1'), pedido('a2'), pedido('a3'));
@@ -194,7 +213,7 @@ test('cancelar o projeto libera aprovação pendente sem despachar o agente', { 
     snap: () => {}
   });
 
-  const execucao = orquestrador.enfileirarPedidoProjeto(rt, pedido('para revisar', 'revisar'));
+  const execucao = orquestrador.enfileirarPedidoProjeto(rt, pedido('para revisar', 'tarefa', true));
   const revisao = rt.revisaoAtiva;
   assert.equal(eventos.find(e => e.t === 'revisar').id, revisao.id);
   orquestrador.enfileirarPedidoProjeto(rt, pedido('na fila'));

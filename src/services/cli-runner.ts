@@ -160,8 +160,15 @@ export function criarExecutorCli({ homeDir, obterExtraPath, dataDir, avisar }: {
     return proc;
   }
 
-  function spawnSeguro(bin: string, args: readonly string[], opts: OpcoesSpawn) {
-    return iniciarProcesso(bin, args, opts, true);
+  function spawnSeguro(bin: string, args: readonly string[], opts: OpcoesSpawn & { entrada?: string }) {
+    const { entrada, ...spawnOpts } = opts;
+    const proc = iniciarProcesso(bin, args, spawnOpts, true);
+    if (entrada !== undefined) {
+      // O processo pode encerrar antes de ler a entrada. Seu erro chega por stderr/close.
+      proc.stdin.on('error', () => {});
+      proc.stdin.end(entrada);
+    }
+    return proc;
   }
 
   function execFileSeguro(
@@ -173,6 +180,7 @@ export function criarExecutorCli({ homeDir, obterExtraPath, dataDir, avisar }: {
     let proc: ChildProcessWithoutNullStreams;
     try {
       proc = iniciarProcesso(bin, args, opts, false);
+      proc.stdin.end();
     } catch (erro) {
       cb(erro instanceof Error ? erro : new Error(String(erro)), '', '');
       return;

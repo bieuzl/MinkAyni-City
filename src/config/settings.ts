@@ -258,7 +258,7 @@ function defaultsOrquestracao() {
     cooldownMinPadrao: 5,
     descansoAutoRateLimit: true,
     usarPrompter: true,
-    revisaoPadrao: true,
+    revisaoPadrao: false,
     usarQA: true,
     fallbackEntreSalas: true,
     incluirEstadoBriefing: true,
@@ -334,7 +334,7 @@ export function criarEstadoConfig(carregarConfigCompleta: () => unknown, vault: 
     delete cfg.simulacao.demoTokensBase;
   }
 
-  const orq = () => ({ tetoTokensPadrao: 0, cooldownMinPadrao: 5, descansoAutoRateLimit: true, ...(cfg.orquestracao || {}) });
+  const orq = () => ({ tetoTokensPadrao: 0, cooldownMinPadrao: 5, descansoAutoRateLimit: true, revisaoPadrao: false, ...(cfg.orquestracao || {}) });
   const sim = () => cfg.simulacao || {};
   const amb = () => cfg.ambiente || DEFAULTS_AMBIENTE;
   const conf = () => cfg.confirmacoes || DEFAULTS_CONFIRMACOES;
@@ -466,6 +466,10 @@ export function criarEstadoConfig(carregarConfigCompleta: () => unknown, vault: 
     cfg.sistema = { ...sis(), manterAtivo };
   }
 
+  function definirRevisaoPadrao(valor: boolean) {
+    cfg.orquestracao = { ...orq(), revisaoPadrao: valor };
+  }
+
   function montarConfigSnapshot(pasta?: string) {
     return {
       porta: cfg.porta,
@@ -492,7 +496,7 @@ export function criarEstadoConfig(carregarConfigCompleta: () => unknown, vault: 
 
   return {
     obterConfig, importarConfigBackup, restaurarConfigLimpa, aplicarConfigCompleta, salvarContasIa,
-    salvarIntegracao, desconectarIntegracao, definirManterAtivo, montarConfigSnapshot,
+    salvarIntegracao, desconectarIntegracao, definirManterAtivo, definirRevisaoPadrao, montarConfigSnapshot,
     orq, amb, flux, perfis, seg, aprovacoesCmd, analisarComando, verificarComandoDestrutivo,
     agCfg, integs, skillsLista, mcpsLista, estatisticas
   };
