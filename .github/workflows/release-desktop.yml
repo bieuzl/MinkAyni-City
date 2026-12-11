@@ -40,7 +40,7 @@ jobs:
         run: ls -lh dist/*.dmg dist/*.zip
 
       - name: Upload macOS installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ayllu-macos-arm64
           path: |
@@ -73,7 +73,7 @@ jobs:
         run: Get-ChildItem dist\*.exe | Format-Table Name, Length
 
       - name: Upload Windows installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ayllu-windows-x64
           path: |
@@ -99,7 +99,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Upload checksums artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ayllu-checksums
           path: release-assets/SHA256SUMS.txt
