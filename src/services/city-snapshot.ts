@@ -14,6 +14,7 @@ interface DependenciasSnapshot {
   config: Pick<ReturnType<typeof criarEstadoConfig>, 'montarConfigSnapshot' | 'estatisticas'>;
   serializarProjeto: ReturnType<typeof criarOrquestradorProjetos>['serializarProjeto'];
   contaEstaPronta: ReturnType<typeof criarServicoConexoes>['contaEstaPronta'];
+  onboarding: 'pendente' | 'concluido' | 'pulado' | null;
   versao: string;
   obterResumoBanco: () => object;
   clisDetectadas: ReturnType<ReturnType<typeof criarFerramentasCli>['obterClisDetectadas']>;
@@ -22,7 +23,7 @@ interface DependenciasSnapshot {
 
 export function montarSnapshotCidade({
   PROJETOS, CONTAS, config, serializarProjeto, contaEstaPronta, versao,
-  obterResumoBanco, clisDetectadas, integracoesStatus
+  obterResumoBanco, clisDetectadas, integracoesStatus, onboarding
 }: DependenciasSnapshot) {
   const projs = [...PROJETOS.values()].sort((a, b) => a.lote - b.lote).map(serializarProjeto);
   const primeiro = projs[0];
@@ -37,6 +38,7 @@ export function montarSnapshotCidade({
     t: 'snap',
     versao,
     iaConectada,
+    onboarding,
     configCompleta: config.montarConfigSnapshot(primeiro?.pasta),
     estatisticas: config.estatisticas,
     dbInfo: obterResumoBanco(),

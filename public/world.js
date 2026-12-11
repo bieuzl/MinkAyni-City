@@ -1,3 +1,5 @@
+import { criarCanvasAuxiliar, desenharCamadaMapa } from './map-cache.js';
+
 // Motor gráfico 2D em Pixel Art 16-bit Artesanal da Cidade Ayllu
 // 10 Setores Temáticos Exclusivos · Suíte Executiva da Presidência · Iluminação & Detalhes Dinâmicos
 
@@ -1450,27 +1452,115 @@ function desenharCanteiroFlores(ctx, x, y, w, h) {
 }
 
 // ============================================================================
-// MALHA URBANA DA CIDADE AYLLU (6 QUARTEIRÕES · 3 PORTES · TELHADOS INTELIGENTES)
+// MALHA URBANA DA CIDADE AYLLU
 // ============================================================================
 
-export const CITY_W = 6740;
-export const CITY_H = 2120;
 export const LOTE_W = 2096;
 export const LOTE_H = 824;
+export const MAP_PAD_X = 640;
+export const MAP_PAD_Y = 512;
+const COLUNAS_INICIAIS = 3;
+const LINHAS_INICIAIS = 2;
+const QUADRA_PROJETO_W = LOTE_W + 384;
+const QUADRA_PROJETO_H = LOTE_H + 800;
+const QUADRA_ENTORNO_W = 896;
+const QUADRA_ENTORNO_H = 1152;
+const AVENIDA = 152;
+const RUA = 88;
 
-export const LOTES_CIDADE = [
-  { idx: 0, x: 96,   y: 80,   w: LOTE_W, h: LOTE_H, linha: 0, col: 0, endereco: 'Av. Norte · Quadra 1' },
-  { idx: 1, x: 2322, y: 80,   w: LOTE_W, h: LOTE_H, linha: 0, col: 1, endereco: 'Av. Norte · Quadra 2' },
-  { idx: 2, x: 4548, y: 80,   w: LOTE_W, h: LOTE_H, linha: 0, col: 2, endereco: 'Av. Norte · Quadra 3' },
-  { idx: 3, x: 96,   y: 1136, w: LOTE_W, h: LOTE_H, linha: 1, col: 0, endereco: 'Blvd. Sul · Quadra 4' },
-  { idx: 4, x: 2322, y: 1136, w: LOTE_W, h: LOTE_H, linha: 1, col: 1, endereco: 'Blvd. Sul · Quadra 5' },
-  { idx: 5, x: 4548, y: 1136, w: LOTE_W, h: LOTE_H, linha: 1, col: 2, endereco: 'Blvd. Sul · Quadra 6' }
-];
+// O centro tem uma orla larga. As novas fileiras alternam quadras compactas e parques de bairro.
+function alturaQuadra(indice) {
+  if (indice <= 2 * LINHAS_INICIAIS) return indice % 2 ? QUADRA_PROJETO_H : QUADRA_ENTORNO_H;
+  if (indice === 5) return 1160;
+  if (indice === 6) return 320;
+  return indice % 2 ? 1480 : 520;
+}
+
+function origemQuadraProjeto(indice, tamanhoProjeto, tamanhoEntorno) {
+  return tamanhoEntorno + AVENIDA + indice * (tamanhoProjeto + RUA + tamanhoEntorno + AVENIDA);
+}
+
+export function obterLoteCidade(idx) {
+  // Acrescenta uma fileira ao sul e depois uma coluna a leste, preservando os índices gravados no SQLite.
+  let colunas = COLUNAS_INICIAIS, linhas = LINHAS_INICIAIS;
+  let restante = idx - colunas * linhas;
+  let linha = Math.floor(idx / colunas), col = idx % colunas;
+  while (restante >= 0) {
+    if (restante < colunas) {
+      linha = linhas;
+      col = restante;
+      break;
+    }
+    restante -= colunas;
+    linhas++;
+    if (restante < linhas) {
+      linha = restante;
+      col = colunas;
+      break;
+    }
+    restante -= linhas;
+    colunas++;
+  }
+  const x = origemQuadraProjeto(col, QUADRA_PROJETO_W, QUADRA_ENTORNO_W) + 72 + (idx * 73) % 241;
+  const eixoY = gerarEixoUrbano(linha + 1, alturaQuadra);
+  const y = eixoY.quadras[2 * linha + 1].pos + 56 + (idx * 59) % 181;
+  const via = ['Alameda das Acácias', 'Avenida dos Cafés', 'Distrito das Oficinas'][(linha + col) % 3];
+  return { idx, x, y, w: LOTE_W, h: LOTE_H, linha, col, endereco: `${via} · Quadra ${idx + 1}` };
+}
+
+function gerarEixoUrbano(qtd, tamanhoQuadra) {
+  const quadras = [], vias = [];
+  let pos = 0;
+  for (let i = 0; i <= qtd * 2; i++) {
+    const deProjeto = i % 2 === 1;
+    const tamanho = tamanhoQuadra(i);
+    quadras.push({ pos, tamanho });
+    pos += tamanho;
+    if (i === qtd * 2) break;
+    const faixa = deProjeto ? RUA : AVENIDA;
+    vias.push({ pos, tamanho: faixa });
+    pos += faixa;
+  }
+  return { quadras, vias, tamanho: pos };
+}
+
+export function obterLotesCidade(qtdProjetos, ocupados) {
+  const qtd = Math.max(COLUNAS_INICIAIS * LINHAS_INICIAIS, qtdProjetos);
+  const lotes = Array.from({ length: qtd }, (_, idx) => obterLoteCidade(idx));
+  const colunas = lotes.reduce((total, lt) => Math.max(total, lt.col + 1), 0);
+  const linhas = lotes.reduce((total, lt) => Math.max(total, lt.linha + 1), 0);
+  const horizontal = gerarEixoUrbano(colunas, i => i % 2 ? QUADRA_PROJETO_W : QUADRA_ENTORNO_W);
+  const vertical = gerarEixoUrbano(linhas, alturaQuadra);
+  const livre = ocupados && lotes.find(lt => !ocupados.has(lt.idx));
+  const visiveis = ocupados ? lotes.filter(lt => ocupados.has(lt.idx) || lt === livre) : lotes;
+  const parcelas = new Map(visiveis.map(lote => {
+    const sp = SPECS_PORTE[ocupados?.get(lote.idx)?.porte] || SPECS_PORTE.sede;
+    const w = lote === livre ? 580 : sp.predioW + 146;
+    const h = lote === livre ? 470 : lote.h;
+    const x = lote === livre ? lote.x + (lote.w - w) / 2 : lote.x + sp.offsetX + 58;
+    return [lote.idx, { idx: lote.idx, x, y: lote.y + (lote.h - h) / 2, w, h }];
+  }));
+  const lotesPorQuadra = new Map(visiveis.map(lt => [`${2 * lt.linha + 1}:${2 * lt.col + 1}`, lt]));
+  // Cada eixo alterna quarteirões de projetos e de entorno, com uma via de cada lado.
+  const quadras = vertical.quadras.flatMap(({ pos: y, tamanho: h }, linha) =>
+    horizontal.quadras.map(({ pos: x, tamanho: w }, col) => ({
+      x, y, w, h, linha, col, lote: lotesPorQuadra.get(`${linha}:${col}`)
+    }))
+  );
+  const largura = horizontal.tamanho, altura = vertical.tamanho;
+  return {
+    lotes, visiveis, parcelas, livre, quadras, largura, altura,
+    viasVerticais: horizontal.vias.map(({ pos, tamanho }) => ({ x: pos, w: tamanho })),
+    viasHorizontais: vertical.vias.map(({ pos, tamanho }) => ({ y: pos, h: tamanho })),
+    larguraTotal: largura + MAP_PAD_X * 2, alturaTotal: altura + MAP_PAD_Y * 2
+  };
+}
 
 // Especificação local de cada porte dentro de um Lote (2096 x 824)
 const SPECS_PORTE = {
   estudio: {
     offsetX: 584,
+    offsetY: -42,
     predioW: 664,
     salasLocais: {
       copa:        { x: 130, y: 155, w: 276, h: 265, portaX: 268, portaY: 420, linha: 0, render: 'copa' },
@@ -1481,6 +1571,7 @@ const SPECS_PORTE = {
   },
   agencia: {
     offsetX: 390,
+    offsetY: -30,
     predioW: 1052,
     salasLocais: {
       copa:        { x: 130, y: 155, w: 276, h: 265, portaX: 268, portaY: 420, linha: 0, render: 'copa' },
@@ -1493,6 +1584,7 @@ const SPECS_PORTE = {
   },
   sede: {
     offsetX: 0,
+    offsetY: -18,
     predioW: 1828,
     salasLocais: {
       copa:        { ...LAYOUT_SALAS.copa, render: 'copa' },
@@ -1510,9 +1602,9 @@ const SPECS_PORTE = {
 };
 
 export function obterGeometriaPredio(loteIdx = 0, porte = 'sede') {
-  const lote = LOTES_CIDADE[loteIdx] || LOTES_CIDADE[0];
+  const lote = obterLoteCidade(loteIdx);
   const sp = SPECS_PORTE[porte] || SPECS_PORTE.sede;
-  const ox = lote.x + sp.offsetX, oy = lote.y;
+  const ox = lote.x + sp.offsetX, oy = lote.y + sp.offsetY;
   const salasMundo = {};
   for (const [id, r] of Object.entries(sp.salasLocais)) {
     salasMundo[id] = {
@@ -1531,508 +1623,11 @@ export function obterGeometriaPredio(loteIdx = 0, porte = 'sede') {
     lote,
     porte,
     offsetX: sp.offsetX,
+    offsetY: sp.offsetY,
     corredorY: oy + CORREDOR_Y,
     predioBox: { x: ox + 122, y: oy + 147, w: sp.predioW + 16, h: 620 },
     salasMundo
   };
-}
-
-// Metadados estáticos coletados 1 vez para iluminação dinâmica 60fps (sombras, janelas, postes, fontes)
-export const CIDADE_ILUM_META = {
-  predios: [],
-  postes: [],
-  fontes: []
-};
-
-// Pré-renderização da Base Urbana da Cidade (ruas, cruzamentos, calçadas, rotatória central e parques)
-export function criarCanvasCidadeBase() {
-  CIDADE_ILUM_META.postes = [];
-  CIDADE_ILUM_META.fontes = [];
-  const c = document.createElement('canvas');
-  c.width = CITY_W;
-  c.height = CITY_H;
-  const ctx = c.getContext('2d');
-
-  // Gramado base em tons naturais de prado (agradável em tela dark)
-  R(ctx, '#43693d', 0, 0, CITY_W, CITY_H);
-  for (let y = 0; y < CITY_H; y += 32) {
-    for (let x = 0; x < CITY_W; x += 32) {
-      const h = (x * 13 + y * 29) % 13;
-      if (h === 0 || h === 4) R(ctx, '#3c6037', x, y, 32, 32);
-      else if (h === 7) R(ctx, '#4b7344', x + 6, y + 8, 10, 4);
-      else if (h === 11) R(ctx, '#537d4b', x + 12, y + 14, 4, 3);
-    }
-  }
-
-  // Avenidas Horizontais: Boulevard Central (y=952..1088), Sul (y=2008..2104)
-  const hRoads = [
-    { y: 952, h: 136, dupla: true },
-    { y: 2008, h: 96, dupla: false }
-  ];
-  const vRoads = [2210, 4436];
-
-  // Árvore detalhada top-down com 3 variações de copa + sombra suave
-  const desenharArvoreTopDown = (tx, ty, variacao = 0) => {
-    ctx.fillStyle = 'rgba(10, 22, 12, 0.30)';
-    ctx.beginPath(); ctx.ellipse(tx + 5, ty + 10, 24, 15, 0, 0, Math.PI * 2); ctx.fill();
-    // Tronco sutil
-    R(ctx, '#5a3f28', tx - 3, ty + 2, 6, 10);
-    if (variacao === 1) {
-      // Pinheiro / cipreste em camadas
-      ctx.fillStyle = '#254a2b';
-      ctx.beginPath(); ctx.arc(tx, ty - 2, 20, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#316036';
-      ctx.beginPath(); ctx.arc(tx - 3, ty - 5, 14, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#477e48';
-      ctx.beginPath(); ctx.arc(tx - 5, ty - 8, 8, 0, Math.PI * 2); ctx.fill();
-    } else if (variacao === 2) {
-      // Copa oliva / outono suave
-      ctx.fillStyle = '#3b572d';
-      ctx.beginPath(); ctx.arc(tx - 5, ty - 1, 16, 0, Math.PI * 2); ctx.arc(tx + 7, ty, 15, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#57783e';
-      ctx.beginPath(); ctx.arc(tx - 3, ty - 6, 13, 0, Math.PI * 2); ctx.arc(tx + 5, ty - 4, 11, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#759652';
-      ctx.beginPath(); ctx.arc(tx - 5, ty - 9, 6, 0, Math.PI * 2); ctx.fill();
-    } else {
-      // Carvalho frondoso com sub-copas
-      ctx.fillStyle = '#2a522c';
-      ctx.beginPath(); ctx.arc(tx - 7, ty, 16, 0, Math.PI * 2); ctx.arc(tx + 8, ty + 1, 15, 0, Math.PI * 2); ctx.arc(tx, ty - 7, 16, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#3c6e3a';
-      ctx.beginPath(); ctx.arc(tx - 5, ty - 4, 13, 0, Math.PI * 2); ctx.arc(tx + 5, ty - 3, 12, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#568d4e';
-      ctx.beginPath(); ctx.arc(tx - 6, ty - 8, 7, 0, Math.PI * 2); ctx.arc(tx + 3, ty - 7, 5, 0, Math.PI * 2); ctx.fill();
-    }
-  };
-
-  // Calçadas ladrilhadas + meio-fio + gramado natural dos 6 quarteirões
-  for (const lt of LOTES_CIDADE) {
-    // Sombra/meio-fio externo
-    R(ctx, '#7e786e', lt.x - 24, lt.y - 22, lt.w + 48, lt.h + 48);
-    R(ctx, '#c8c2b6', lt.x - 20, lt.y - 18, lt.w + 40, lt.h + 40);
-    // Juntas discretas de ladrilho na calçada
-    ctx.fillStyle = 'rgba(80, 74, 66, 0.16)';
-    for (let sx = lt.x - 16; sx < lt.x + lt.w + 18; sx += 28) {
-      ctx.fillRect(sx, lt.y - 18, 1, 18);
-      ctx.fillRect(sx, lt.y + lt.h, 1, 22);
-    }
-    for (let sy = lt.y - 14; sy < lt.y + lt.h + 18; sy += 28) {
-      ctx.fillRect(lt.x - 20, sy, 20, 1);
-      ctx.fillRect(lt.x + lt.w, sy, 20, 1);
-    }
-    // Borda interna do canteiro
-    R(ctx, '#8e887d', lt.x - 2, lt.y - 2, lt.w + 4, lt.h + 4);
-    // Gramado natural do terreno (3 tons suaves + tufinhos + florzinhas pontuais)
-    R(ctx, '#4d7745', lt.x, lt.y, lt.w, lt.h);
-    for (let ly = lt.y; ly < lt.y + lt.h; ly += 28) {
-      for (let lx = lt.x; lx < lt.x + lt.w; lx += 28) {
-        const h = ((lx * 7 + ly * 17 + lt.idx * 31) >>> 0) % 23;
-        if (h === 0 || h === 5) R(ctx, '#466e3f', lx, ly, 28, 28);
-        else if (h === 9) R(ctx, '#56834d', lx + 6, ly + 10, 7, 3);
-        else if (h === 14) { R(ctx, '#3e6338', lx + 12, ly + 14, 3, 4); R(ctx, '#5e8c54', lx + 15, ly + 13, 3, 3); }
-        else if (h === 21) {
-          // Florzinha minúscula pontual
-          const corFlor = ((lx + ly) % 3 === 0) ? '#fef3c7' : (((lx + ly) % 3 === 1) ? '#f8fafc' : '#fbcfe8');
-          R(ctx, corFlor, lx + 10, ly + 12, 3, 3);
-        }
-      }
-    }
-  }
-
-  // Asfalto das avenidas horizontais e verticais com leve textura
-  for (const vr of vRoads) {
-    R(ctx, '#353a44', vr, 0, 96, CITY_H);
-    R(ctx, '#2a2f38', vr, 0, 3, CITY_H);
-    R(ctx, '#2a2f38', vr + 93, 0, 3, CITY_H);
-    for (let y = 30; y < CITY_H; y += 64) R(ctx, 'rgba(226, 232, 240, 0.72)', vr + 46, y, 4, 30);
-  }
-  for (const hr of hRoads) {
-    R(ctx, '#353a44', 0, hr.y, CITY_W, hr.h);
-    R(ctx, '#282d36', 0, hr.y, CITY_W, 4);
-    R(ctx, '#282d36', 0, hr.y + hr.h - 4, CITY_W, 4);
-    const cy = hr.y + (hr.h >> 1);
-    if (hr.dupla) {
-      for (let x = 24; x < CITY_W; x += 68) {
-        R(ctx, 'rgba(250, 204, 21, 0.78)', x, cy - 5, 36, 3);
-        R(ctx, 'rgba(250, 204, 21, 0.78)', x, cy + 3, 36, 3);
-      }
-    } else {
-      for (let x = 24; x < CITY_W; x += 68) R(ctx, 'rgba(250, 204, 21, 0.74)', x, cy - 2, 34, 4);
-    }
-  }
-
-  // Faixas de pedestres limpas nos cruzamentos e entradas dos lotes
-  for (const lt of LOTES_CIDADE) {
-    const fx = lt.x + (lt.w >> 1) - 22;
-    const roadY = lt.linha === 0 ? 958 : 2014;
-    const roadH = lt.linha === 0 ? 124 : 84;
-    for (let py = roadY + 6; py < roadY + roadH - 8; py += 14) {
-      R(ctx, 'rgba(241, 245, 249, 0.85)', fx, py, 44, 7);
-    }
-  }
-
-  // Rotatórias / Praças com chafariz detalhado + canteiros nos 2 cruzamentos principais
-  for (const vr of vRoads) {
-    const cx = vr + 48, cy = 1020;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-    ctx.beginPath(); ctx.arc(cx + 3, cy + 4, 44, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#8b8579';
-    ctx.beginPath(); ctx.arc(cx, cy, 43, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#cfc9bc';
-    ctx.beginPath(); ctx.arc(cx, cy, 38, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#477341';
-    ctx.beginPath(); ctx.arc(cx, cy, 31, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#9ca3af';
-    ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#0369a1';
-    ctx.beginPath(); ctx.arc(cx, cy, 20, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
-    CIDADE_ILUM_META.fontes.push({ cx, cy, r: 20 });
-  }
-
-  // Postes delicados + aglomerados orgânicos de vegetação nos cantos dos quarteirões (zero "fila de soldados")
-  for (const lt of LOTES_CIDADE) {
-    for (let px = lt.x + 220; px < lt.x + lt.w - 160; px += 440) {
-      const py = lt.y + lt.h - 4;
-      R(ctx, 'rgba(0,0,0,0.24)', px + 2, py - 2, 12, 4);
-      R(ctx, '#272c38', px - 2, py - 24, 4, 26);
-      R(ctx, '#fef3c7', px - 4, py - 27, 8, 4);
-      CIDADE_ILUM_META.postes.push({ x: px, y: py - 22 });
-    }
-    const clusters = [
-      [lt.x + 68, lt.y + 56, lt.idx % 3],
-      [lt.x + 114, lt.y + 42, (lt.idx + 1) % 3],
-      [lt.x + 84, lt.y + 98, (lt.idx + 2) % 3],
-      [lt.x + lt.w - 76, lt.y + 54, (lt.idx + 1) % 3],
-      [lt.x + lt.w - 122, lt.y + 42, (lt.idx + 2) % 3],
-      [lt.x + lt.w - 86, lt.y + 96, lt.idx % 3],
-      [lt.x + 74, lt.y + lt.h - 56, (lt.idx + 2) % 3],
-      [lt.x + lt.w - 78, lt.y + lt.h - 56, (lt.idx + 1) % 3]
-    ];
-    for (const [tx, ty, v] of clusters) {
-      desenharArvoreTopDown(tx, ty, v);
-    }
-    const arbustos = [
-      [lt.x + 148, lt.y + 52], [lt.x + lt.w - 156, lt.y + 52],
-      [lt.x + 116, lt.y + lt.h - 46], [lt.x + lt.w - 118, lt.y + lt.h - 46]
-    ];
-    for (const [ax, ay] of arbustos) {
-      ctx.fillStyle = 'rgba(10, 22, 12, 0.24)';
-      ctx.beginPath(); ctx.ellipse(ax + 2, ay + 4, 13, 8, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#2d5830';
-      ctx.beginPath(); ctx.arc(ax, ay, 10, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#477c45';
-      ctx.beginPath(); ctx.arc(ax - 2, ay - 2, 6, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-
-  return c;
-}
-
-// ============================================================================
-// ENTORNO URBANO DECORATIVO EM PIXEL ART (CACHE OFFSCREEN 0.5x PARA 60 FPS)
-// ============================================================================
-export const MAP_PAD_X = 1600;
-export const MAP_PAD_Y = 1040;
-export const MAP_FULL_W = CITY_W + MAP_PAD_X * 2;
-export const MAP_FULL_H = CITY_H + MAP_PAD_Y * 2;
-
-export function criarCanvasEntornoUrbano() {
-  CIDADE_ILUM_META.predios = [];
-  const S = 0.5; // 1px offscreen = 2px mundo (pixel art nítido + 4x menos memória)
-  const W = Math.ceil(MAP_FULL_W * S);
-  const H = Math.ceil(MAP_FULL_H * S);
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
-
-  const rect = (cor, wx, wy, ww, wh) => {
-    ctx.fillStyle = cor;
-    ctx.fillRect(((wx + MAP_PAD_X) * S) | 0, ((wy + MAP_PAD_Y) * S) | 0, Math.max(1, (ww * S) | 0), Math.max(1, (wh * S) | 0));
-  };
-
-  // 1. Terreno / gramado texturizado pixel art (dessaturado para destacar o centro)
-  ctx.fillStyle = '#47763a';
-  ctx.fillRect(0, 0, W, H);
-  for (let y = 0; y < H; y += 16) {
-    for (let x = 0; x < W; x += 16) {
-      const h = ((x * 17 + y * 31) ^ (x >> 2)) & 15;
-      if (h === 0 || h === 5) { ctx.fillStyle = '#406c34'; ctx.fillRect(x, y, 16, 16); }
-      else if (h === 2) { ctx.fillStyle = '#508241'; ctx.fillRect(x + 3, y + 4, 6, 3); }
-      else if (h === 9) { ctx.fillStyle = '#3b6530'; ctx.fillRect(x + 8, y + 9, 4, 3); }
-    }
-  }
-
-  // Malha viária estendida (coordenadas de mundo)
-  const vEstradas = [-1340, -116, 2210, 4436, 6756, 7960];
-  const hEstradas = [-860, -112, 952, 2008, 2910];
-
-  // Função determinística pseudo-aleatória
-  const hash = (a, b, k = 1) => {
-    let n = (a * 374761393 + b * 668265263 + k * 1442695041) | 0;
-    n = Math.imul(n ^ (n >>> 13), 1274126177);
-    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
-  };
-
-  const desenharArvoreDecor = (wx, wy, escala = 1) => {
-    const r = Math.round(22 * escala);
-    rect('rgba(10,22,12,0.28)', wx - r + 4, wy + 6, r * 2, r * 0.9);
-    rect('#5c4028', wx - 4, wy - 2, 8, 16);
-    rect('#2f5e2c', wx - r, wy - r, r * 2, r * 1.45);
-    rect('#3d7536', wx - r + 5, wy - r + 3, r * 1.6, r * 1.05);
-    rect('#528c45', wx - r + 9, wy - r + 5, r * 0.9, r * 0.55);
-  };
-
-  const desenharCarroEstacionado = (wx, wy, horiz, cor) => {
-    if (horiz) {
-      rect('rgba(0,0,0,0.26)', wx + 2, wy + 4, 34, 16);
-      rect(cor, wx, wy, 34, 16);
-      rect('rgba(255,255,255,0.22)', wx + 8, wy + 2, 16, 12);
-    } else {
-      rect('rgba(0,0,0,0.26)', wx + 3, wy + 4, 16, 34);
-      rect(cor, wx, wy, 16, 34);
-      rect('rgba(255,255,255,0.22)', wx + 2, wy + 8, 12, 16);
-    }
-  };
-
-  const desenharCasa = (wx, wy, bw, bh, seed) => {
-    const telhados = ['#7c4a3a', '#4e5d70', '#6d5843', '#49665c', '#5e5068', '#7b5839'];
-    const corT = telhados[Math.floor(hash(wx, wy, seed) * telhados.length)];
-    const corFach = '#3a404c';
-    const fachH = Math.min(44, Math.max(30, Math.round(bh * 0.30)));
-    const roofH = bh - fachH;
-    rect('#3d6436', wx - 16, wy - 14, bw + 32, bh + 28);
-    // Fachada frontal 2.5D (perspectiva 3/4) + base térrea
-    rect(corFach, wx, wy + roofH, bw, fachH);
-    rect('#2a2f3a', wx, wy + bh - 8, bw, 8);
-    rect('rgba(0,0,0,0.22)', wx, wy + roofH, bw, 4);
-    // Telhado 2 águas com volume e cumeeira
-    rect('#252a34', wx - 2, wy - 2, bw + 4, roofH + 4);
-    rect(corT, wx, wy, bw, roofH);
-    rect('rgba(255,255,255,0.12)', wx + 6, wy + 6, bw - 12, Math.max(8, (roofH >> 1) - 6));
-    rect('rgba(0,0,0,0.18)', wx + 4, wy + (roofH >> 1), bw - 8, 4);
-    rect('#4b5563', wx + bw - 26, wy + 12, 14, 14);
-    const portaX = wx + (bw >> 1) - 10;
-    rect('#1f2937', portaX, wy + bh - 20, 20, 20);
-    rect('#7f4f24', portaX - 4, wy + bh - 24, 28, 5);
-    const janelas = [];
-    for (let jx = wx + 14; jx < wx + bw - 24; jx += 34) {
-      if (Math.abs(jx - portaX) < 22) continue;
-      const jy = wy + roofH + 10;
-      rect('#161d29', jx, jy, 16, 12);
-      rect('#334155', jx + 2, jy + 2, 12, 8);
-      rect('#64748b', jx, jy + 12, 16, 2);
-      janelas.push({ x: jx + 2, y: jy + 2, w: 12, h: 8, seed: hash(jx, jy, seed + 19) });
-    }
-    CIDADE_ILUM_META.predios.push({ x: wx, y: wy, w: bw, h: bh, altura: 0.72, janelas });
-  };
-
-  const desenharPredioComercial = (wx, wy, bw, bh, seed) => {
-    const tonsRoof = ['#313743', '#39404e', '#2f3942', '#3c3a46', '#353d4a'];
-    const tonsFach = ['#282e39', '#2f3644', '#263038', '#312f3b', '#2b3340'];
-    const idxCor = Math.floor(hash(wx, wy, seed + 5) * tonsRoof.length);
-    const corRoof = tonsRoof[idxCor];
-    const corFach = tonsFach[idxCor];
-    const fachH = Math.min(72, Math.max(46, Math.round(bh * 0.36)));
-    const roofH = bh - fachH;
-
-    // 1. Fachada Frontal 2.5D (perspectiva 3/4 com múltiplos andares + térreo)
-    rect(corFach, wx, wy + roofH, bw, fachH);
-    rect('rgba(0,0,0,0.28)', wx, wy + roofH, bw, 5);
-    rect('#1c212b', wx, wy + bh - 12, bw, 12);
-
-    const andares = fachH >= 60 ? 2 : 1;
-    const janelas = [];
-    for (let and = 0; and < andares; and++) {
-      const jy = wy + roofH + 10 + and * 22;
-      if (and > 0) rect('rgba(255,255,255,0.06)', wx + 4, jy - 4, bw - 8, 2);
-      for (let jx = wx + 16; jx < wx + bw - 26; jx += 28) {
-        rect('#111827', jx, jy, 18, 13);
-        rect('#273549', jx + 2, jy + 2, 14, 9);
-        rect('rgba(255,255,255,0.08)', jx, jy + 13, 18, 2);
-        janelas.push({ x: jx + 2, y: jy + 2, w: 14, h: 9, seed: hash(jx, jy, seed + 31) });
-      }
-    }
-    const entX = wx + (bw >> 1) - 18;
-    rect('#0f172a', entX, wy + bh - 16, 36, 16);
-    rect('#334155', entX + 4, wy + bh - 13, 28, 13);
-    rect('#475569', entX - 6, wy + bh - 20, 48, 4);
-
-    // 2. Cobertura / Telhado 2.5D com platibanda e detalhes técnicos
-    rect('#1e232d', wx - 1, wy - 1, bw + 2, roofH + 2);
-    rect(corRoof, wx + 7, wy + 7, bw - 14, Math.max(18, roofH - 14));
-    rect('rgba(255,255,255,0.09)', wx + 7, wy + 7, bw - 14, 3);
-    rect('#1a202b', wx + 18, wy + 18, 38, 24);
-    rect('#475569', wx + 22, wy + 22, 30, 16);
-    rect('#0f172a', wx + 28, wy + 26, 9, 9);
-    if (bw > 170) {
-      rect('#1e293b', wx + bw - 78, wy + 18, 52, 30);
-      rect('#2d5a78', wx + bw - 73, wy + 23, 42, 20);
-      rect('rgba(255,255,255,0.16)', wx + bw - 71, wy + 25, 16, 16);
-    }
-    if (roofH > 72 && hash(wx, wy, seed + 13) > 0.42) {
-      rect('#0f172a', wx + 20, wy + 52, 56, 26);
-      rect('#1e3a5f', wx + 23, wy + 55, 50, 20);
-      rect('#3b6fa0', wx + 23, wy + 64, 50, 2);
-    }
-    rect('#64748b', wx + bw - 18, wy + 12, 3, 16);
-    rect('#94a3b8', wx + bw - 22, wy + 14, 11, 2);
-
-    CIDADE_ILUM_META.predios.push({ x: wx, y: wy, w: bw, h: bh, altura: 1.15, janelas });
-  };
-
-  const desenharEstacionamento = (wx, wy, bw, bh, seed) => {
-    rect('#3c4149', wx, wy, bw, bh);
-    rect('#2f343b', wx, wy, bw, 4);
-    rect('#2f343b', wx, wy + bh - 4, bw, 4);
-    const coresCar = ['#64748b', '#7c5353', '#4e6b85', '#7d7452', '#527060', '#94a3b8'];
-    for (let vx = wx + 18; vx < wx + bw - 34; vx += 34) {
-      rect('rgba(226,232,240,0.45)', vx, wy + 12, 2, 42);
-      rect('rgba(226,232,240,0.45)', vx, wy + bh - 54, 2, 42);
-      if (hash(vx, wy, seed) > 0.42) {
-        desenharCarroEstacionado(vx + 8, wy + 16, false, coresCar[Math.floor(hash(vx, wy, 3) * coresCar.length)]);
-      }
-      if (hash(vx, wy + 80, seed + 2) > 0.48) {
-        desenharCarroEstacionado(vx + 8, wy + bh - 50, false, coresCar[Math.floor(hash(vx, wy, 7) * coresCar.length)]);
-      }
-    }
-  };
-
-  const desenharPraca = (wx, wy, bw, bh) => {
-    rect('#446b3c', wx, wy, bw, bh);
-    // Caminhos em cruz de pedra clara suave
-    const cx = wx + (bw >> 1), cy = wy + (bh >> 1);
-    rect('#9f9a8e', cx - 18, wy + 8, 36, bh - 16);
-    rect('#9f9a8e', wx + 8, cy - 18, bw - 16, 36);
-    // Canteiros simétricos de flores ao redor da fonte
-    rect('#355730', cx - 46, cy - 46, 18, 18);
-    rect('#fef3c7', cx - 40, cy - 40, 6, 6);
-    rect('#355730', cx + 28, cy - 46, 18, 18);
-    rect('#fbcfe8', cx + 34, cy - 40, 6, 6);
-    rect('#355730', cx - 46, cy + 28, 18, 18);
-    rect('#fbcfe8', cx - 40, cy + 34, 6, 6);
-    rect('#355730', cx + 28, cy + 28, 18, 18);
-    rect('#fef3c7', cx + 34, cy + 34, 6, 6);
-    // Bancos de madeira nos caminhos
-    rect('#6b4c32', cx - 28, wy + 26, 8, 22);
-    rect('#6b4c32', cx + 20, bh + wy - 48, 8, 22);
-    // Chafariz central (registrado para animação de água 60fps)
-    rect('#8a8579', cx - 30, cy - 30, 60, 60);
-    rect('#2f6e91', cx - 22, cy - 22, 44, 44);
-    rect('#67c2ee', cx - 10, cy - 10, 20, 20);
-    rect('#e0f2fe', cx - 4, cy - 4, 8, 8);
-    CIDADE_ILUM_META.fontes.push({ cx, cy, r: 22 });
-    // Árvores nos 4 quadrantes
-    desenharArvoreDecor(wx + 50, wy + 50, 1.05);
-    desenharArvoreDecor(wx + bw - 54, wy + 50, 0.95);
-    desenharArvoreDecor(wx + 54, wy + bh - 52, 0.95);
-    desenharArvoreDecor(wx + bw - 50, wy + bh - 52, 1.05);
-  };
-
-  // 2. Preencher todos os quarteirões vizinhos ao redor da área ativa (0..CITY_W, 0..CITY_H)
-  const xs = [-MAP_PAD_X, ...vEstradas, CITY_W + MAP_PAD_X];
-  const ys = [-MAP_PAD_Y, ...hEstradas, CITY_H + MAP_PAD_Y];
-
-  for (let iy = 0; iy < ys.length - 1; iy++) {
-    const by0 = ys[iy] + (iy > 0 ? 116 : 24);
-    const by1 = ys[iy + 1] - 24;
-    const bh = by1 - by0;
-    if (bh < 160) continue;
-
-    for (let ix = 0; ix < xs.length - 1; ix++) {
-      const bx0 = xs[ix] + (ix > 0 ? 116 : 24);
-      const bx1 = xs[ix + 1] - 24;
-      const bw = bx1 - bx0;
-      if (bw < 180) continue;
-
-      // Pular a área central onde vivem os 6 quarteirões ativos do usuário!
-      const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
-      if (cx > 0 && cx < CITY_W && cy > 0 && cy < CITY_H) continue;
-
-      // Calçada do quarteirão decorativo
-      rect('#7b766c', bx0 - 16, by0 - 16, bw + 32, bh + 32);
-      rect('#b2aca0', bx0 - 12, by0 - 12, bw + 24, bh + 24);
-      rect('#4c7b3d', bx0, by0, bw, bh);
-
-      // Subdividir o quarteirão em células urbanas variadas (casas, prédios, praças, estacionamentos)
-      const cols = Math.max(1, Math.floor(bw / 320));
-      const rows = Math.max(1, Math.floor(bh / 260));
-      const cw = bw / cols, ch = bh / rows;
-      for (let r = 0; r < rows; r++) {
-        for (let cl = 0; cl < cols; cl++) {
-          const px = bx0 + cl * cw + 22;
-          const py = by0 + r * ch + 22;
-          const pw = cw - 44;
-          const ph = ch - 44;
-          if (pw < 100 || ph < 90) continue;
-          const rnd = hash(ix * 13 + cl, iy * 19 + r, 11);
-          if (rnd < 0.16) {
-            desenharPraca(px, py, pw, ph);
-          } else if (rnd < 0.30) {
-            desenharEstacionamento(px, py, pw, ph, ix + iy + cl);
-          } else if (rnd < 0.62) {
-            desenharPredioComercial(px, py, pw, ph, ix * 7 + r);
-          } else {
-            desenharCasa(px, py, pw, ph, cl * 5 + iy);
-          }
-        }
-      }
-    }
-  }
-
-  // 3. Asfalto das estradas estendidas + faixas + cruzamentos
-  for (const vx of vEstradas) {
-    rect('#333842', vx, -MAP_PAD_Y, 96, MAP_FULL_H);
-    for (let y = -MAP_PAD_Y + 30; y < CITY_H + MAP_PAD_Y; y += 72) {
-      rect('rgba(226,232,240,0.45)', vx + 46, y, 4, 34);
-    }
-  }
-  for (const hy of hEstradas) {
-    const roadH = hy === 952 ? 136 : 96;
-    rect('#333842', -MAP_PAD_X, hy, MAP_FULL_W, roadH);
-    rect('#282d35', -MAP_PAD_X, hy, MAP_FULL_W, 4);
-    rect('#282d35', -MAP_PAD_X, hy + roadH - 4, MAP_FULL_W, 4);
-    const my = hy + (roadH >> 1);
-    for (let x = -MAP_PAD_X + 24; x < CITY_W + MAP_PAD_X; x += 72) {
-      rect('rgba(250,204,21,0.55)', x, my - 2, 36, 4);
-    }
-  }
-
-  // Faixas de pedestres nos cruzamentos externos
-  for (const vx of vEstradas) {
-    for (const hy of hEstradas) {
-      if (vx > 0 && vx < CITY_W && hy > 0 && hy < CITY_H) continue;
-      for (let s = 12; s < 84; s += 14) {
-        rect('rgba(241,245,249,0.55)', vx + s, hy - 14, 8, 12);
-        rect('rgba(241,245,249,0.55)', vx + s, hy + 100, 8, 12);
-      }
-    }
-  }
-
-  // 4. Dessaturação discreta nas quadras externas + vinheta atmosférica nas bordas (foco nos 6 lotes centrais)
-  const padX = Math.round(MAP_PAD_X * S);
-  const padY = Math.round(MAP_PAD_Y * S);
-  const cityW = Math.round(CITY_W * S);
-  const cityH = Math.round(CITY_H * S);
-  ctx.save();
-  ctx.fillStyle = 'rgba(9, 11, 15, 0.24)';
-  ctx.fillRect(0, 0, W, Math.max(0, padY - 6));
-  ctx.fillRect(0, padY + cityH + 6, W, padY);
-  ctx.fillRect(0, Math.max(0, padY - 6), Math.max(0, padX - 6), cityH + 12);
-  ctx.fillRect(padX + cityW + 6, Math.max(0, padY - 6), padX, cityH + 12);
-  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.30, W / 2, H / 2, Math.max(W, H) * 0.60);
-  vg.addColorStop(0, 'rgba(9, 9, 11, 0)');
-  vg.addColorStop(0.72, 'rgba(9, 9, 11, 0.28)');
-  vg.addColorStop(1, 'rgba(9, 9, 11, 0.64)');
-  ctx.fillStyle = vg;
-  ctx.fillRect(0, 0, W, H);
-  ctx.restore();
-
-  return c;
 }
 
 // Cache de Interiores por Porte (Estúdio 4 salas, Agência 6 salas, Sede 10 salas)
@@ -2042,31 +1637,12 @@ export function obterCanvasInteriorPredio(porte = 'sede') {
   if (cacheInteriorPorte.has(chave)) return cacheInteriorPorte.get(chave);
 
   const sp = SPECS_PORTE[chave];
-  const c = document.createElement('canvas');
-  c.width = LOTE_W;
-  c.height = LOTE_H;
+  const c = criarCanvasAuxiliar(LOTE_W, LOTE_H);
   const ctx = c.getContext('2d');
 
-  // Jardins laterais nos lotes de Estúdio e Agência (onde o prédio é mais compacto que o lote!)
-  if (chave !== 'sede') {
-    const esqFim = sp.offsetX + 95;
-    const dirIni = sp.offsetX + 145 + sp.predioW;
-    for (const gx of [160, 320, dirIni + 80, dirIni + 240]) {
-      if (gx > 80 && gx < LOTE_W - 80) {
-        desenharArvore(ctx, gx, 260);
-        desenharArvore(ctx, gx + 40, 560);
-      }
-    }
-    if (esqFim > 260) {
-      // Pergolado / praça lateral do estúdio ou agência
-      R(ctx, '#cfc8ba', 210, 380, Math.min(240, esqFim - 230), 140);
-      desenharCanteiroFlores(ctx, 220, 364, 140, 12);
-      desenharCanteiroFlores(ctx, 220, 524, 140, 12);
-    }
-  }
-
+  desenharJardinsPredio(ctx, sp);
   ctx.save();
-  ctx.translate(sp.offsetX, 0);
+  ctx.translate(sp.offsetX, sp.offsetY);
 
   // Fundação e sombra do edifício
   const bw = sp.predioW;
@@ -2108,7 +1684,7 @@ export function obterCanvasInteriorPredio(porte = 'sede') {
   R(ctx, '#1e293b', mqX, mqY, 88, 22);
   R(ctx, '#38bdf8', mqX + 4, mqY + 3, 80, 16);
   R(ctx, '#d4a017', mqX, mqY + 19, 88, 3);
-  for (let sy = 780; sy < 822; sy += 11) {
+  for (let sy = 780; sy < 802; sy += 11) {
     R(ctx, '#dfd9cd', mqX + 22, sy, 44, 8);
   }
 
@@ -2117,6 +1693,12 @@ export function obterCanvasInteriorPredio(porte = 'sede') {
   return c;
 }
 
+function desenharJardinsPredio(ctx, sp) {
+  const centro = sp.offsetX + 130 + sp.predioW / 2;
+  for (const dx of [-160, 160]) {
+    desenharCanteiroFlores(ctx, centro + dx - 48, 74, 96, 16);
+  }
+}
 
 // Cache de Telhados Arquitetônicos ("Telhado Inteligente" estilo SimCity / The Sims)
 const cacheTelhadoPorte = new Map();
@@ -2125,13 +1707,12 @@ export function obterCanvasTelhadoPredio(porte = 'sede') {
   if (cacheTelhadoPorte.has(chave)) return cacheTelhadoPorte.get(chave);
 
   const sp = SPECS_PORTE[chave];
-  const c = document.createElement('canvas');
-  c.width = LOTE_W;
-  c.height = LOTE_H;
+  const c = criarCanvasAuxiliar(LOTE_W, LOTE_H);
   const ctx = c.getContext('2d');
 
+  desenharJardinsPredio(ctx, sp);
   ctx.save();
-  ctx.translate(sp.offsetX, 0);
+  ctx.translate(sp.offsetX, sp.offsetY);
   const bx = 120, by = 144, bw = sp.predioW + 20, bh = 624;
 
   // Sombra externa profunda do volume arquitetônico
@@ -2230,104 +1811,21 @@ export function obterCanvasTelhadoPredio(porte = 'sede') {
 }
 
 
-export function desenharJanelasAcesasFachada(ctx, geom, trabalhandoQtd, t) {
-  if (trabalhandoQtd <= 0) return;
-  const { lote, offsetX, porte } = geom;
+export function desenharJanelasAcesasFachada(ctx, geom, trabalhandoQtd, solar) {
+  if (solar.night < .04) return;
+  const { lote, offsetX, offsetY, porte } = geom;
   const sp = SPECS_PORTE[porte] || SPECS_PORTE.sede;
-  const bx = lote.x + offsetX + 120, by = lote.y + 144, bw = sp.predioW + 20, bh = 624;
+  const bx = lote.x + offsetX + 120, by = lote.y + offsetY + 144, bw = sp.predioW + 20, bh = 624;
   let k = 0;
   for (let wx = bx + 38; wx < bx + bw - 56; wx += 64, k++) {
     if (Math.abs(wx - (bx + (bw >> 1))) < 55) continue;
-    const acesa = ((k + ((t / 600) | 0)) % Math.max(1, 4 - Math.min(3, trabalhandoQtd))) === 0 || k < trabalhandoQtd * 2;
+    const acesa = (k + lote.idx) % Math.max(2, 5 - Math.min(3, trabalhandoQtd)) === 0;
     if (acesa) {
-      R(ctx, '#fde68a', wx + 2, by + bh - 34, 34, 18);
-      R(ctx, '#fef9c3', wx + 5, by + bh - 31, 14, 12);
+      R(ctx, solar.corLuz, wx + 2, by + bh - 34, 34, 18);
+      R(ctx, '#fff2cd', wx + 5, by + bh - 31, 14, 12);
     }
   }
 }
-
-export function desenharTerrenoDisponivel(ctx, lote, focado = false, zoom = 1, solar = null) {
-  const x = lote.x + 210, y = lote.y + 124, w = lote.w - 420, h = lote.h - 210;
-  const night = solar?.night || 0;
-
-  ctx.save();
-  // Base arquitetônica discreta + filete perimetral de pedra clara
-  R(ctx, focado ? 'rgba(255, 255, 255, 0.085)' : 'rgba(255, 255, 255, 0.025)', x, y, w, h);
-  ctx.strokeStyle = 'rgba(214, 208, 196, 0.22)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x - 12, y - 12, w + 24, h + 24);
-
-  // Marcação arquitetônica tracejada + brilho sutil no hover
-  if (focado) {
-    ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
-    ctx.shadowBlur = 18;
-  }
-  ctx.strokeStyle = focado ? 'rgba(255, 255, 255, 0.90)' : 'rgba(255, 255, 255, 0.30)';
-  ctx.lineWidth = focado ? 3.5 : 2.2;
-  ctx.setLineDash([16, 12]);
-  ctx.strokeRect(x, y, w, h);
-  ctx.setLineDash([]);
-  ctx.shadowColor = 'transparent';
-
-  // Mira arquitetônica sutil no centro do terreno
-  const cx = lote.x + (lote.w >> 1), cy = lote.y + (lote.h >> 1);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(cx - 34, cy); ctx.lineTo(cx + 34, cy);
-  ctx.moveTo(cx, cy - 26); ctx.lineTo(cx, cy + 26);
-  ctx.stroke();
-
-  // 4 Balizadores arquitetônicos baixos nas quinas (emitem luz quente sutil no crepúsculo/noite)
-  const marcos = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
-  for (const [mx, my] of marcos) {
-    if (night > 0.06) {
-      const g = ctx.createRadialGradient(mx, my, 2, mx, my, 46);
-      g.addColorStop(0, `rgba(254, 240, 138, ${(0.42 * night).toFixed(3)})`);
-      g.addColorStop(0.45, `rgba(251, 191, 36, ${(0.16 * night).toFixed(3)})`);
-      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(mx, my, 46, 0, Math.PI * 2); ctx.fill();
-    }
-    R(ctx, 'rgba(0, 0, 0, 0.34)', mx - 6, my - 3, 16, 14);
-    R(ctx, focado ? '#fafafa' : '#d6d0c4', mx - 8, my - 8, 16, 16);
-    R(ctx, night > 0.15 ? '#fde68a' : (focado ? '#09090b' : '#57534e'), mx - 4, my - 4, 8, 8);
-  }
-
-  // Pill translúcida monocromática legível em qualquer zoom ("Lote X · + Fundar")
-  const esc = Math.min(3.0, Math.max(0.95, 1 / Math.max(0.28, zoom)));
-  const pw = 172 * esc;
-  const ph = 36 * esc;
-  const rad = 18 * esc;
-  const px = cx - pw / 2;
-  const py = cy - ph / 2 - (focado ? 3 * esc : 0);
-
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = 16 * esc;
-  ctx.shadowOffsetY = 4 * esc;
-
-  ctx.beginPath();
-  ctx.roundRect(px, py, pw, ph, rad);
-  ctx.fillStyle = focado ? 'rgba(250, 250, 250, 0.96)' : 'rgba(10, 10, 12, 0.72)';
-  ctx.fill();
-
-  ctx.shadowColor = 'transparent';
-  ctx.lineWidth = 1.3 * esc;
-  ctx.strokeStyle = focado ? '#ffffff' : 'rgba(255, 255, 255, 0.22)';
-  ctx.stroke();
-
-  ctx.fillStyle = focado ? '#09090b' : '#fafafa';
-  ctx.font = `600 ${Math.round(13 * esc)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`Lote ${lote.idx + 1} · + Fundar`, cx, py + ph / 2 + 0.5 * esc);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.restore();
-}
-
-// Retrocompatibilidade
-export const criarCanvasMundoEstatico = criarCanvasCidadeBase;
 
 // ============================================================================
 // DETALHES DINÂMICOS POR EDIFÍCIO ABERTO (60 FPS)
@@ -2440,7 +1938,7 @@ export function atribuirPosicoesAgentesCidade(agentesMap, listaProjetos = []) {
 
   for (const proj of listaProjetos) {
     const geom = obterGeometriaPredio(proj.lote, proj.porte);
-    const ox = geom.lote.x + geom.offsetX, oy = geom.lote.y;
+    const ox = geom.lote.x + geom.offsetX, oy = geom.lote.y + geom.offsetY;
     const contadoresSala = {};
     let idxCopa = 0, idxCama = 0;
 
@@ -2658,6 +2156,19 @@ function lerpRgba(c1, c2, t) {
   return `rgba(${Math.round(lerp(c1[0], c2[0], k))},${Math.round(lerp(c1[1], c2[1], k))},${Math.round(lerp(c1[2], c2[2], k))},${lerp(c1[3], c2[3], k).toFixed(3)})`;
 }
 
+// Horários locais e níveis de luz usados pelo ciclo automático.
+const MARCOS_SOLARES = [
+  [5.5, [17, 24, 49, .48], 1, 0],
+  [6.4, [240, 139, 106, .16], .42, .65],
+  [7.5, [244, 206, 157, .05], 0, .1],
+  [12, [24, 39, 60, .03], 0, 0],
+  [15.5, [241, 193, 126, .05], 0, .12],
+  [17.65, [233, 149, 87, .17], .12, .82],
+  [18.25, [195, 118, 108, .23], .28, .58],
+  [18.85, [72, 66, 112, .32], .68, .22],
+  [19.5, [17, 24, 49, .48], 1, 0]
+];
+
 export function obterEstadoSolar(modo = 'auto', agora = new Date()) {
   let horaNum = agora.getHours() + agora.getMinutes() / 60 + agora.getSeconds() / 3600;
   if (modo === 'manha') horaNum = 8.25;
@@ -2668,89 +2179,76 @@ export function obterEstadoSolar(modo = 'auto', agora = new Date()) {
   const mm = String(Math.floor((horaNum % 1) * 60)).padStart(2, '0');
   const horaFmt = `${hh}:${mm}`;
 
-  // Sombras solares: longas para oeste de manhã, curtas ao meio-dia, longas para leste no fim de tarde
-  const diaProgresso = Math.max(0, Math.min(1, (horaNum - 5.5) / 13.5)); // 05:30 -> 19:00
-  const ehDiaSol = horaNum >= 5.5 && horaNum <= 19.25;
-  const sunDx = ehDiaSol ? lerp(-34, 38, diaProgresso) : 14;
-  const sunDy = ehDiaSol ? lerp(20, 10, Math.sin(diaProgresso * Math.PI)) : 16;
+  // Luz e atmosfera interpoladas entre os horários locais de referência.
+  const indice = MARCOS_SOLARES.findIndex(([hora]) => hora > horaNum);
+  const [inicio, fim] = indice > 0 ? MARCOS_SOLARES.slice(indice - 1, indice + 1) : [MARCOS_SOLARES[0], MARCOS_SOLARES[0]];
+  const p = inicio === fim ? 0 : (horaNum - inicio[0]) / (fim[0] - inicio[0]);
+  const suave = p * p * (3 - 2 * p);
+  const [tintaInicial, noiteInicial, douradoInicial] = inicio.slice(1);
+  const [tintaFinal, noiteFinal, douradoFinal] = fim.slice(1);
+  const night = lerp(noiteInicial, noiteFinal, suave);
+  const golden = lerp(douradoInicial, douradoFinal, suave);
+  const tintColor = lerpRgba(tintaInicial, tintaFinal, suave);
+  const fase = horaNum < 5.5 || horaNum >= 19.5 ? 'Noite' :
+    horaNum < 7.5 ? 'Amanhecer' : horaNum < 15.5 ? 'Manhã' :
+      horaNum < 18.25 ? 'Tarde' : 'Entardecer';
 
-  // 5 fases contínuas
-  const cNoite = [10, 15, 34, 0.56];
-  const cAmanhecer = [251, 146, 120, 0.16];
-  const cDia = [15, 23, 42, 0.03];
-  const cTarde = [245, 130, 56, 0.22];
-  const cCrepusculo = [30, 34, 82, 0.42];
-
-  let fase = 'Noite', tintColor = lerpRgba(cNoite, cNoite, 0), night = 1, golden = 0, shadowAlpha = 0.22;
-
-  if (horaNum >= 5.5 && horaNum < 7.5) {
-    // 1. Amanhecer (05:30 - 07:30)
-    const k = (horaNum - 5.5) / 2.0;
-    fase = 'Amanhecer';
-    tintColor = k < 0.5 ? lerpRgba(cNoite, cAmanhecer, k * 2) : lerpRgba(cAmanhecer, cDia, (k - 0.5) * 2);
-    night = Math.max(0, 1 - k * 1.6);
-    golden = Math.sin(k * Math.PI) * 0.75;
-    shadowAlpha = lerp(0.24, 0.34, k);
-  } else if (horaNum >= 7.5 && horaNum < 15.5) {
-    // 2. Dia (07:30 - 15:30)
-    fase = 'Dia';
-    tintColor = lerpRgba(cDia, cDia, 0);
-    night = 0;
-    golden = 0;
-    shadowAlpha = 0.32;
-  } else if (horaNum >= 15.5 && horaNum < 18.25) {
-    // 3. Fim de Tarde / Golden Hour (15:30 - 18:15)
-    const k = (horaNum - 15.5) / 2.75;
-    fase = 'Fim de tarde';
-    tintColor = lerpRgba(cDia, cTarde, k);
-    night = Math.max(0, (k - 0.65) * 0.45);
-    golden = Math.sin(k * Math.PI * 0.85);
-    shadowAlpha = lerp(0.32, 0.42, k);
-  } else if (horaNum >= 18.25 && horaNum < 19.5) {
-    // 4. Crepúsculo (18:15 - 19:30)
-    const k = (horaNum - 18.25) / 1.25;
-    fase = 'Crepúsculo';
-    tintColor = k < 0.5 ? lerpRgba(cTarde, cCrepusculo, k * 2) : lerpRgba(cCrepusculo, cNoite, (k - 0.5) * 2);
-    night = lerp(0.16, 1, k);
-    golden = Math.max(0, (1 - k * 1.8) * 0.65);
-    shadowAlpha = lerp(0.40, 0.24, k);
-  } else {
-    // 5. Noite (19:30 - 05:30)
-    fase = 'Noite';
-    tintColor = lerpRgba(cNoite, cNoite, 0);
-    night = 1;
-    golden = 0;
-    shadowAlpha = 0.22;
-  }
-
-  return { fase, horaFmt, horaNum, sunDx, sunDy, shadowAlpha, tintColor, night, golden };
+  // O azimute percorre o eixo leste–oeste. A projeção comprime a profundidade.
+  const arco = Math.PI * Math.max(0, Math.min(1, (horaNum - 5.5) / 13.75));
+  const elevacao = Math.sin(arco);
+  const deslocamento = Math.min(140, 31 / (.18 + elevacao));
+  const sunDx = lerp(-Math.cos(arco) * deslocamento, 12, night);
+  const sunDy = lerp((.24 + .35 * elevacao) * deslocamento, 15, night);
+  return {
+    fase, horaFmt, horaNum, sunDx, sunDy, tintColor, night, golden,
+    shadowAlpha: lerp(.29 + elevacao * .10, .14, night),
+    penumbra: lerp(.22 - elevacao * .10, .45, night),
+    corLuz: lerpRgba([255, 213, 149, 1], [255, 233, 187, 1], night)
+  };
 }
 
-export function desenharSombrasDinamicasCidade(ctx, solar, projetos = []) {
-  if (!solar) return;
+function estaNaVista(x, y, w, h, vista) {
+  return x <= vista.x + vista.w && x + w >= vista.x &&
+    y <= vista.y + vista.h && y + h >= vista.y;
+}
+
+export function desenharSombrasDinamicasCidade(ctx, solar, sombras, geometrias, vista) {
   ctx.save();
-  ctx.fillStyle = `rgba(6, 10, 18, ${solar.shadowAlpha.toFixed(3)})`;
-  for (const p of CIDADE_ILUM_META.predios) {
-    const dx = solar.sunDx * p.altura;
-    const dy = solar.sunDy * p.altura;
-    ctx.fillRect(p.x + dx, p.y + dy, p.w, p.h);
-  }
-  for (const proj of projetos) {
-    const geom = obterGeometriaPredio(proj.lote, proj.porte);
-    const b = geom.predioBox;
-    ctx.fillRect(b.x + solar.sunDx * 1.4, b.y + solar.sunDy * 1.4, b.w, b.h);
-  }
+  ctx.fillStyle = '#122235';
+  const projetar = ({ x, y, w, h, altura }) => {
+    const dx = solar.sunDx * altura, dy = solar.sunDy * altura;
+    const alcance = 1 + solar.penumbra;
+    if (!estaNaVista(x + Math.min(0, dx) * alcance, y, w + Math.abs(dx) * alcance, h + dy * alcance, vista)) return;
+
+    // O contorno liga as faces externas à sombra. Cada objeto mantém um caminho curto.
+    const base = y + h, lateral = dx < 0 ? x : x + w;
+    const oposto = dx < 0 ? x + w : x;
+    for (const [fator, alpha] of [[alcance, .30], [1, .70]]) {
+      const sx = dx * fator, sy = dy * fator;
+      ctx.globalAlpha = solar.shadowAlpha * alpha;
+      ctx.beginPath();
+      ctx.moveTo(lateral, y);
+      ctx.lineTo(lateral + sx, y + sy);
+      ctx.lineTo(lateral + sx, base + sy);
+      ctx.lineTo(oposto + sx, base + sy);
+      ctx.lineTo(oposto, base);
+      ctx.lineTo(lateral, base);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+  for (const sombra of sombras) projetar(sombra);
+  for (const { predioBox } of geometrias.values()) projetar({ ...predioBox, altura: 1.55 });
   ctx.restore();
 }
 
-export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar) {
-  if (!solar) return;
-
+export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar, camadas, vista) {
+  const { fontes, predios } = camadas.meta;
   // 1. Animação suave de água nas fontes das praças e rotatórias (60fps)
   ctx.save();
-  for (let i = 0; i < CIDADE_ILUM_META.fontes.length; i++) {
-    const f = CIDADE_ILUM_META.fontes[i];
-    const phase = ((t * 0.0008 + i * 0.37) % 1);
+  for (const f of fontes) {
+    if (!estaNaVista(f.cx - f.r, f.cy - f.r, f.r * 2, f.r * 2, vista)) continue;
+    const phase = (t * 0.0008 + f.cx * 0.013 + f.cy * 0.019) % 1;
     ctx.strokeStyle = `rgba(224, 242, 254, ${(0.55 * (1 - phase)).toFixed(3)})`;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -2763,8 +2261,8 @@ export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar) {
   if (solar.golden > 0.05) {
     ctx.save();
     ctx.fillStyle = `rgba(253, 186, 116, ${(0.18 * solar.golden).toFixed(3)})`;
-    for (const p of CIDADE_ILUM_META.predios) {
-      ctx.fillRect(p.x + 6, p.y + 6, p.w - 12, 4);
+    for (const p of predios) {
+      if (estaNaVista(p.x + 6, p.y + 6, p.w - 12, 4, vista)) ctx.fillRect(p.x + 6, p.y + 6, p.w - 12, 4);
     }
     ctx.restore();
   }
@@ -2772,35 +2270,26 @@ export function desenharIluminacaoEAnimacoesCidade(ctx, t, solar) {
   // 3. Banho atmosférico contínuo do horário (Amanhecer / Dia / Golden Hour / Crepúsculo / Noite)
   ctx.save();
   ctx.fillStyle = solar.tintColor;
-  ctx.fillRect(-MAP_PAD_X, -MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H);
+  const { x, y, w, h } = vista;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = lerpRgba([192, 226, 217, .58], [164, 193, 223, .32], solar.night);
+  for (const reflexo of camadas.meta.reflexos) {
+    const { x, y, w } = reflexo;
+    if (!estaNaVista(x, y, w, 10, vista)) continue;
+    ctx.globalAlpha = .40 + .33 * Math.sin(t / 880 + x / 117);
+    ctx.fillRect(x, y, w, 5);
+    ctx.fillRect(x + w * .23, y + 9, w * .46, 3);
+  }
   ctx.restore();
 
   // 4. Luzes urbanas noturnas e de crepúsculo (janelas orgânicas estáveis + halos aditivos dos postes)
-  if (solar.night > 0.04) {
-    const n = solar.night;
+  if (camadas.luzes.length) {
     ctx.save();
-    // Janelas acesas de forma orgânica (seed fixa por janela — nunca piscam)
-    for (const p of CIDADE_ILUM_META.predios) {
-      for (const j of p.janelas) {
-        if (j.seed < 0.36) continue; // ~36% ficam apagadas para naturalidade
-        const quente = j.seed > 0.56;
-        ctx.fillStyle = quente
-          ? `rgba(253, 224, 130, ${(0.88 * n).toFixed(3)})`
-          : `rgba(186, 230, 253, ${(0.68 * n).toFixed(3)})`;
-        ctx.fillRect(j.x, j.y, j.w, j.h);
-      }
-    }
-    // Halos radiais quentes nos postes iluminando calçadas e faixas
-    ctx.globalCompositeOperation = 'lighter';
-    for (const ps of CIDADE_ILUM_META.postes) {
-      const r = 115;
-      const g = ctx.createRadialGradient(ps.x, ps.y, 3, ps.x, ps.y, r);
-      g.addColorStop(0, `rgba(254, 240, 138, ${(0.42 * n).toFixed(3)})`);
-      g.addColorStop(0.35, `rgba(251, 191, 36, ${(0.18 * n).toFixed(3)})`);
-      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(ps.x, ps.y, r, 0, Math.PI * 2); ctx.fill();
-    }
+    ctx.globalAlpha = solar.night;
+    for (const camada of camadas.luzes) desenharCamadaMapa(ctx, camada, vista);
     ctx.restore();
   }
 }

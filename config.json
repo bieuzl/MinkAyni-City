@@ -8,7 +8,7 @@
     "cooldownMinPadrao": 5,
     "descansoAutoRateLimit": true,
     "usarPrompter": true,
-    "revisaoPadrao": true,
+    "revisaoPadrao": false,
     "usarQA": true,
     "fallbackEntreSalas": true,
     "incluirEstadoBriefing": true,
@@ -95,8 +95,8 @@
         "exec",
         "--sandbox",
         "workspace-write",
-        "--ask-for-approval",
-        "never"
+        "-c",
+        "approval_policy=\"never\""
       ],
       "modoPermissao": "workspace-write",
       "descricao": "OpenAI Codex CLI não-interativo"

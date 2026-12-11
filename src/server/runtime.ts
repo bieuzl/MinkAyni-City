@@ -22,7 +22,7 @@ import { criarTerminalIntegrado } from '../services/terminal.js';
 type BancoRuntime = Parameters<typeof criarHandlerApi>[0]['db']
   & Parameters<typeof criarRuntimeProjetos>[0]['db']
   & Parameters<typeof criarOrquestradorProjetos>[0]['db']
-  & Pick<BancoAyllu, 'limparHistorico' | 'importarConfigBackup'>;
+  & Pick<BancoAyllu, 'limparHistorico' | 'importarConfigBackup' | 'obterOnboarding' | 'salvarOnboarding'>;
 
 interface DependenciasServidor {
   appVersion: string;
@@ -73,7 +73,7 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
 
   const orquestrador = criarOrquestradorProjetos({
     PROJETOS, CONTAS, obterConfig, orq, flux, seg, estatisticas, skillsLista, mcpsLista,
-    DIRETRIZES_SETOR, ad, git, sh, analisarComando, aprovacoesCmd, dataDir,
+    DIRETRIZES_SETOR, ad, contaEstaPronta: conexoesIa.contaEstaPronta, git, sh, analisarComando, aprovacoesCmd, dataDir,
     blockedRoots: raizesBloqueadasProjeto, persistirConfigDisco, db, send, snap
   });
   const cicloTimer = setInterval(() => orquestrador.ciclarProjetos(amb().limpezaAutoMin), 1000);
@@ -88,6 +88,7 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
       PROJETOS, CONTAS, config, versao,
       serializarProjeto: orquestrador.serializarProjeto,
       contaEstaPronta: conexoesIa.contaEstaPronta,
+      onboarding: db.obterOnboarding(),
       obterResumoBanco: db.obterResumoBanco,
       clisDetectadas: cli.obterClisDetectadas(),
       integracoesStatus: integracoes.obterIntegracoesStatus()
@@ -146,6 +147,7 @@ export function criarRuntimeServidor({ appVersion, versao, root, armazenamento, 
 
   return {
     config, projetos, git, cli, integracoes, notas, conexoesIa, orquestrador,
+    salvarOnboarding: db.salvarOnboarding,
     executarTerminal, tratarApiHttp, pararFilhos, snap, atualizarGitInfoCidade,
     atualizarEstadoInicial, lerRecursos, resetarEstadoLimpo, encerrarProcessos,
     recuperarOrfaos: executorCli.recuperarOrfaos,

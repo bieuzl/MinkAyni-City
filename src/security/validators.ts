@@ -46,7 +46,7 @@ const configBackupObjSchema = configPersistidaSchema.extend({
   prefixoCommit: z.string().max(120).optional(),
   permitirEscritaApi: z.boolean().optional(),
   contas: z.array(registroConfigSchema).max(50).optional(),
-  projetos: z.array(projetoPersistidoSchema).max(12).optional(),
+  projetos: z.array(projetoPersistidoSchema).optional(),
   skills: z.array(registroConfigSchema).max(100).optional(),
   mcps: z.array(registroConfigSchema).max(100).optional()
 });

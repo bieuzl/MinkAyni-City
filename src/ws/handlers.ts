@@ -25,7 +25,7 @@ function mensagemErro(erro: unknown) {
 
 export function criarHandlersWs({ runtime, conexoes, obterSessao }: DependenciasWs) {
   const {
-    config, projetos, orquestrador, cli, integracoes, conexoesIa, git, notas, snap,
+    config, projetos, orquestrador, cli, integracoes, conexoesIa, git, notas, snap, salvarOnboarding,
     executarTerminal, lerRecursos, resetarEstadoLimpo, pararFilhos, atualizarGitInfoCidade, raizesBloqueadasProjeto
   } = runtime;
   const { amb, aprovacoesCmd } = config;
@@ -65,25 +65,59 @@ export function criarHandlersWs({ runtime, conexoes, obterSessao }: Dependencias
       const idProjeto = typeof d.projetoId === 'string' ? d.projetoId : undefined;
 
       if (d.t === 'comando' && String(d.texto || '').trim()) {
-        const rt = localizarProjeto(idProjeto);
+        const onboarding = d.onboarding === true;
+        const rt = onboarding ? PROJETOS.get(idProjeto ?? '') : localizarProjeto(idProjeto);
+        const avisar = (tipo: string, mensagem: string) => responder(onboarding
+          ? { t: 'onboardingPedido', ok: false, erro: mensagem }
+          : { t: 'avisoSistema', tipo, mensagem });
         if (!rt) {
-          responder({ t: 'avisoSistema', tipo: 'sem-projeto', mensagem: 'Nenhum projeto ativo. Funde um projeto em um lote apontando para uma pasta local existente.' });
+          avisar('sem-projeto', 'Nenhum projeto ativo. Funde um projeto em um lote apontando para uma pasta local existente.');
           return;
         }
-        if (!Object.keys(CONTAS).length || !algumaIaConectada()) {
-          responder({ t: 'avisoSistema', tipo: 'sem-ia', mensagem: 'Nenhuma IA conectada. Configure uma CLI local, API Key ou Ollama em Motores IA antes de enviar pedidos.' });
+        if (!Object.values(CONTAS).some(c => c.adapter && c.adapter !== 'demo') || (onboarding && !algumaIaConectada())) {
+          avisar('sem-ia', 'Nenhuma IA conectada. Configure uma CLI local, API Key ou Ollama em Motores IA antes de enviar pedidos.');
           return;
         }
         if (!Object.keys(rt.A).length) {
-          responder({ t: 'avisoSistema', tipo: 'sem-agentes', mensagem: 'Este projeto ainda não possui agentes. Crie sua equipe em Equipes antes de enviar pedidos.' });
+          avisar('sem-agentes', 'Este projeto ainda não possui agentes. Crie sua equipe em Equipes antes de enviar pedidos.');
           return;
+        }
+        if (onboarding && !rt.pastaValida) {
+          avisar('sem-projeto', 'A pasta do projeto está indisponível. Volte ao primeiro passo e selecione uma pasta válida.');
+          return;
+        }
+        if (onboarding) {
+          try {
+            salvarOnboarding('concluido');
+          } catch (err) {
+            avisar('onboarding', mensagemErro(err));
+            return;
+          }
         }
         enfileirarPedidoProjeto(rt, {
           texto: String(d.texto).trim().slice(0, 4000),
-          modo: d.modo === 'revisar' ? 'revisar' : 'auto',
+          modo: d.modo === 'chat' ? 'chat' : d.modo === 'tarefa' || (onboarding && d.modo === 'revisar') ? 'tarefa' : 'auto',
+          revisarPrompt: d.revisarPrompt === true || d.modo === 'revisar',
           salaAlvo: String(d.salaAlvo || 'auto'),
           agenteAlvo: d.agenteAlvo ? String(d.agenteAlvo) : ''
         });
+        if (onboarding) responder({ t: 'onboardingPedido', ok: true });
+      } else if (d.t === 'definirRevisaoPadrao' && typeof d.valor === 'boolean') {
+        try {
+          config.definirRevisaoPadrao(d.valor);
+          persistirConfigDisco();
+          snap();
+        } catch (err) {
+          responder({ t: 'configSalva', ok: false, erro: mensagemErro(err) });
+        }
+      } else if (d.t === 'pularOnboarding') {
+        try {
+          salvarOnboarding('pulado');
+          responder({ t: 'onboardingPulado', ok: true });
+          snap();
+        } catch (err) {
+          responder({ t: 'onboardingPulado', ok: false, erro: mensagemErro(err) });
+        }
       } else if (d.t === 'aprovar') {
         if (typeof d.id === 'number') resolverRevisao(d.id, String(d.prompt ?? '').slice(0, 8000));
       } else if (d.t === 'descartar') {
@@ -106,16 +140,31 @@ export function criarHandlersWs({ runtime, conexoes, obterSessao }: Dependencias
         const par = localizarAgenteGlobal(String(d.id));
         if (par) acorda(par.rt, par.ag, true);
       } else if (d.t === 'criarProjetoLote') {
+        const onboarding = d.onboarding === true;
         try {
-          const { id, lote } = criarProjetoLote(d);
-          sincronizarCidade();
-          persistirConfigDisco();
+          let loteLivre = 0;
+          if (onboarding) {
+            const ocupados = new Set([...PROJETOS.values()].map(rt => rt.lote));
+            while (ocupados.has(loteLivre)) loteLivre++;
+          }
+          const { id, lote } = criarProjetoLote(onboarding
+            ? { ...d, lote: loteLivre, equipeInicial: 'estrutura', criarPasta: d.criarPasta === true }
+            : { ...d, criarPasta: false });
+          try {
+            if (onboarding) salvarOnboarding('pendente');
+            sincronizarCidade();
+            persistirConfigDisco();
+          } catch (err) {
+            removerProjeto(id);
+            sincronizarCidade();
+            throw err;
+          }
           const novoRt = PROJETOS.get(id);
           if (novoRt) await atualizarGitInfoProjeto(novoRt);
           snap();
-          responder({ t: 'projetoCriado', ok: true, projetoId: id, lote });
+          responder({ t: 'projetoCriado', ok: true, projetoId: id, lote, onboarding });
         } catch (err) {
-          responder({ t: 'projetoCriado', ok: false, erro: mensagemErro(err) });
+          responder({ t: 'projetoCriado', ok: false, erro: mensagemErro(err), onboarding });
         }
       } else if (d.t === 'removerProjeto' && d.projetoId) {
         removerProjeto(d.projetoId);
@@ -135,17 +184,18 @@ export function criarHandlersWs({ runtime, conexoes, obterSessao }: Dependencias
           responder({ t: 'configSalva', ok: false, erro: mensagemErro(err) });
         }
       } else if (d.t === 'salvarContasIa') {
+        const onboarding = d.onboarding === true;
         try {
           config.salvarContasIa(d.contas, d.agentePadrao, CONTAS);
           sincronizarCidade();
           persistirConfigDisco();
           snap();
-          responder({ t: 'contasIaAtualizadas', ok: true, total: Object.keys(CONTAS).length });
+          responder({ t: 'contasIaAtualizadas', ok: true, total: Object.keys(CONTAS).length, onboarding });
         } catch (err) {
-          responder({ t: 'contasIaAtualizadas', ok: false, erro: mensagemErro(err) });
+          responder({ t: 'contasIaAtualizadas', ok: false, erro: mensagemErro(err), onboarding });
         }
       } else if (d.t === 'testarConta' && d.conta) {
-        responder({ t: 'resultadoTesteConta', ...await testarConta(d.conta as Parameters<typeof testarConta>[0]) });
+        responder({ t: 'resultadoTesteConta', onboarding: d.onboarding === true, ...await testarConta(d.conta as Parameters<typeof testarConta>[0]) });
       } else if (d.t === 'testarMcp' && d.mcp) {
         responder({ t: 'resultadoTesteMcp', ...await testarMcp(d.mcp as Parameters<typeof testarMcp>[0]) });
       } else if (d.t === 'verificarIntegracoes') {

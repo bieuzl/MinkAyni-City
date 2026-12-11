@@ -237,4 +237,140 @@ describe('Schemas Zod, Docker execDocker e Regressao do Hotfix P0 (salvarContasI
     }, msg => msg.t === 'terminalSaida' && msg.tipo === 'done');
     assert.deepEqual(terminal, { t: 'terminalSaida', sessaoId: 'terminal-teste', tipo: 'done', codigo: 1 });
   });
+
+  it('WebSocket separa Chat de Tarefa e transmite stdout, stderr e resposta antes do exit', { timeout: 12000 }, async t => {
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-chat-projeto-'));
+    t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
+    const continuar = path.join(tmpDir, 'continuar-chat');
+    const script = path.join(tmpDir, 'cli-chat.cjs');
+    fs.writeFileSync(script, `
+      const fs = require('node:fs');
+      process.stdin.resume();
+      process.stdin.on('end', () => {
+        if (process.argv.at(-1).endsWith('Falha de teste?')) {
+          process.stderr.write('401 Unauthorized: autenticação expirada\\n');
+          process.exitCode = 7;
+          return;
+        }
+        process.stdout.write('Sou a ');
+        process.stderr.write('CLI em execução\\n');
+        const timer = setInterval(() => {
+          if (!fs.existsSync(process.argv[2])) return;
+          clearInterval(timer);
+          process.stdout.write('IA do teste.');
+        }, 20);
+      });
+    `);
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${porta}`,
+      [WS_SUBPROTOCOL_APP, `${WS_SUBPROTOCOL_TOKEN_PREFIX}${sessionToken}`],
+      { headers: { Origin: `http://127.0.0.1:${porta}` } }
+    );
+    t.after(() => ws.terminate());
+    await once(ws, 'open', { signal: AbortSignal.timeout(5000) });
+    const eventos = [];
+    ws.on('message', raw => eventos.push(JSON.parse(String(raw))));
+    async function pedir(dados, aceita) {
+      const desde = eventos.length;
+      const mensagens = on(ws, 'message', { signal: AbortSignal.timeout(5000) });
+      ws.send(JSON.stringify(dados));
+      try {
+        for await (const [raw] of mensagens) {
+          const msg = JSON.parse(String(raw));
+          if (aceita(msg)) return msg;
+        }
+      } catch (erro) {
+        const ultimos = eventos.slice(desde).filter(msg => msg.t !== 'snap').map(msg => [msg.t, msg.tipo, msg.agente, msg.msg]);
+        throw new Error(`Resposta inesperada para ${dados.t} (${dados.modo || ''} ${dados.texto || ''}): ${JSON.stringify(ultimos)}`, { cause: erro });
+      }
+    }
+    const conta = { id: 'A', adapter: 'cli', nome: 'CLI de teste', comando: process.execPath, args: [script, continuar, 'argumento-privado'] };
+    assert.equal((await pedir({ t: 'salvarContasIa', contas: [conta] }, msg => msg.t === 'contasIaAtualizadas')).ok, true);
+    assert.equal(eventos.findLast(msg => msg.t === 'snap').configCompleta.orquestracao.revisaoPadrao, false);
+    const { ok, projetoId, erro } = await pedir({
+      t: 'criarProjetoLote', lote: 2, porte: 'sede', equipeInicial: 'estrutura', nome: 'Chat', pasta
+    }, msg => msg.t === 'projetoCriado');
+    assert.equal(ok, true, erro);
+    await pedir({ t: 'definirRevisaoPadrao', valor: true }, msg =>
+      msg.t === 'snap' && msg.configCompleta.orquestracao.revisaoPadrao === true);
+
+    const pedido = { t: 'comando', projetoId, modo: 'auto', revisarPrompt: true, texto: 'qual seu modelo ?' };
+    const resposta = 'Sou a IA do teste.';
+    const agentesChamados = turno => turno.filter(msg => msg.t === 'execucaoIa' && msg.tipo === 'inicio').map(msg => msg.agente);
+    const verificarRespostaUnica = turno => {
+      assert.deepEqual(turno.filter(msg => msg.t === 'log' && msg.tipo === 'chat-resposta').map(msg => msg.msg), [resposta]);
+      assert.ok(!turno.some(msg => msg.t === 'log' && msg.tipo !== 'chat-resposta' && msg.msg.includes(resposta)));
+    };
+    const inicio = eventos.length;
+    const parcial = await pedir(pedido, msg => msg.t === 'execucaoIa' && msg.tipo === 'resposta');
+    assert.equal(parcial.texto, 'Sou a ');
+    assert.equal(parcial.agente, 'Diretor Geral');
+    const execucao = msg => msg.t === 'execucaoIa' && msg.execucaoId === parcial.execucaoId;
+    assert.equal(eventos.some(msg => execucao(msg) && msg.tipo === 'fim'), false);
+    const fim = on(ws, 'message', { signal: AbortSignal.timeout(5000) });
+    try {
+      fs.writeFileSync(continuar, '');
+      for await (const [raw] of fim) {
+        const msg = JSON.parse(String(raw));
+        if (execucao(msg) && msg.tipo === 'fim') { assert.equal(msg.codigo, 0); break; }
+      }
+    } finally {
+      await fim.return();
+    }
+    const turno = eventos.slice(inicio);
+    assert.deepEqual(agentesChamados(turno), ['Diretor Geral']);
+    assert.deepEqual(turno.filter(msg => execucao(msg) && msg.tipo === 'stdout').map(msg => msg.texto), ['Sou a ', 'IA do teste.']);
+    const diagnostico = turno.findIndex(msg => execucao(msg) && msg.tipo === 'stderr' && msg.texto.includes('CLI em execução'));
+    assert.ok(diagnostico >= 0 && diagnostico < turno.findIndex(msg => execucao(msg) && msg.tipo === 'fim'));
+    assert.doesNotMatch(turno.find(msg => execucao(msg) && msg.tipo === 'comando').texto, /argumento-privado|qual seu modelo/);
+    verificarRespostaUnica(turno);
+    assert.equal(turno.some(msg => msg.t === 'revisar' || msg.t === 'passagem'), false);
+
+    for (const dados of [
+      { texto: 'qual modelo é voce ?', salaAlvo: 'core' },
+      { texto: 'corrija o bug no arquivo X', modo: 'chat', salaAlvo: 'core', agenteAlvo: `${projetoId}_dev1` },
+      { texto: 'qual seu modelo ?', modo: 'revisar' }
+    ]) {
+      const desde = eventos.length;
+      await pedir({ ...pedido, ...dados }, msg => msg.t === 'execucaoIa' && msg.tipo === 'fim' && msg.estado === 'ok');
+      const conversa = eventos.slice(desde);
+      assert.deepEqual(agentesChamados(conversa), ['Diretor Geral']);
+      verificarRespostaUnica(conversa);
+      assert.ok(!conversa.some(msg => msg.t === 'revisar' || msg.t === 'passagem'));
+    }
+
+    const entregue = msg => msg.t === 'log' && msg.tipo === 'ok' && msg.msg.startsWith('Entregue ao Diretor');
+    for (const [dados, agenteExecucao] of [
+      [{ modo: 'tarefa', texto: 'qual seu modelo ?', revisarPrompt: false }, 'Dev Alfa'],
+      [{ modo: 'tarefa', texto: 'prepare a entrega', revisarPrompt: true }, 'Maestro de PRs'],
+      [{ modo: 'auto', texto: 'corrija o bug no arquivo X', revisarPrompt: true, salaAlvo: 'core' }, 'Dev Alfa'],
+      [{ modo: 'auto', texto: 'rode os testes', revisarPrompt: false }, 'Dev Alfa']
+    ]) {
+      const desde = eventos.length;
+      const resultado = dados.revisarPrompt
+        ? await pedir({ ...pedido, ...dados }, msg => msg.t === 'revisar')
+        : await pedir({ ...pedido, ...dados }, entregue);
+      if (dados.revisarPrompt) {
+        assert.deepEqual(agentesChamados(eventos.slice(desde)), ['Arquiteto de Prompt']);
+        await pedir({ t: 'aprovar', id: resultado.id, prompt: resultado.prompt }, entregue);
+      } else {
+        assert.ok(!eventos.slice(desde).some(msg => msg.t === 'revisar'));
+      }
+      const tarefa = eventos.slice(desde);
+      assert.deepEqual(agentesChamados(tarefa), [
+        ...(dados.revisarPrompt ? ['Arquiteto de Prompt'] : []), agenteExecucao, 'Verificador QA'
+      ], dados.texto);
+      verificarRespostaUnica(tarefa);
+      assert.match(tarefa.find(entregue).msg, /^Entregue ao Diretor · Concluído em \d+s$/);
+    }
+
+    const falha = await pedir({ ...pedido, texto: 'Falha de teste?' }, msg => msg.t === 'log' && msg.tipo === 'chat-erro');
+    assert.match(falha.msg, /código 7.*\nstderr\n.*401 Unauthorized: autenticação expirada/);
+    assert.equal(eventos.find(msg => msg.execucaoId === falha.execucaoId && msg.tipo === 'fim').texto, falha.msg);
+    assert.ok(eventos.some(msg => msg.execucaoId === falha.execucaoId && msg.tipo === 'stderr'));
+    assert.doesNotMatch(falha.msg, /indisponível/i);
+    await pedir({ t: 'salvarContasIa', contas: [{ ...conta, comando: 'ayllu-cli-inexistente-teste' }] }, msg => msg.t === 'contasIaAtualizadas');
+    const ausente = await pedir(pedido, msg => msg.t === 'log' && msg.tipo === 'chat-erro');
+    assert.match(ausente.msg, /ayllu-cli-inexistente-teste.*ENOENT/);
+  });
 });

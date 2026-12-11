@@ -3,7 +3,7 @@ import path from 'node:path';
 import { gerarEquipePorPorte } from '../config/project-presets.js';
 import type { BancoAyllu } from '../db/database.js';
 import type { GitInfo } from './git.js';
-import { carregarEstadoProjeto, resolverPastaReal, validarPastaExistente } from './project-files.js';
+import { carregarEstadoProjeto, criarPastaProjeto, resolverPastaReal, validarPastaExistente } from './project-files.js';
 import { cancelarFilaProjeto, type EstadoFilaProjeto } from './project-queue.js';
 
 interface ConfigMotor {
@@ -64,6 +64,7 @@ interface Sala {
 }
 
 export interface LogProjeto {
+  execucaoId?: string;
   projetoId: string;
   projetoNome: string;
   h: string;
@@ -222,16 +223,19 @@ export function criarRuntimeProjetos({
     }
     for (const id of Object.keys(CONTAS)) if (!idsContas.has(id)) delete CONTAS[id];
 
-    // 2. Edifícios / Projetos independentes em cada lote (0..5)
-    const lotesOcupados = new Set();
+    // 2. Preserva os endereços explícitos ao atribuir lotes aos projetos legados.
+    const lotesDeclarados = new Set(cfg.projetos.flatMap(p => p.lote == null ? [] : [Number(p.lote)]));
+    const lotesOcupados = new Set<number>();
     const idsVivos = new Set();
 
     for (const [i, pCfg] of cfg.projetos.entries()) {
       const id = String(pCfg.id || `proj-${i}`).replace(/[^a-zA-Z0-9_-]/g, '');
       pCfg.id = id;
-      let lote = Math.max(0, Math.min(5, Math.floor(Number(pCfg.lote ?? i))));
-      while (lotesOcupados.has(lote) && lote < 6) lote++;
-      if (lotesOcupados.has(lote)) continue;
+      let lote = Number(pCfg.lote);
+      if (pCfg.lote == null || !Number.isSafeInteger(lote) || lote < 0 || lotesOcupados.has(lote)) {
+        lote = i;
+        while (lotesDeclarados.has(lote) || lotesOcupados.has(lote)) lote++;
+      }
       lotesOcupados.add(lote);
       pCfg.lote = lote;
 
@@ -257,7 +261,7 @@ export function criarRuntimeProjetos({
       const dadosProjeto = {
         lote,
         nome: pCfg.nome,
-        cor: pCfg.cor || CORES_PROJETOS[lote % 6],
+        cor: pCfg.cor || CORES_PROJETOS[lote % CORES_PROJETOS.length],
         pasta: pCfg.pasta,
         pastaValida,
         porte,
@@ -408,23 +412,30 @@ export function criarRuntimeProjetos({
     return validarPastaExistente(pasta, homeDir, dataDir);
   }
 
-  function criarProjetoLote(d: { lote?: unknown; nome?: unknown; pasta?: unknown; porte?: unknown; contaPadrao?: unknown; equipeInicial?: unknown }) {
-    const lote = Math.max(0, Math.min(5, Math.floor(Number(d.lote ?? 0))));
-    if ([...PROJETOS.values()].some(p => p.lote === lote)) throw new Error('Este lote já possui um edifício');
+  function criarProjetoLote(d: { lote?: unknown; nome?: unknown; pasta?: unknown; porte?: unknown; contaPadrao?: unknown; equipeInicial?: unknown; criarPasta?: boolean }) {
+    const cfg = obterConfig();
+    const lote = Number(d.lote ?? 0);
+    const maiorLote = cfg.projetos.reduce((maior, p) => Math.max(maior, p.lote ?? -1), -1);
+    if (!Number.isSafeInteger(lote) || lote < 0 || lote > Math.max(5, maiorLote, cfg.projetos.length)) {
+      throw new Error('Lote indisponível na cidade');
+    }
+    if (cfg.projetos.some(p => p.lote === lote)) throw new Error('Este lote já possui um edifício');
     const nome = String(d.nome || '').trim().slice(0, 60);
     if (!nome) throw new Error('Informe um nome para o projeto');
     const slug = nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `lote-${lote + 1}`;
     const id = `${slug}-${Math.random().toString(36).slice(2, 5)}`;
     const porte = typeof d.porte === 'string' && portesValidos.has(d.porte) ? d.porte : 'agencia';
     const pastaBruta = String(d.pasta || '').trim();
-    const wdValidado = validarPasta(pastaBruta);
+    const wdValidado = d.criarPasta
+      ? criarPastaProjeto(pastaBruta, homeDir, dataDir)
+      : validarPasta(pastaBruta);
     const contaA = typeof d.contaPadrao === 'string' && CONTAS[d.contaPadrao] ? d.contaPadrao : (Object.keys(CONTAS)[0] || '');
     const contaB = Object.keys(CONTAS).find(k => k !== contaA) || contaA;
     const agentesIniciais = d.equipeInicial === 'estrutura'
       ? gerarEquipePorPorte(porte, id, contaA, contaB)
       : [];
 
-    obterConfig().projetos.push({
+    cfg.projetos.push({
       id, lote, nome, pasta: wdValidado, porte, checkpointGit: false,
       salas: gerarSalasPorPorte(porte),
       agentes: agentesIniciais

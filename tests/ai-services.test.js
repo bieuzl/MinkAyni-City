@@ -5,18 +5,21 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { criarAdaptadoresIa, Limite } from '../build-ts/src/services/ai-adapters.js';
 import { criarExecutorCli } from '../build-ts/src/services/cli-runner.js';
+import { AGENT_PROFILES } from '../build-ts/src/config/agent-profiles.js';
 
-function criarFixture(t) {
+function criarFixture(t, perfis = {}, preferencias = {}) {
   const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-ai-services-'));
   t.after(() => fs.rmSync(raiz, { recursive: true, force: true }));
-  const dataDir = fs.mkdirSync(path.join(raiz, 'dados'), { recursive: true });
-  const cwd = fs.mkdirSync(path.join(raiz, 'projeto'), { recursive: true });
+  const dataDir = path.join(raiz, 'dados');
+  const cwd = path.join(raiz, 'projeto');
+  fs.mkdirSync(dataDir);
+  fs.mkdirSync(cwd);
   const executorCli = criarExecutorCli({ homeDir: raiz, obterExtraPath: () => '' });
   const comandosVerificados = [];
   const ad = criarAdaptadoresIa({
     executorCli,
-    perfis: {},
-    obterConfigAgentes: () => ({}),
+    perfis,
+    obterConfigAgentes: () => ({ preferencias }),
     motoresBloqueados: new Set(['git']),
     dataDir,
     verificarComandoDestrutivo: comando => {
@@ -75,9 +78,9 @@ test('adaptador HTTP propaga o motivo do abort e mantém o erro de rate limit', 
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
   });
-  const pedido = ad.openai('Pergunta', ctrl.signal, {});
+  const rejeicao = assert.rejects(ad.openai('Pergunta', ctrl.signal, {}), err => err === timeout);
   ctrl.abort(timeout);
-  await assert.rejects(pedido, err => err === timeout);
+  await rejeicao;
 
   fetchMock.mock.mockImplementation(async () => new Response(null, { status: 429 }));
   await assert.rejects(ad.openai('Pergunta', undefined, {}), Limite);
@@ -105,12 +108,100 @@ test('adaptador CLI encerra o filho por AbortController e mantém o motivo origi
   const ctrl = new AbortController();
   const timeout = new Error('Timeout (15s)');
   const config = { comando: process.execPath, args: ['-e', 'setTimeout(() => {}, 5000)', '--'] };
-  const pedido = ad.cli('Pergunta', ctrl.signal, config, cwd);
-  assert.equal(executorCli.contarFilhos(), 1);
+  const rejeicao = assert.rejects(ad.cli('Pergunta', ctrl.signal, config, cwd), err => err === timeout);
+  const filhosAntesDoAbort = executorCli.contarFilhos();
   ctrl.abort(timeout);
-  await assert.rejects(pedido, err => err === timeout);
+  await rejeicao;
+  assert.equal(filhosAntesDoAbort, 1);
   assert.equal(executorCli.contarFilhos(), 0);
 
   await assert.rejects(ad.cli('Pergunta', ctrl.signal, config, cwd), err => err === timeout);
   assert.equal(executorCli.contarFilhos(), 0);
+});
+
+test('timeout da CLI mantém o diagnóstico já recebido de stderr', async t => {
+  const { ad, cwd } = criarFixture(t);
+  const ctrl = new AbortController();
+  const comando = process.execPath;
+  await assert.rejects(ad.cli('Pergunta', ctrl.signal, {
+    comando,
+    args: ['-e', 'process.stderr.write("Aguardando conexão"); setInterval(() => {}, 1000)', '--'],
+    observar(evento) {
+      if (evento.tipo === 'stderr') ctrl.abort(new Error('Tempo limite excedido'));
+    }
+  }, cwd), /Tempo limite excedido\nstderr\nAguardando conexão/);
+});
+
+test('Codex recebe o prompt em stdin e Codex e Antigravity publicam somente respostas no Chat', async t => {
+  const codexPrefs = {
+    effort: 'high',
+    permissoes: 'agent_own',
+    extraArgs: [
+      '--ask-for-approval', 'on-request', '--sandbox=danger-full-access',
+      '--approve-for-me', '-c', 'approval_policy="on-request"',
+      '-c', 'mcp_servers.exemplo.enabled=true', '--strict-config'
+    ]
+  };
+  const { ad, cwd, executorCli } = criarFixture(t, AGENT_PROFILES, { codex: codexPrefs });
+  const spawn = executorCli.spawnSeguro;
+  const entradas = [];
+  const simulacoes = {
+    codex: [
+      { type: 'item.completed', item: { type: 'reasoning', text: 'raciocínio' } },
+      { type: 'item.completed', item: { type: 'agent_message', text: 'Olá, Codex!' } }
+    ],
+    agy: [
+      { event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'Olá, ' } },
+      { event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'Antigravity!' } },
+      { event: 'result', result: { status: 'SUCCESS', response: 'Olá, Antigravity!' } }
+    ]
+  };
+  t.mock.method(executorCli, 'spawnSeguro', (bin, args, opts) => {
+    const codex = args.includes('exec');
+    const linhas = simulacoes[codex ? 'codex' : 'agy'].map(evento => JSON.stringify(evento)).join('\n');
+    const script = [
+      'let entrada = ""; process.stdin.setEncoding("utf8").on("data", parte => entrada += parte);',
+      'process.stdin.on("end", () => {',
+      'process.stderr.write(entrada);',
+      'const json = process.argv[1]; process.stdout.write(json.slice(0, 13));',
+      'setTimeout(() => process.stdout.write(json.slice(13)), 30); });'
+    ].join(' ');
+    entradas.push({ args, entrada: opts.entrada });
+    return spawn(bin, ['-e', script, '--', linhas], opts);
+  });
+  for (const [cliId, esperado] of [['codex', 'Olá, Codex!'], ['agy', 'Olá, Antigravity!']]) {
+    const eventos = [];
+    const resultado = await ad.cli('Qual IA é você?', undefined, {
+      cliId, comando: process.execPath, conversa: true, observar: evento => eventos.push(evento)
+    }, cwd);
+    assert.equal(resultado.texto, esperado);
+    assert.equal(eventos.filter(e => e.tipo === 'resposta').map(e => e.texto).join(''), esperado);
+    assert.ok(eventos.filter(e => e.tipo === 'stdout').length >= 2);
+    assert.equal(eventos.some(e => e.tipo === 'comando' && e.texto.includes('Qual IA')), false);
+  }
+  assert.equal(entradas[0].args.at(-1), '-');
+  assert.equal(entradas[0].entrada, 'Qual IA é você?');
+  assert.deepEqual(entradas[0].args.slice(0, 4), ['--sandbox', 'read-only', '-c', 'approval_policy="never"']);
+  assert.ok(entradas[0].args.includes('model_reasoning_effort="low"'));
+  assert.ok(entradas[0].args.includes('--strict-config'));
+  assert.ok(!entradas[0].args.some(arg => /on-request|--ask-for-approval|--approve-for-me|danger-full-access|^mcp_servers\./.test(arg)));
+  assert.deepEqual(entradas[0].args.slice(entradas[0].args.indexOf('--ephemeral'), -1), [
+    '--ephemeral', '--ignore-user-config',
+    '--disable', 'plugins', '--disable', 'apps',
+    '--disable', 'shell_tool', '--disable', 'unified_exec',
+    '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0'
+  ]);
+  assert.equal(entradas[1].args.at(-1), 'Qual IA é você?');
+  assert.equal(entradas[1].entrada, '');
+
+  for (const permissoes of ['herdar', 'ask', 'approve_for_me', 'full_access', 'agent_own']) {
+    codexPrefs.permissoes = permissoes;
+    await ad.cli('Corrija o bug', undefined, { cliId: 'codex', comando: process.execPath }, cwd);
+    const { args } = entradas.at(-1);
+    assert.deepEqual(args.slice(0, 4), ['--sandbox', 'workspace-write', '-c', 'approval_policy="never"'], permissoes);
+    assert.ok(!args.some(arg => /on-request|--ask-for-approval|--approve-for-me|danger-full-access/.test(arg)), permissoes);
+    assert.ok(args.includes('model_reasoning_effort="high"'), permissoes);
+    assert.ok(args.includes('mcp_servers.exemplo.enabled=true'), permissoes);
+    assert.ok(!args.includes('--ephemeral') && !args.includes('--ignore-user-config') && !args.includes('--disable'), permissoes);
+  }
 });

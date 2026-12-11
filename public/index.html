@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=2.0.0">
+  <link rel="modulepreload" href="/map-cache.js">
 </head>
 <body>
   <!-- Barra Superior Monocromática Translúcida (Ayllu) -->
@@ -30,7 +31,7 @@
       <div class="kpis" aria-label="Indicadores da cidade">
         <span class="kpi-inline mono" id="k-resumo-cidade">0 prédios · 0 agentes</span>
         <span class="kpi-pill-live" id="box-trab" style="display:none"><b id="k-trab">0</b> trabalhando</span>
-        <span class="kpi-pill-warn" id="box-prec" style="display:none" title="Clique para ir ao prédio com aprovação pendente"><b id="k-prec">0</b> revisão</span>
+        <button class="kpi-pill-warn" id="box-prec" type="button" style="display:none" title="Ir ao prédio com aprovação pendente"><b id="k-prec">0</b> revisão</button>
       </div>
     </div>
 
@@ -38,7 +39,7 @@
       <button class="ghost-btn" id="btn-som" type="button" aria-label="Alternar áudio" title="Alternar áudio"><span data-ico="volumeOff" data-sz="14"></span></button>
       <button class="ghost-btn" id="btn-arqs" type="button" aria-label="Abrir pasta e arquivos" title="Arquivos do projeto" style="display:none"><span data-ico="folder" data-sz="14"></span></button>
       <button class="ghost-btn" id="btn-cidade-term" type="button" aria-label="Abrir terminal na janela flutuante" title="Terminal"><span data-ico="terminal" data-sz="14"></span></button>
-      <button class="ghost-btn" id="btn-ajuda" type="button" aria-label="Atalhos e guia" title="Atalhos (?)"><span data-ico="help" data-sz="14"></span></button>
+      <button class="ghost-btn" id="btn-ajuda" type="button" aria-label="Atalhos e guia" aria-haspopup="dialog" aria-controls="modal-ajuda"><span data-ico="help" data-sz="14"></span></button>
 
       <span class="tb-sep" aria-hidden="true"></span>
 
@@ -78,13 +79,14 @@
   <aside id="minimapa-card" aria-label="Minimapa urbano">
     <div class="mini-head">
       <span><span data-ico="map" data-sz="12"></span> Minimapa</span>
-      <span id="mini-zoom-lbl" class="mono" style="color:var(--mt);font-size:10px">100%</span>
+      <span id="mini-zoom-lbl" class="mono">100%</span>
     </div>
     <canvas id="c-mini" width="206" height="76"></canvas>
     <div class="mini-legenda">
-      <span><i class="mini-dot" style="background:#34d399"></i> ativo</span>
-      <span><i class="mini-dot" style="background:#f59e0b"></i> revisão</span>
-      <span><i class="mini-dot" style="border:1px dashed #71717a"></i> lote livre</span>
+      <span><i class="mini-dot projeto"></i> projeto</span>
+      <span><i class="mini-dot trabalho"></i> trabalho</span>
+      <span><i class="mini-dot revisao"></i> revisão</span>
+      <span><i class="mini-dot livre"></i> livre</span>
     </div>
   </aside>
 
@@ -98,7 +100,7 @@
     <div class="busca-box" id="esq-busca-box">
       <div class="busca-wrap-hud">
         <span data-ico="search" data-sz="13"></span>
-        <input id="busca" type="search" placeholder="Buscar agente, setor ou conta">
+        <input id="busca" type="search" aria-label="Buscar agente, setor ou conta" placeholder="Buscar agente, setor ou conta">
       </div>
     </div>
     <div class="filtros" id="filtros-bar"></div>
@@ -143,7 +145,7 @@
   </button>
 
   <!-- Painel Lateral Direito Dedicado: Chat / Diretor Geral -->
-  <aside id="painel-cmd" class="chat-panel-dir" aria-label="Chat do Diretor Geral">
+  <aside id="painel-cmd" class="chat-panel-dir" aria-label="Diretor Geral">
     <div class="chat-panel-head">
       <div class="chat-head-left">
         <b id="cmd-titulo"><span data-ico="crown" data-sz="13"></span> <span id="cmd-titulo-txt">Diretor Geral</span></b>
@@ -162,35 +164,65 @@
       </div>
     </div>
 
-    <div class="chat-feed" id="chat-feed" aria-live="polite"></div>
-
-    <div class="chat-composer">
-      <div class="chat-composer-meta">
-        <select id="sala-alvo" aria-label="Setor preferencial">
-          <option value="auto">Roteamento automático</option>
-        </select>
-        <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
+    <div class="chat-view-bar">
+      <div class="chat-view-toggle" role="group" aria-label="Visualização do painel">
+        <button type="button" id="chat-modo-chat" aria-pressed="true" aria-controls="chat-conversa">Chat</button>
+        <button type="button" id="chat-modo-terminal" aria-pressed="false" aria-controls="chat-terminal">Terminal</button>
       </div>
-      <textarea id="t" rows="2" placeholder="Descreva a tarefa para o Diretor Geral (⌘+Enter envia)"></textarea>
-      <div class="cmd-acoes">
-        <label class="chk-mono-wrap"><input type="checkbox" class="chk-mono" id="rev" checked><span>Revisar prompt antes de codar</span></label>
-        <div class="cmd-acoes-btns">
-          <button class="btn-stop" id="par" type="button" style="display:none"><span data-ico="stop" data-sz="12"></span> Parar</button>
-          <button class="btn-primario-white" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
-        </div>
-      </div>
-      <div id="cmd-aviso-pronto" class="cmd-aviso-pronto"></div>
+      <button class="ghost-btn" id="chat-terminal-ativo" type="button" aria-label="Abrir terminal do agente ativo" title="Abrir terminal do agente ativo" hidden>
+        <span data-ico="terminal" data-sz="14" aria-hidden="true"></span>
+      </button>
     </div>
+    <div class="chat-live" id="chat-live" hidden>
+      <span id="chat-live-motor" role="status"></span>
+      <span id="chat-live-seg" class="mono" aria-hidden="true"></span>
+    </div>
+
+    <section class="chat-conversa" id="chat-conversa" aria-label="Conversa">
+      <div class="chat-feed" id="chat-feed" role="log" aria-relevant="additions" aria-label="Mensagens da conversa" tabindex="0"></div>
+      <div class="chat-composer">
+        <div class="chat-composer-meta">
+          <select id="modo-pedido" aria-label="Modo de envio" title="Modo de envio">
+            <option value="auto" selected>Auto</option>
+            <option value="chat">Chat</option>
+            <option value="tarefa">Tarefa</option>
+          </select>
+          <select id="sala-alvo" aria-label="Setor preferencial">
+            <option value="auto">Roteamento automático</option>
+          </select>
+          <div class="quick-cmd-bar" id="campus-quick-cmds" aria-label="Comandos rápidos"></div>
+        </div>
+        <textarea id="t" rows="2" aria-label="Mensagem para o Diretor Geral" placeholder="Faça uma pergunta ou descreva uma tarefa" title="Enter envia · Shift+Enter insere uma quebra de linha"></textarea>
+        <div class="cmd-acoes">
+          <label class="chk-mono-wrap" id="chat-revisao"><input type="checkbox" class="chk-mono" id="rev"><span>Revisar prompt antes de codar</span></label>
+          <div class="cmd-acoes-btns">
+            <button class="btn-stop" id="par" type="button" style="display:none"><span data-ico="stop" data-sz="12"></span> Parar</button>
+            <button class="btn-primario-white" id="env" type="button"><span data-ico="play" data-sz="12"></span> Enviar</button>
+          </div>
+        </div>
+        <div id="cmd-aviso-pronto" class="cmd-aviso-pronto"></div>
+      </div>
+    </section>
+
+    <section class="chat-terminal" id="chat-terminal" aria-label="Terminal dos agentes" hidden>
+      <div class="chat-terminal-bar">
+        <span id="chat-terminal-status" class="mono" role="status">Aguardando execução</span>
+        <button class="ghost-btn" id="chat-terminal-copiar" type="button" disabled>Copiar</button>
+        <button class="ghost-btn" id="chat-terminal-limpar" type="button" disabled>Limpar</button>
+      </div>
+      <pre id="chat-terminal-saida" class="chat-terminal-saida" aria-label="Saída do terminal" tabindex="0"></pre>
+      <div id="chat-terminal-feedback" class="chat-terminal-feedback" role="status"></div>
+    </section>
   </aside>
 
   <div id="dock-inf">
     <section id="painel-ativ" class="minimizado" aria-label="Registro de atividade">
-      <div class="ativ-head" id="ativ-toggle" role="button" tabindex="0" aria-label="Alternar painel de atividade">
-        <span style="display:inline-flex;align-items:center;gap:7px"><b>Atividade</b> <span id="ativ-count-lbl" class="mono" style="font-size:10.5px;color:var(--mt)"></span></span>
-        <span style="display:inline-flex;align-items:center;gap:6px">
-          <button type="button" id="btn-ativ-limpar" class="ghost-btn" style="height:20px;width:auto;padding:0 6px;font-size:10.5px" title="Limpar histórico visual de atividade">Limpar</button>
-          <span id="ativ-seta" style="color:var(--mt)"><span data-ico="chevronUp" data-sz="14"></span></span>
-        </span>
+      <div class="ativ-head">
+        <button type="button" class="ativ-toggle" id="ativ-toggle" aria-controls="log" aria-expanded="false">
+          <span class="ativ-label"><b>Atividade</b> <span id="ativ-count-lbl" class="mono"></span></span>
+          <span id="ativ-seta" aria-hidden="true"><span data-ico="chevronUp" data-sz="14"></span></span>
+        </button>
+        <button type="button" id="btn-ativ-limpar" class="ghost-btn" title="Limpar histórico visual de atividade">Limpar</button>
       </div>
       <div id="log" aria-live="polite"></div>
     </section>
@@ -806,12 +838,12 @@
               <div class="cfg-page-head">
                 <div>
                   <h2>Projetos</h2>
-                  <p>Gerencie os 6 quarteirões da cidade, edite pastas, cores e scripts no próprio lugar e configure Git Worktrees.</p>
+                  <p>Gerencie os quarteirões da cidade, edite pastas, cores e scripts no próprio lugar e configure Git Worktrees.</p>
                 </div>
               </div>
 
               <div class="cfg-sec-wrap">
-                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Quarteirões da Cidade (6 lotes)</h3></div>
+                <div class="cfg-sec-head"><h3 class="cfg-sec-title">Quarteirões da Cidade</h3></div>
                 <div class="cfg-group" id="cfg-lotes-cidade-group"></div>
               </div>
 
@@ -1690,7 +1722,7 @@
   </section>
 
   <!-- Botão Fixo da Janela Flutuante Multi-Ferramenta (Cidade + Configurações) -->
-  <button type="button" id="btn-fw-toggle" class="fw-fab" aria-label="Abrir janela flutuante (Terminal, Notas, Navegador)" title="Workspace Flutuante (Terminal, Notas, Navegador)">
+  <button type="button" id="btn-fw-toggle" class="fw-fab" aria-controls="fw-window" aria-expanded="false" aria-label="Abrir janela flutuante (Terminal, Notas, Navegador)" title="Workspace Flutuante (Terminal, Notas, Navegador)">
     <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.2"/>
       <path d="M6.25 2.25v11.5"/>
@@ -1825,13 +1857,62 @@
     </div>
   </div>
 
-  <!-- Modal: Guia Operacional -->
-  <div class="modal-bg" id="modal-ajuda" role="dialog" aria-modal="true" aria-labelledby="ajuda-title">
-    <div class="modal-card">
-      <div class="modal-head">
-        <h3 id="ajuda-title"><span data-ico="help" data-sz="16"></span> Arquitetura Operacional do Ayllu</h3>
-        <button class="cfg-close-btn" data-close="modal-ajuda" type="button" aria-label="Fechar"><span data-ico="close" data-sz="14"></span></button>
+  <dialog class="modal-guia" id="modal-onboarding" aria-labelledby="onboarding-title">
+    <div class="modal-head">
+      <h3 id="onboarding-title" tabindex="-1">Seu primeiro projeto</h3>
+      <span id="onboarding-progresso" class="guia-progresso">Passo 1 de 3</span>
+    </div>
+    <form id="onboarding-form">
+      <section id="onboarding-projeto">
+        <p id="onboarding-pasta-ajuda">Escolha uma pasta no computador onde o Ayllu está rodando ou digite o caminho de uma nova pasta.</p>
+        <label for="onboarding-nome">Nome do projeto</label>
+        <input class="cfg-input" id="onboarding-nome" maxlength="60" required>
+        <label for="onboarding-pasta">Caminho da pasta</label>
+        <div class="guia-linha">
+          <input class="cfg-input" id="onboarding-pasta" aria-describedby="onboarding-pasta-ajuda" required>
+          <button class="cfg-btn" id="onboarding-escolher" type="button" hidden>Escolher pasta…</button>
+        </div>
+        <label class="guia-opcao"><input type="checkbox" id="onboarding-criar-pasta"> Criar a pasta se ela ainda não existir</label>
+        <button class="cfg-btn" id="onboarding-usar-projeto" type="button" hidden></button>
+      </section>
+      <section id="onboarding-cli" hidden>
+        <p>Conecte uma CLI instalada. Se ela pedir login, entre pelo terminal e teste novamente.</p>
+        <label for="onboarding-cli-id">CLI de IA</label>
+        <div class="guia-linha">
+          <select class="cfg-input" id="onboarding-cli-id"></select>
+          <button class="cfg-btn" id="onboarding-scan" type="button">Detectar CLIs</button>
+        </div>
+        <p id="onboarding-cli-status" role="status"></p>
+      </section>
+      <section id="onboarding-pedido" hidden>
+        <p id="onboarding-pedido-ajuda"></p>
+        <label for="onboarding-texto">Pedido para o Diretor Geral</label>
+        <textarea id="onboarding-texto" rows="3" maxlength="4000" aria-describedby="onboarding-pedido-ajuda"></textarea>
+        <div class="guia-sugestoes" aria-label="Sugestões de pedido" role="group">
+          <button class="cfg-btn" type="button" data-pedido="Resuma a estrutura do projeto e indique por onde começar.">Explorar a estrutura</button>
+          <button class="cfg-btn" type="button" data-pedido="Leia a documentação e sugira três próximos passos para o projeto.">Planejar próximos passos</button>
+        </div>
+      </section>
+      <p id="onboarding-erro" class="guia-erro" role="alert"></p>
+      <div class="guia-acoes">
+        <button class="cfg-btn guia-link" id="onboarding-pular" type="button">Pular onboarding</button>
+        <button class="cfg-btn" id="onboarding-voltar" type="button" hidden>Voltar</button>
+        <button class="cfg-btn" id="onboarding-pular-cli" type="button" hidden>Pular esta etapa</button>
+        <button class="cfg-btn-primary" id="onboarding-avancar" type="submit">Criar projeto</button>
       </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Atalhos e guia operacional -->
+  <dialog class="modal-guia" id="modal-ajuda" aria-labelledby="ajuda-title">
+      <div class="modal-head">
+        <h3 id="ajuda-title">Atalhos de teclado</h3>
+        <button class="cfg-close-btn" id="ajuda-fechar" type="button" aria-label="Fechar atalhos" autofocus><span data-ico="close" data-sz="14"></span></button>
+      </div>
+      <dl id="ajuda-atalhos" class="guia-atalhos"></dl>
+      <button class="cfg-btn" id="ajuda-onboarding" type="button">Rever onboarding</button>
+      <details class="guia-arquitetura">
+      <summary>Como o Ayllu funciona</summary>
       <div class="guia-lista">
         <div class="guia-item">
           <div class="guia-ico"><span data-ico="crown" data-sz="15"></span></div>
@@ -1855,8 +1936,8 @@
           </div>
         </div>
       </div>
-    </div>
-  </div>
+      </details>
+  </dialog>
 
   <!-- Modal: + Novo Agente com Especialização (Catálogo / Automática / Personalizada) -->
   <div class="modal-bg" id="modal-novo-agente" role="dialog" aria-modal="true" aria-labelledby="na-title">

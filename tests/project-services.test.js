@@ -4,13 +4,34 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { Cancelado } from '../build-ts/src/services/ai-adapters.js';
+import { backupImportBodySchema } from '../build-ts/src/security/validators.js';
 import { criarServicoGit } from '../build-ts/src/services/git.js';
-import { criarOrquestradorProjetos } from '../build-ts/src/services/orchestrator.js';
+import { criarOrquestradorProjetos, resolverModoPedido } from '../build-ts/src/services/orchestrator.js';
 import { cancelarFilaProjeto, criarFilaProjeto } from '../build-ts/src/services/project-queue.js';
 import { cancelarExecucoesProjeto, criarRuntimeProjetos } from '../build-ts/src/services/project-runtime.js';
+import { obterGeometriaPredio, obterLotesCidade } from '../public/world.js';
 
-const pedido = (texto, modo = 'auto') => ({ texto, modo, salaAlvo: 'auto', agenteAlvo: '' });
+const pedido = (texto, modo = 'auto', revisarPrompt = false) => ({ texto, modo, revisarPrompt, salaAlvo: 'auto', agenteAlvo: '' });
 const fila = (...itens) => ({ fila: itens, rodando: false, abortAtual: null });
+
+test('Auto direciona perguntas e explicações ao Chat e ações explícitas à Tarefa', () => {
+  for (const texto of [
+    'qual seu modelo ?', 'qual modelo é voce ?', 'o que você faz?', 'Olá!', 'Boa tarde! Como vai?',
+    'Como corrigir o bug no arquivo X?', 'Você pode me explicar como rodar os testes?',
+    'Explique o que é um PR', 'Crie um exemplo de código em JS', 'Liste as diferenças entre Git e SVN'
+  ]) {
+    assert.equal(resolverModoPedido({ ...pedido(texto, 'auto', true), salaAlvo: 'core' }), 'chat', texto);
+  }
+  for (const texto of [
+    'corrija o bug no arquivo X', 'Olá! Pode editar o README?', 'Rode os testes', 'Revise o PR #42',
+    'Quero que você implemente um filtro', 'Precisamos refatorar o componente', 'Please run npm test',
+    'Crie um exemplo no arquivo X'
+  ]) {
+    assert.equal(resolverModoPedido(pedido(texto)), 'tarefa', texto);
+  }
+  assert.equal(resolverModoPedido({ ...pedido('corrija o bug', 'chat', true), agenteAlvo: 'dev' }), 'chat');
+  assert.equal(resolverModoPedido(pedido('qual seu modelo ?', 'tarefa')), 'tarefa');
+});
 
 test('fila executa em ordem por projeto e continua depois de uma falha', async () => {
   const a = fila(pedido('a1'), pedido('a2'), pedido('a3'));
@@ -93,6 +114,86 @@ function criarFixtureProjetos(t, mcps = []) {
   return { runtime, cfg, db, estatisticas, persistencias };
 }
 
+test('malha urbana preserva os índices na expansão e separa os projetos com entorno e vias', () => {
+  const seis = obterLotesCidade(6);
+  const nove = obterLotesCidade(9);
+  const doze = obterLotesCidade(12);
+  assert.deepEqual(nove.lotes.slice(0, 6), seis.lotes);
+  assert.equal(nove.largura, seis.largura);
+  assert.ok(nove.altura > seis.altura);
+  assert.deepEqual(doze.lotes.slice(0, 9), nove.lotes);
+  assert.ok(doze.largura > nove.largura);
+  assert.equal(doze.altura, nove.altura);
+  assert.equal(obterLotesCidade(1).lotes.length, 6);
+
+  for (const qtd of [6, 7, 9, 10, 12, 30]) {
+    const { lotes, quadras, viasVerticais, viasHorizontais } = obterLotesCidade(qtd);
+    assert.equal(lotes.length, qtd);
+    for (const [i, lt] of lotes.entries()) {
+      assert.equal(lt.idx, i);
+      const quadra = quadras.find(q => q.lote === lt);
+      assert.ok(quadra);
+      assert.ok(quadra.x < lt.x && lt.x + lt.w < quadra.x + quadra.w);
+      assert.ok(quadra.y < lt.y && lt.y + lt.h < quadra.y + quadra.h);
+      for (const outra of lotes.slice(i + 1)) {
+        const a = lt.x < outra.x ? lt : outra;
+        const b = a === lt ? outra : lt;
+        const c = lt.y < outra.y ? lt : outra;
+        const d = c === lt ? outra : lt;
+        const entreX = (x, w) => a.x + a.w <= x && x + w <= b.x;
+        const entreY = (y, h) => c.y + c.h <= y && y + h <= d.y;
+        const separaX = viasVerticais.filter(v => entreX(v.x, v.w)).length >= 2 &&
+          quadras.some(q => !q.lote && entreX(q.x, q.w));
+        const separaY = viasHorizontais.filter(v => entreY(v.y, v.h)).length >= 2 &&
+          quadras.some(q => !q.lote && entreY(q.y, q.h));
+        assert.ok(separaX || separaY, `lotes ${lt.idx} e ${outra.idx}`);
+        if (lt.linha === outra.linha) assert.notEqual(lt.y, outra.y);
+        if (lt.col === outra.col) assert.notEqual(lt.x, outra.x);
+      }
+    }
+  }
+
+  for (const qtd of [6, 7, 9, 12, 20, 30]) {
+    const ocupados = new Map([[0, { porte: 'sede' }], [3, { porte: 'estudio' }], [qtd-1, { porte: 'agencia' }]]);
+    const cidade = obterLotesCidade(qtd, ocupados);
+    assert.ok(cidade.largura / cidade.altura > 1.30 && cidade.largura / cidade.altura < 1.8);
+    assert.deepEqual(cidade.visiveis.map(lt => lt.idx), [0, 1, 3, qtd - 1]);
+    assert.equal(cidade.livre.idx, 1);
+    assert.deepEqual(cidade.visiveis.at(-1), obterGeometriaPredio(qtd - 1).lote);
+    assert.equal(cidade.quadras.filter(q => q.lote).length, ocupados.size + 1);
+  }
+
+  const larguraPorPorte = ['estudio', 'agencia', 'sede'].map(porte => {
+    const { lote, predioBox, salasMundo } = obterGeometriaPredio(11, porte);
+    assert.deepEqual(lote, doze.lotes[11]);
+    assert.ok(predioBox.y + predioBox.h < lote.y + lote.h - 60);
+    assert.ok(salasMundo.presidencia.portaY > predioBox.y);
+    return predioBox.w;
+  });
+  assert.ok(larguraPorPorte[0] < larguraPorPorte[1] && larguraPorPorte[1] < larguraPorPorte[2]);
+});
+
+test('fundação e sincronização do runtime preservam lotes expandidos e permitem reocupar índices livres', t => {
+  const { runtime, cfg } = criarFixtureProjetos(t);
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-lot-'));
+  t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
+  assert.throws(() => runtime.criarProjetoLote({ lote: 6, nome: 'Prematuro', pasta }), /Lote indisponível/);
+
+  for (let lote = 2; lote <= 12; lote++) {
+    assert.equal(runtime.criarProjetoLote({ lote, nome: `Projeto ${lote}`, pasta }).lote, lote);
+  }
+  runtime.sincronizarCidade();
+  assert.deepEqual([...runtime.PROJETOS.values()].map(p => p.lote), Array.from({ length: 13 }, (_, i) => i));
+  assert.equal(backupImportBodySchema.parse({ config: cfg }).config.projetos.length, 13);
+  assert.throws(() => runtime.criarProjetoLote({ lote: 12, nome: 'Duplicado', pasta }), /já possui/);
+
+  runtime.removerProjeto('b');
+  const { id } = runtime.criarProjetoLote({ lote: 1, nome: 'Novo no lote 2', pasta });
+  runtime.sincronizarCidade();
+  assert.equal(runtime.localizarProjeto(id).lote, 1);
+  assert.equal(cfg.projetos.find(p => p.nome === 'Projeto 12').lote, 12);
+});
+
 test('cancelar o projeto libera aprovação pendente sem despachar o agente', { timeout: 2000 }, async t => {
   const { runtime, cfg, db, estatisticas } = criarFixtureProjetos(t);
   const rt = runtime.localizarProjeto('a');
@@ -112,7 +213,7 @@ test('cancelar o projeto libera aprovação pendente sem despachar o agente', { 
     snap: () => {}
   });
 
-  const execucao = orquestrador.enfileirarPedidoProjeto(rt, pedido('para revisar', 'revisar'));
+  const execucao = orquestrador.enfileirarPedidoProjeto(rt, pedido('para revisar', 'tarefa', true));
   const revisao = rt.revisaoAtiva;
   assert.equal(eventos.find(e => e.t === 'revisar').id, revisao.id);
   orquestrador.enfileirarPedidoProjeto(rt, pedido('na fila'));

@@ -1,28 +1,32 @@
 import {
-  CITY_W, CITY_H, LOTES_CIDADE,
-  MAP_PAD_X, MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H,
-  criarCanvasCidadeBase, criarCanvasEntornoUrbano, obterCanvasInteriorPredio, obterCanvasTelhadoPredio,
-  obterGeometriaPredio, desenharJanelasAcesasFachada, desenharTerrenoDisponivel,
+  MAP_PAD_X, MAP_PAD_Y, obterLotesCidade,
+  obterCanvasInteriorPredio, obterCanvasTelhadoPredio,
+  obterGeometriaPredio, desenharJanelasAcesasFachada,
   desenharDetalhesDinamicosPredio, calcularRotaNoPredio, atribuirPosicoesAgentesCidade,
   desenharSpritePersonagem, gerarRetratoDataURL,
   obterEstadoSolar, desenharSombrasDinamicasCidade, desenharIluminacaoEAnimacoesCidade
 } from './world.js?v=2.0.0';
+import { criarCacheMapa, desenharCamadaMapa } from './map-cache.js';
 import { icone, anelProgressoSVG, injetarIcones } from './icons.js?v=2.0.0';
+import { criarOnboarding } from './onboarding.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 injetarIcones(document);
 
-const palco = $('palco'), canvas = $('c'), ctx = canvas.getContext('2d');
-const miniCanvas = $('c-mini'), miniCtx = miniCanvas.getContext('2d');
-const cidadeBase = criarCanvasCidadeBase();
-const entornoUrbano = criarCanvasEntornoUrbano();
+const palco = $('palco'), canvas = $('c'), ctx = canvas.getContext('2d', { alpha: false });
+const miniCanvas = $('c-mini'), miniCtx = miniCanvas.getContext('2d', { alpha: false });
+let cidade = obterLotesCidade(0, new Map());
+const cacheMapa = criarCacheMapa();
+let projetosPorLote = new Map();
+let geometriasPorLote = new Map();
 
 // Estado vivo da Cidade Multi-Projeto (v0.5.0)
 const ag = {};
 const alphaTelhado = {}; // projId -> 0..1
 let projetos = [], projetoAtivoId = '', modoVisaoCidade = false;
+let recebeuCidade = false;
 let contas = {}, clisDetectadas = [], agentProfiles = {}, integracoesStatus = {}, iaConectada = false, versaoAtual = 'v1.7.0';
 const instalacaoCliEstado = {}; // cliId -> { estado, detalhe }
 let permDdAbertoId = ''; // 'global' | cliId
@@ -35,6 +39,9 @@ let ipLan = '127.0.0.1', hostnameLocal = 'localhost', recursosSistema = null;
 let chkSelecionadoIdx = 0, projetoDetalheId = '', popUsoModo = 'detalhado', popRecTab = 'recursos';
 let ws = null, revId = 0, revisaoPendente = null, promptOriginalRevisao = '';
 let selecionadoId = null, agenteAlvoDireto = '';
+const execucoesChat = new Map();
+let modoChat = 'chat', projetoFeedChat = '', saidaChatAgendada = false;
+let projetoTerminalChat = '', ultimaEntradaTerminal;
 let filtroAtivo = '', termoBusca = '', somAtivo = false, audioCtx = null;
 let loteHoverIdx = -1, loteConstrucaoIdx = 0, porteEscolhido = 'agencia';
 
@@ -43,39 +50,144 @@ let rascunho = null, camposFixosHidratados = false, agEditIdx = 0, autoSaveTimer
 let agFiltroTexto = '', agFiltroConta = '', ultimoStatusSave = { txt: '', cls: '', visivel: false };
 let inicioOculto = false;
 
-// Câmera Pan & Zoom na Cidade (6740 x 2120)
-const cam = { x: 120, y: 30, z: 0.62, alvoX: null, alvoY: null, alvoZ: null };
-let arrastando = false, dragIniX = 0, dragIniY = 0, moveuDrag = false;
+// A câmera usa pixels CSS, independentemente da resolução dos canvases.
+const cam = { x: 0, y: 0, z: 1 };
+const movimentoReduzido = window.matchMedia('(prefers-reduced-motion: reduce)');
+let transicaoCamera = null;
+const ZOOM_MAX = 2.2;
+const ZOOM_ABRIR_TELHADO = 0.32;
+let enquadramento = 'inicial';
+let areaMapa, telaMapa, dprMapa, estadoMinimapa;
+let arrastando = null, moveuDrag = false;
 
 const projetoAtivo = () => projetos.find(p => p.id === projetoAtivoId) || projetos[0] || null;
 const salasAtivas = () => projetoAtivo()?.salas || [];
 
-function obterMinZoom() {
-  const r = palco.getBoundingClientRect();
-  return Math.max(r.width / MAP_FULL_W, r.height / MAP_FULL_H, 0.16);
+function atualizarMalhaCidade() {
+  const anteriores = projetosPorLote;
+  projetosPorLote = new Map(projetos.map(p => [p.lote, p]));
+  geometriasPorLote = new Map(projetos.map(({ lote, porte }) => {
+    const anterior = geometriasPorLote.get(lote);
+    return [lote, anterior && anterior.porte === porte ? anterior : obterGeometriaPredio(lote, porte)];
+  }));
+  const maiorLote = projetos.reduce((maior, p) => Math.max(maior, p.lote), -1);
+  // Mantém o endereço dos projetos e abre outro lote quando todos estão ocupados.
+  const qtd = Math.max(6, maiorLote + 1, projetos.length + 1);
+  if (qtd === cidade.lotes.length && projetos.length === anteriores.size &&
+      projetos.every(p => anteriores.get(p.lote)?.porte === p.porte && anteriores.has(p.lote))) return false;
+  cidade = obterLotesCidade(qtd, projetosPorLote);
+  return true;
 }
 
-function limitarCamera() {
+function medirAreaMapa() {
   const r = palco.getBoundingClientRect();
-  const minZ = obterMinZoom();
-  if (cam.z < minZ) cam.z = minZ;
-  if (cam.z > 2.2) cam.z = 2.2;
-  const minX = r.width - (CITY_W + MAP_PAD_X) * cam.z;
-  const maxX = MAP_PAD_X * cam.z;
-  const minY = r.height - (CITY_H + MAP_PAD_Y) * cam.z;
-  const maxY = MAP_PAD_Y * cam.z;
-  if (minX > maxX) cam.x = (minX + maxX) / 2;
-  else cam.x = Math.max(minX, Math.min(maxX, cam.x));
-  if (minY > maxY) cam.y = (minY + maxY) / 2;
-  else cam.y = Math.max(minY, Math.min(maxY, cam.y));
+  telaMapa = r;
+  const esquerda = $('painel-esq').getBoundingClientRect();
+  const chat = $('painel-cmd');
+  const direita = chat.getBoundingClientRect();
+  const atividade = $('painel-ativ').getBoundingClientRect();
+  const mini = $('minimapa-card').getBoundingClientRect();
+  const x = esquerda.width ? esquerda.right - r.left + 12 : 18;
+  const fimX = direita.width && !chat.classList.contains('expandido') ? direita.left - r.left - 12 : r.width - 18;
+  const y = mini.height ? mini.bottom - r.top + 12 : 18;
+  const fimY = atividade.height ? atividade.top - r.top - 12 : r.height - 18;
+  areaMapa = fimX > x && fimY > y
+    ? { x, y, w: fimX - x, h: fimY - y }
+    : { x: 0, y: 0, w: Math.max(1, r.width), h: Math.max(1, r.height) };
+}
+
+function obterMinZoom() {
+  return Math.max(telaMapa.width / cidade.larguraTotal, telaMapa.height / cidade.alturaTotal);
+}
+
+function limitarCamera(vista = cam) {
+  vista.z = Math.max(obterMinZoom(), Math.min(ZOOM_MAX, vista.z));
+  const minX = telaMapa.width - (cidade.largura + MAP_PAD_X) * vista.z;
+  const maxX = MAP_PAD_X * vista.z;
+  const minY = telaMapa.height - (cidade.altura + MAP_PAD_Y) * vista.z;
+  const maxY = MAP_PAD_Y * vista.z;
+  vista.x = minX > maxX ? (minX + maxX) / 2 : Math.max(minX, Math.min(maxX, vista.x));
+  vista.y = minY > maxY ? (minY + maxY) / 2 : Math.max(minY, Math.min(maxY, vista.y));
 }
 
 function ajustarCanvas() {
-  const dpr = window.devicePixelRatio || 1;
-  const r = palco.getBoundingClientRect();
-  canvas.width = Math.max(1, Math.floor(r.width * dpr));
-  canvas.height = Math.max(1, Math.floor(r.height * dpr));
-  limitarCamera();
+  dprMapa = window.devicePixelRatio || 1;
+  medirAreaMapa();
+  canvas.width = Math.max(1, Math.round(telaMapa.width * dprMapa));
+  canvas.height = Math.max(1, Math.round(telaMapa.height * dprMapa));
+  miniCanvas.width = Math.max(1, Math.round(miniCanvas.clientWidth * dprMapa));
+  miniCanvas.height = Math.max(1, Math.round(miniCanvas.clientHeight * dprMapa));
+  estadoMinimapa = null;
+  const p = projetoAtivo();
+  if (enquadramento === 'predio' && p && precisaRecolherChat(caixaPredio(p))) definirChatDirRecolhido(true);
+  else reenquadrarMapa();
+}
+
+function caixaCidade() {
+  return { x: 0, y: 0, w: cidade.largura, h: cidade.altura };
+}
+
+function caixaPredio(p) {
+  const { predioBox: b } = geometriasPorLote.get(p.lote);
+  return { x: b.x - 42, y: b.y - 104, w: b.w + 84, h: b.h + 224 };
+}
+
+function moverCamera(destino, suave) {
+  if (!suave || movimentoReduzido.matches) {
+    Object.assign(cam, destino);
+    transicaoCamera = null;
+    return;
+  }
+  const x = areaMapa.x + areaMapa.w / 2;
+  const y = areaMapa.y + areaMapa.h / 2;
+  const origemX = (x - cam.x) / cam.z, origemY = (y - cam.y) / cam.z;
+  const destinoX = (x - destino.x) / destino.z, destinoY = (y - destino.y) / destino.z;
+  const distancia = Math.hypot(destinoX - origemX, destinoY - origemY);
+  transicaoCamera = {
+    inicio: performance.now(), duracao: Math.min(900, 360 + distancia * 0.075),
+    origemX, origemY, destinoX, destinoY, origemZ: cam.z, destino
+  };
+}
+
+function atualizarTransicaoCamera(t) {
+  if (!transicaoCamera) return;
+  if (movimentoReduzido.matches) {
+    moverCamera(transicaoCamera.destino, false);
+    return;
+  }
+  const { inicio, duracao, origemX, origemY, destinoX, destinoY, origemZ, destino } = transicaoCamera;
+  const p = Math.max(0, Math.min(1, (t - inicio) / duracao));
+  const k = p * p * (3 - 2 * p);
+  cam.z = origemZ + (destino.z - origemZ) * k;
+  cam.x = areaMapa.x + areaMapa.w / 2 - (origemX + (destinoX - origemX) * k) * cam.z;
+  cam.y = areaMapa.y + areaMapa.h / 2 - (origemY + (destinoY - origemY) * k) * cam.z;
+  if (p === 1) moverCamera(destino, false);
+}
+
+function enquadrarMapa(limites, zoomMax, suave) {
+  const { x, y, w, h } = areaMapa;
+  const panorama = enquadramento === 'cidade' || enquadramento === 'inicial';
+  const z = panorama ? obterMinZoom() : Math.max(obterMinZoom(), Math.min(zoomMax, 0.96 * Math.min(w / limites.w, h / limites.h)));
+  const vista = {
+    z,
+    x: (panorama ? telaMapa.width / 2 : x + w / 2) - (limites.x + limites.w / 2) * z,
+    y: (panorama ? telaMapa.height / 2 : y + h / 2) - (limites.y + limites.h / 2) * z
+  };
+  limitarCamera(vista);
+  moverCamera(vista, suave);
+}
+
+function precisaRecolherChat(limites) {
+  const chat = $('painel-cmd').classList;
+  return !chat.contains('recolhido') && !chat.contains('expandido') &&
+    0.96 * areaMapa.w / limites.w < 0.48;
+}
+
+function reenquadrarMapa() {
+  if (enquadramento === 'cidade') enquadrarMapa(caixaCidade(), ZOOM_MAX, false);
+  else if (enquadramento === 'inicial') enquadrarMapa(caixaCidade(), ZOOM_MAX, false);
+  else if (enquadramento === 'predio' && projetoAtivo()) enquadrarMapa(caixaPredio(projetoAtivo()), 1.05, false);
+  else limitarCamera();
 }
 
 function focarPredio(projId, suave = true) {
@@ -89,35 +201,11 @@ function focarPredio(projId, suave = true) {
     $('inspetor').style.display = 'none';
     sincronizarContextoProjetoUI();
   }
-  const lt = LOTES_CIDADE[p.lote] || LOTES_CIDADE[0];
-  const r = palco.getBoundingClientRect();
-  const offsetEsq = $('painel-esq').classList.contains('recolhido') ? 45 : 296;
-  const offsetInf = $('painel-ativ').classList.contains('minimizado') ? 54 : 158;
-  const utilW = Math.max(320, r.width - offsetEsq - 24);
-  const utilH = Math.max(240, r.height - offsetInf - 18);
-  const z = Math.min(1.05, Math.max(0.42, Math.min(utilW / 1980, utilH / 840)));
-  const nx = offsetEsq + (utilW - lt.w * z) / 2 - lt.x * z;
-  const ny = 10 + (utilH - lt.h * z) / 2 - lt.y * z;
-  if (suave) { cam.alvoX = nx; cam.alvoY = ny; cam.alvoZ = z; }
-  else { cam.x = nx; cam.y = ny; cam.z = z; cam.alvoX = cam.alvoY = cam.alvoZ = null; }
-}
-
-function enquadrarVistaInicialAcolhedora() {
-  modoVisaoCidade = false;
-  $('btn-visao-cidade')?.classList.remove('ativa');
-  const r = palco.getBoundingClientRect();
-  const offsetEsq = $('painel-esq')?.classList.contains('recolhido') ? 45 : 284;
-  const offsetDir = $('painel-cmd')?.classList.contains('recolhido') ? 45 : 368;
-  const utilW = Math.max(360, r.width - offsetEsq - offsetDir);
-  const utilH = Math.max(260, r.height - 60);
-  const z = 0.38;
-  const alvoMundoX = CITY_W * 0.5;
-  const alvoMundoY = 1020; // Boulevard central + lotes do meio + rotatória com fonte
-  cam.z = z;
-  cam.x = offsetEsq + utilW / 2 - alvoMundoX * z;
-  cam.y = utilH / 2 - alvoMundoY * z;
-  cam.alvoX = cam.alvoY = cam.alvoZ = null;
-  limitarCamera();
+  medirAreaMapa();
+  const limites = caixaPredio(p);
+  if (precisaRecolherChat(limites)) definirChatDirRecolhido(true);
+  enquadramento = 'predio';
+  enquadrarMapa(limites, 1.05, suave);
 }
 
 function mostrarVisaoPanoramicaCidade(suave = true) {
@@ -125,16 +213,9 @@ function mostrarVisaoPanoramicaCidade(suave = true) {
   $('btn-visao-cidade').classList.add('ativa');
   selecionadoId = null;
   $('inspetor').style.display = 'none';
-  const r = palco.getBoundingClientRect();
-  const offsetEsq = $('painel-esq').classList.contains('recolhido') ? 45 : 296;
-  const offsetInf = $('painel-ativ').classList.contains('minimizado') ? 54 : 158;
-  const utilW = Math.max(360, r.width - offsetEsq - 24);
-  const utilH = Math.max(260, r.height - offsetInf - 20);
-  const z = Math.max(obterMinZoom(), Math.min(utilW / CITY_W, utilH / CITY_H) * 0.96);
-  const nx = offsetEsq + (utilW - CITY_W * z) / 2;
-  const ny = 12 + (utilH - CITY_H * z) / 2;
-  if (suave) { cam.alvoX = nx; cam.alvoY = ny; cam.alvoZ = z; }
-  else { cam.x = nx; cam.y = ny; cam.z = z; cam.alvoX = cam.alvoY = cam.alvoZ = null; limitarCamera(); }
+  enquadramento = 'cidade';
+  medirAreaMapa();
+  enquadrarMapa(caixaCidade(), ZOOM_MAX, suave);
 }
 
 function focarAgente(id) {
@@ -148,12 +229,12 @@ function focarAgente(id) {
     sincronizarContextoProjetoUI();
   }
   selecionadoId = id;
-  const r = palco.getBoundingClientRect();
-  const offsetEsq = $('painel-esq').classList.contains('recolhido') ? 40 : 295;
+  enquadramento = null;
+  medirAreaMapa();
   const z = Math.max(cam.z, 0.95);
-  cam.alvoZ = z;
-  cam.alvoX = offsetEsq + (r.width - offsetEsq) / 2 - a.x * z;
-  cam.alvoY = (r.height - 140) / 2 - a.y * z;
+  const vista = { x: areaMapa.x + areaMapa.w / 2 - a.x * z, y: areaMapa.y + areaMapa.h / 2 - a.y * z, z };
+  limitarCamera(vista);
+  moverCamera(vista, true);
   abrirInspetor(id);
   renderizarSidebar();
 }
@@ -199,6 +280,7 @@ $('btn-fechar-config').onclick = () => alternarSuperficie('campus');
 
 // Ciclo solar sempre automático acompanhando o relógio real do sistema
 const modoIluminacao = 'auto';
+let ultimoSegundoSolar, estadoSolar;
 
 function ativarPaneConfig(paneId) {
   if ($('cfg-busca-input').value.trim()) {
@@ -316,7 +398,11 @@ function dispararNotificacao(titulo, corpo, forcar = false) {
   }
 }
 
-const enviar = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+function enviar(mensagem) {
+  if (ws?.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(mensagem));
+  return true;
+}
 
 function atualizarIndicadorSave(txt, cls = '', persistir = false) {
   clearTimeout(saveFadeTimer);
@@ -422,6 +508,12 @@ async function conecta() {
     if ($('ayllu-brand')) $('ayllu-brand').title = `Servidor local conectado · ${versaoAtual}`;
   };
   ws.onclose = () => {
+    onboarding.desconectar();
+    for (const estado of execucoesChat.values()) {
+      if (estado.execucao?.estado === 'running') estado.execucao.estado = 'desconectado';
+    }
+    atualizarIndicadorChat();
+    agendarSaidaChat();
     $('st-dot')?.classList.add('off');
     if ($('ayllu-brand')) $('ayllu-brand').title = 'Servidor desconectado · reconectando…';
     $('modal-rev').style.display = 'none';
@@ -429,13 +521,19 @@ async function conecta() {
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
+    if (onboarding.receber(m)) return;
     if (m.t === 'snap') {
-      const primeiraVez = projetos.length === 0;
+      const primeiraVez = !recebeuCidade;
+      recebeuCidade = true;
+      const ocupacaoAnterior = projetosPorLote;
       versaoAtual = m.versao || 'v1.7.0';
       if ($('ayllu-brand')) $('ayllu-brand').title = `Servidor local conectado · ${versaoAtual}`;
       if ($('sobre-versao-lbl')) $('sobre-versao-lbl').textContent = versaoAtual;
       iaConectada = Boolean(m.iaConectada);
       projetos = m.projetos || [];
+      const malhaMudou = atualizarMalhaCidade();
+      const ocupacaoMudou = ocupacaoAnterior.size !== projetosPorLote.size ||
+        projetos.some(p => ocupacaoAnterior.get(p.lote)?.id !== p.id);
       if (!projetoAtivoId || !projetos.some(p => p.id === projetoAtivoId)) {
         projetoAtivoId = projetos[0]?.id || '';
       }
@@ -445,6 +543,10 @@ async function conecta() {
         rascunho.contas = Object.values(contas).map(({ tokensUsados, chaveDefinida, ...c }) => structuredClone(c));
       }
       configServidor = m.configCompleta || configServidor;
+      $('rev').checked = Boolean(configServidor.orquestracao?.revisaoPadrao);
+      for (const id of execucoesChat.keys()) {
+        if (!projetos.some(projeto => projeto.id === id)) execucoesChat.delete(id);
+      }
       clisDetectadas = m.clisDetectadas || [];
       if (m.agentProfiles) agentProfiles = m.agentProfiles;
       integracoesStatus = m.integracoesStatus || {};
@@ -454,13 +556,15 @@ async function conecta() {
       if (m.hostname) hostnameLocal = m.hostname;
 
       atribuirPosicoesAgentesCidade(ag, projetos);
-      if (primeiraVez && projetoAtivoId) {
-        if (configServidor.orquestracao?.revisaoPadrao !== undefined) {
-          $('rev').checked = Boolean(configServidor.orquestracao.revisaoPadrao);
+      if (primeiraVez) {
+        if (areaMapa.w < telaMapa.width / 2 && !$('painel-cmd').classList.contains('expandido')) {
+          definirChatDirRecolhido(true);
         }
-        focarPredio(projetoAtivoId, false);
-      } else if (primeiraVez && !projetos.length) {
-        enquadrarVistaInicialAcolhedora();
+        if (projetoAtivoId) focarPredio(projetoAtivoId, false);
+        else reenquadrarMapa();
+      } else if (malhaMudou || ocupacaoMudou) {
+        if (enquadramento === 'inicial' && projetoAtivoId) focarPredio(projetoAtivoId);
+        else reenquadrarMapa();
       }
 
       sincronizarSeletorProjetosTopbar();
@@ -470,6 +574,10 @@ async function conecta() {
         renderizarModalConectarIaClis();
       }
       sincronizarContextoProjetoUI();
+      onboarding.atualizar({
+        estado: m.onboarding, projetos, projetoAtivoId, iaConectada,
+        contas: Object.values(contas), clis: clisDetectadas.filter(c => c.categoria === 'agente-cli' && c.id !== 'ollama')
+      });
       aplicarAparenciaGlobal();
       renderizarComandosRapidosCampus();
       atualizarStatusBarConfig();
@@ -497,7 +605,12 @@ async function conecta() {
         p.logs.push(m);
         if (p.logs.length > 120) p.logs.shift();
       }
-      if (!m.projetoId || m.projetoId === projetoAtivoId) adicionarLinhaLog(m, true);
+      if (!m.projetoId || m.projetoId === projetoAtivoId) {
+        adicionarLinhaLog(m, true);
+        const execucao = execucoesChat.get(projetoAtivoId)?.execucao;
+        if (execucao && m.execucaoId === execucao.execucaoId) execucao.resposta = '';
+        renderizarFeedChatDiretor();
+      }
       if (m.tipo === 'ok') {
         if (configServidor.notificacoes?.tarefaConcluida !== false) dispararNotificacao(`Entrega concluída · ${p?.nome || 'Ayllu'}`, m.msg || 'Tarefa finalizada.');
         else beep(660, 0.08, 'triangle');
@@ -505,6 +618,8 @@ async function conecta() {
         if (configServidor.notificacoes?.passagemBastao) dispararNotificacao(`Passagem de Bastão · ${p?.nome || 'Ayllu'}`, m.msg);
         else { beep(440, 0.07, 'square'); setTimeout(() => beep(660, 0.11, 'triangle'), 85); }
       }
+    } else if (m.t === 'execucaoIa') {
+      receberExecucaoChat(m);
     } else if (m.t === 'passagem') {
       const a = ag[m.de], b = ag[m.para];
       if (a && b) {
@@ -592,7 +707,6 @@ async function conecta() {
       }
       if (m.ok) {
         atualizarIndicadorSave('Salvo', 'salvo');
-        $('rev').checked = Boolean(rascunho?.orquestracao?.revisaoPadrao);
       } else atualizarIndicadorSave('Erro: ' + m.erro, 'erro');
     } else if (m.t === 'contasIaAtualizadas') {
       if (!m.ok) {
@@ -675,7 +789,7 @@ function sincronizarSeletorProjetosTopbar() {
     if (!projetos.length) {
       const op = document.createElement('option');
       op.value = '';
-      op.textContent = sel.id === 'sel-projeto-chat' ? 'Sem projeto' : '6 lotes livres';
+      op.textContent = sel.id === 'sel-projeto-chat' ? 'Sem projeto' : `${cidade.visiveis.length - projetosPorLote.size} lotes livres`;
       sel.append(op);
       continue;
     }
@@ -693,47 +807,249 @@ function sincronizarSeletorProjetosTopbar() {
 $('sel-projeto-hud').onchange = e => { if (e.target.value) focarPredio(e.target.value, true); };
 $('sel-projeto-chat')?.addEventListener('change', e => { if (e.target.value) focarPredio(e.target.value, true); });
 $('btn-visao-cidade').onclick = () => {
-  if (modoVisaoCidade && projetoAtivoId) focarPredio(projetoAtivoId, true);
-  else mostrarVisaoPanoramicaCidade(true);
+  if (!modoVisaoCidade) mostrarVisaoPanoramicaCidade(true);
+  else voltarDaPanoramica();
 };
+
+function voltarDaPanoramica() {
+  if (!modoVisaoCidade) return;
+  if (projetoAtivoId) {
+    focarPredio(projetoAtivoId, true);
+  } else {
+    modoVisaoCidade = false;
+    $('btn-visao-cidade').classList.remove('ativa');
+    enquadramento = 'inicial';
+    medirAreaMapa();
+    reenquadrarMapa();
+  }
+}
+
+function escreverTextoChat(destino, texto) {
+  const partes = texto.split(/^```[^\r\n]*\r?\n|^\s*```[ \t]*(?:\r?\n|$)/m);
+  const blocos = partes.map((parte, indice) => {
+    if (indice % 2 === 0) return document.createTextNode(parte);
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    code.textContent = parte.replace(/\r?\n$/, '');
+    pre.append(code);
+    return pre;
+  });
+  destino.replaceChildren(...blocos);
+}
+
+function criarItemChat({ tipo, nome, h, ts, msg }) {
+  const item = document.createElement('div');
+  const hora = document.createElement('time');
+  hora.className = 'mono';
+  hora.textContent = h || new Date(ts).toLocaleTimeString('pt-BR');
+  if (ts) hora.dateTime = new Date(ts).toISOString();
+  const voce = tipo === 'chat-pedido';
+  const erro = tipo === 'chat-erro';
+  if (voce || erro || tipo === 'chat-resposta') {
+    item.className = 'chat-msg' + (voce ? ' voce' : erro ? ' erro' : '');
+    const meta = document.createElement('div');
+    meta.className = 'chat-msg-meta';
+    const autor = document.createElement('strong');
+    autor.textContent = voce ? 'Você' : 'Diretor Geral';
+    meta.append(autor);
+    if (!voce && nome && nome !== 'Diretor Geral') {
+      const badge = document.createElement('span');
+      badge.className = 'chat-motor';
+      badge.textContent = nome;
+      meta.append(badge);
+    }
+    meta.append(hora);
+    const corpo = document.createElement('div');
+    corpo.className = 'chat-msg-texto';
+    escreverTextoChat(corpo, String(msg || ''));
+    item.append(meta, corpo);
+  } else {
+    item.className = 'chat-timeline';
+    const linha = document.createElement('span');
+    const status = tipo === 'ok' && msg?.startsWith('Entregue ao Diretor (') ? 'Entregue ao Diretor' : msg || '';
+    linha.textContent = nome && nome !== 'Sistema' && !status.startsWith(nome) ? `${nome} · ${status}` : status;
+    item.append(hora, linha);
+  }
+  return item;
+}
+
+function atualizarRespostaChat() {
+  const feed = $('chat-feed');
+  const execucao = execucoesChat.get(projetoAtivoId)?.execucao;
+  let resposta = $('chat-resposta-ativa');
+  if (!execucao?.resposta) { resposta?.remove(); return; }
+  const rolar = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 50;
+  if (!resposta) {
+    resposta = criarItemChat({ tipo: 'chat-resposta', nome: execucao.motor, ts: execucao.inicio });
+    resposta.id = 'chat-resposta-ativa';
+    feed.append(resposta);
+  }
+  escreverTextoChat(resposta.querySelector('.chat-msg-texto'), execucao.resposta);
+  if (rolar) feed.scrollTop = feed.scrollHeight;
+}
 
 function renderizarFeedChatDiretor() {
   const feed = $('chat-feed');
-  if (!feed) return;
   const p = projetoAtivo();
-  if (!p) {
-    feed.innerHTML = `
-      <div class="chat-empty">
-        <b>Pronto para coordenar sua equipe</b>
-        <span>Clique em um dos 6 lotes livres no mapa para fundar um projeto local e enviar pedidos ao Diretor Geral.</span>
-      </div>
-    `;
-    return;
+  const rolar = projetoFeedChat !== projetoAtivoId || feed.scrollHeight - feed.clientHeight - feed.scrollTop < 50;
+  const scroll = feed.scrollTop;
+  projetoFeedChat = projetoAtivoId;
+  const itens = (p?.logs || []).slice(-60);
+  if (itens.length) {
+    feed.replaceChildren(...itens.map(log => log.id === 'voce' && log.msg?.startsWith('Pedido recebido: ')
+      ? criarItemChat({ ...log, tipo: 'chat-pedido', msg: log.msg.slice('Pedido recebido: '.length) })
+      : criarItemChat(log)));
+  } else {
+    const vazio = document.createElement('div');
+    vazio.className = 'chat-empty';
+    vazio.textContent = p ? 'Faça uma pergunta ou envie uma tarefa ao Diretor Geral.' : 'Funde um projeto local para iniciar a conversa.';
+    feed.replaceChildren(vazio);
   }
-  const itens = (p.logs || []).slice(-40);
-  if (!itens.length) {
-    feed.innerHTML = `
-      <div class="chat-empty">
-        <b>${esc(p.nome)}</b>
-        <span>${iaConectada ? 'Descreva uma tarefa abaixo para o Diretor Geral planejar e delegar aos setores.' : 'Conecte uma IA em Configurações → Agentes para enviar tarefas reais.'}</span>
-      </div>
-    `;
-    return;
-  }
-  feed.innerHTML = itens.map(l => {
-    const ehVoce = l.quem === 'voce' || l.quem === 'Você';
-    return `
-      <div class="chat-msg ${ehVoce ? 'voce' : ''}">
-        <div class="chat-msg-meta">
-          <strong>${esc(ehVoce ? 'Você' : (l.quem || 'Diretor Geral'))}</strong>
-          <span class="mono">${esc(l.hora || '')}</span>
-        </div>
-        <div>${esc(l.msg || '')}</div>
-      </div>
-    `;
-  }).join('');
-  feed.scrollTop = feed.scrollHeight;
+  atualizarRespostaChat();
+  feed.scrollTop = rolar ? feed.scrollHeight : scroll;
+  atualizarIndicadorChat();
+  agendarSaidaChat();
 }
+
+function atualizarIndicadorChat() {
+  const execucao = execucoesChat.get(projetoAtivoId)?.execucao;
+  const rodando = execucao?.estado === 'running';
+  $('chat-live').hidden = !rodando;
+  $('chat-terminal-ativo').hidden = !rodando || modoChat === 'terminal';
+  const legenda = rodando ? `${execucao.etapa === 'Refinando escopo' ? 'Refinando via' : 'Executando via'} ${execucao.motor}` : '';
+  if ($('chat-live-motor').textContent !== legenda) $('chat-live-motor').textContent = legenda;
+  if (rodando) $('chat-live-seg').textContent = `· ${Math.max(0, Math.floor((Date.now() - execucao.inicio) / 1000))}s`;
+}
+
+function statusExecucaoChat(execucao) {
+  if (execucao.estado === 'running') return 'running';
+  if (execucao.estado === 'desconectado') return 'Conexão interrompida';
+  if (execucao.estado === 'cancelado') return 'Interrompido';
+  if (execucao.estado === 'ok') return execucao.codigo === 0 ? 'exit 0' : 'Concluído';
+  return Number.isInteger(execucao.codigo) && execucao.codigo !== 0 ? `Erro · exit ${execucao.codigo}` : 'Erro';
+}
+
+function renderizarTerminalChat() {
+  if (modoChat !== 'terminal') return;
+  const estado = execucoesChat.get(projetoAtivoId);
+  const saida = $('chat-terminal-saida');
+  const rolar = projetoTerminalChat !== projetoAtivoId || saida.scrollHeight - saida.clientHeight - saida.scrollTop < 50;
+  const execucao = estado?.execucao;
+  const status = execucao ? `${execucao.motor} · ${statusExecucaoChat(execucao)}` : 'Aguardando execução';
+  if ($('chat-terminal-status').textContent !== status) $('chat-terminal-status').textContent = status;
+  const entradas = estado?.saida || [];
+  const indice = projetoTerminalChat === projetoAtivoId ? entradas.indexOf(ultimaEntradaTerminal) : -1;
+  projetoTerminalChat = projetoAtivoId;
+  ultimaEntradaTerminal = entradas.at(-1);
+  if (indice < 0) saida.replaceChildren();
+  while (saida.childElementCount > indice + 1) saida.firstElementChild.remove();
+  saida.append(...entradas.slice(indice + 1).map(({ tipo, texto }) => {
+    const span = document.createElement('span');
+    span.className = `chat-term-${tipo}`;
+    span.textContent = texto;
+    return span;
+  }));
+  $('chat-terminal-copiar').disabled = $('chat-terminal-limpar').disabled = !entradas.length;
+  if (rolar) saida.scrollTop = saida.scrollHeight;
+}
+
+function agendarSaidaChat() {
+  if (saidaChatAgendada) return;
+  saidaChatAgendada = true;
+  queueMicrotask(() => {
+    saidaChatAgendada = false;
+    atualizarRespostaChat();
+    renderizarTerminalChat();
+  });
+}
+
+function receberExecucaoChat(evento) {
+  const { projetoId, execucaoId, tipo } = evento;
+  let estado = execucoesChat.get(projetoId);
+  if (!estado) {
+    estado = { execucao: null, saida: [], tamanho: 0 };
+    execucoesChat.set(projetoId, estado);
+  }
+  if (estado.execucao?.execucaoId !== execucaoId) estado.execucao = { ...evento, estado: 'running', resposta: '' };
+  const execucao = estado.execucao;
+  const reconectou = execucao.estado === 'desconectado';
+  if (reconectou) execucao.estado = 'running';
+  let textoSaida = '';
+  let estilo = tipo;
+  if (tipo === 'inicio') textoSaida = `\n[${evento.agente} · ${evento.motor}] running\n`;
+  if (tipo === 'comando') textoSaida = `$ ${evento.texto}\n`;
+  if (tipo === 'stdout' || tipo === 'stderr') textoSaida = evento.texto;
+  if (tipo === 'resposta') execucao.resposta += evento.texto;
+  if (tipo === 'fim') {
+    execucao.estado = evento.estado;
+    execucao.codigo = evento.codigo;
+    if (evento.estado !== 'ok') execucao.resposta = '';
+    textoSaida = `\n[${statusExecucaoChat(execucao)}]${evento.estado === 'erro' ? '\n' + evento.texto : ''}\n`;
+    estilo = evento.estado;
+  }
+  if (textoSaida) {
+    const anterior = estado.saida.at(-1);
+    const separador = (tipo === 'stdout' || tipo === 'stderr') && anterior &&
+      anterior.tipo !== tipo && !anterior.texto.endsWith('\n') ? '\n' : '';
+    const texto = separador + textoSaida.slice(-255_999);
+    estado.saida.push({ tipo: estilo, texto });
+    estado.tamanho += texto.length;
+    while (estado.saida.length > 600 || estado.tamanho > 256_000) estado.tamanho -= estado.saida.shift().texto.length;
+  }
+  if (projetoAtivoId === projetoId) {
+    if (tipo === 'inicio' || tipo === 'fim' || reconectou) atualizarIndicadorChat();
+    agendarSaidaChat();
+  }
+}
+
+function abrirModoChat(modo) {
+  if (modo === 'terminal' && $('painel-cmd').classList.contains('expandido')) alternarExpandirPrompt(false);
+  modoChat = modo;
+  const terminal = modo === 'terminal';
+  $('chat-conversa').hidden = terminal;
+  $('chat-terminal').hidden = !terminal;
+  $('btn-cmd-expandir').hidden = terminal;
+  $('chat-modo-chat').setAttribute('aria-pressed', String(!terminal));
+  $('chat-modo-terminal').setAttribute('aria-pressed', String(terminal));
+  $('chat-terminal-feedback').textContent = '';
+  atualizarIndicadorChat();
+  renderizarTerminalChat();
+  if (!terminal) $('chat-feed').scrollTop = $('chat-feed').scrollHeight;
+}
+
+function focarCompositorChat() {
+  if ($('painel-cmd').classList.contains('recolhido')) definirChatDirRecolhido(false);
+  if (modoChat !== 'chat') abrirModoChat('chat');
+  const compositor = $('t');
+  compositor.focus();
+  return compositor;
+}
+
+$('chat-modo-chat').onclick = () => abrirModoChat('chat');
+$('chat-modo-terminal').onclick = () => abrirModoChat('terminal');
+$('chat-terminal-ativo').onclick = () => {
+  abrirModoChat('terminal');
+  $('chat-terminal-saida').scrollTop = $('chat-terminal-saida').scrollHeight;
+  $('chat-modo-terminal').focus();
+};
+$('chat-terminal-limpar').onclick = () => {
+  const estado = execucoesChat.get(projetoAtivoId);
+  if (!estado) return;
+  estado.saida.length = 0;
+  estado.tamanho = 0;
+  renderizarTerminalChat();
+  $('chat-terminal-feedback').textContent = 'Saída limpa';
+  $('chat-terminal-saida').focus();
+};
+$('chat-terminal-copiar').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('chat-terminal-saida').textContent);
+    $('chat-terminal-feedback').textContent = 'Saída copiada';
+  } catch {
+    $('chat-terminal-feedback').textContent = 'Não foi possível copiar a saída.';
+  }
+};
+setInterval(atualizarIndicadorChat, 1000);
 
 function sincronizarContextoProjetoUI() {
   const p = projetoAtivo();
@@ -748,6 +1064,8 @@ function sincronizarContextoProjetoUI() {
     renderizarFeedChatDiretor();
     return;
   }
+  $('sel-projeto-hud').value = p.id;
+  $('sel-projeto-chat').value = p.id;
   $('painel-esq-titulo').textContent = p.nome;
   $('cmd-titulo-txt').textContent = 'Diretor Geral';
 
@@ -770,15 +1088,19 @@ function sincronizarContextoProjetoUI() {
   renderizarFeedChatDiretor();
 }
 
+function motorIaConfigurado() {
+  return Object.values(contas).some(conta => conta.adapter && conta.adapter !== 'demo');
+}
+
 function atualizarEstadoCaixaComando() {
   const p = projetoAtivo();
   const rodando = Boolean(p && ((p.trabalhandoQtd > 0) || (p.filaTamanho > 0) || p.revisaoAtiva));
-  const podeEnviar = Boolean(p && iaConectada);
+  const podeEnviar = Boolean(p && motorIaConfigurado());
   if ($('env')) $('env').disabled = !podeEnviar;
   if ($('par')) $('par').style.display = rodando ? 'inline-flex' : 'none';
   if ($('cmd-aviso-pronto')) {
     if (!p) $('cmd-aviso-pronto').textContent = 'Funde um projeto local para enviar';
-    else if (!iaConectada) $('cmd-aviso-pronto').textContent = 'Conecte uma IA em Agentes para enviar';
+    else if (!motorIaConfigurado()) $('cmd-aviso-pronto').textContent = 'Conecte uma IA em Agentes para enviar';
     else $('cmd-aviso-pronto').textContent = '';
   }
 }
@@ -828,10 +1150,20 @@ function vincularSeletorPastaProjeto(botaoId, inputId, erroId) {
 vincularSeletorPastaProjeto('btn-lote-escolher-pasta', 'lote-pasta', 'lote-erro');
 vincularSeletorPastaProjeto('btn-prj-escolher-pasta', 'prj-det-pasta', 'prj-det-erro');
 
+const onboarding = criarOnboarding({
+  $, enviar, vincularSeletorPasta: vincularSeletorPastaProjeto,
+  conectarCli: item => alternarCliComoConta(item, true, { onboarding: true }),
+  focarProjeto: id => {
+    alternarSuperficie('campus');
+    focarPredio(id, true);
+  }
+});
+
 // Abrir Modal de Construção em Lote Livre
 function abrirModalConstruirLote(loteIdx) {
+  const lt = cidade.lotes[loteIdx];
+  if (!lt) return;
   loteConstrucaoIdx = loteIdx;
-  const lt = LOTES_CIDADE[loteIdx] || LOTES_CIDADE[0];
   $('lote-end-sub').textContent = `${lt.endereco} (Lote ${loteIdx + 1}) · Aponte para uma pasta local existente no seu computador.`;
   $('lote-nome').value = '';
   $('lote-pasta').value = '';
@@ -894,15 +1226,15 @@ function contaCorrespondeCli(c, item, prefComando = '') {
   return c.cliId === item.id || (item.comando && cmd === item.comando) || (prefComando && cmd === prefComando);
 }
 
-function persistirContasIaImediato(novaLista, agentePadrao = '') {
+function persistirContasIaImediato(novaLista, agentePadrao = '', onboarding = false) {
   const payloadContas = (novaLista || []).map(({ tokensUsados, chaveDefinida, pronta, ...c }) => structuredClone(c));
   if (rascunho) {
     rascunho.contas = structuredClone(payloadContas);
     if (agentePadrao) (rascunho.agentesConfig ||= {}).agentePadrao = agentePadrao;
   }
-  const msg = { t: 'salvarContasIa', contas: payloadContas };
+  const msg = { t: 'salvarContasIa', contas: payloadContas, onboarding };
   if (agentePadrao) msg.agentePadrao = agentePadrao;
-  enviar(msg);
+  return enviar(msg);
 }
 
 function renderizarContasTopbar() {
@@ -1072,6 +1404,7 @@ function renderizarSidebar() {
   const cont = $('lista-salas');
   const buscaBox = $('esq-busca-box');
   const filtrosBar = $('filtros-bar');
+  const agenteFocado = document.activeElement?.dataset.cardAgente;
   cont.innerHTML = '';
   const p = projetoAtivo();
   if (!p) {
@@ -1128,19 +1461,21 @@ function renderizarSidebar() {
     grupo.append(tit, camS);
 
     for (const a of membros) {
-      const card = document.createElement('div');
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.dataset.cardAgente = a.id;
       card.className = 'card-agente' + (selecionadoId === a.id ? ' selecionado' : '');
       card.onclick = () => focarAgente(a.id);
 
-      const rw = document.createElement('div');
+      const rw = document.createElement('span');
       rw.className = 'retrato-wrap';
       const img = document.createElement('img');
       img.src = gerarRetratoDataURL(a.id, a.visual);
-      img.alt = `Retrato de ${a.nome}`;
+      img.alt = '';
       rw.append(img);
 
       if (a.limite > 0) {
-        const me = document.createElement('div');
+        const me = document.createElement('span');
         me.className = 'mini-energia';
         const bar = document.createElement('i');
         bar.style.width = `${a.energia}%`;
@@ -1149,10 +1484,10 @@ function renderizarSidebar() {
         rw.append(me);
       }
 
-      const corpo = document.createElement('div');
+      const corpo = document.createElement('span');
       corpo.className = 'ag-corpo';
 
-      const l1 = document.createElement('div');
+      const l1 = document.createElement('span');
       l1.className = 'ag-linha1';
       const nm = document.createElement('span');
       nm.className = 'ag-nome';
@@ -1167,7 +1502,7 @@ function renderizarSidebar() {
       tmp.textContent = formatarTempoRelativo(a);
       l1.append(nm, bConta, tmp);
 
-      const l2 = document.createElement('div');
+      const l2 = document.createElement('span');
       l2.className = `ag-linha2 ${a.statusTipo || ''}`;
       l2.insertAdjacentHTML('beforeend', iconePorStatusTipo(a.statusTipo));
       const stSpan = document.createElement('span');
@@ -1181,6 +1516,7 @@ function renderizarSidebar() {
     }
     cont.append(grupo);
   }
+  if (agenteFocado) cont.querySelector(`[data-card-agente="${CSS.escape(agenteFocado)}"]`)?.focus();
 }
 
 setInterval(() => {
@@ -1206,9 +1542,13 @@ function renderizarLogs() {
 }
 
 function adicionarLinhaLog(m, rolar = true) {
-  const row = document.createElement('div');
+  const temAgente = m.id && ag[m.id];
+  const row = document.createElement(temAgente ? 'button' : 'div');
   row.className = 'log-row';
-  if (m.id && ag[m.id]) row.onclick = () => focarAgente(m.id);
+  if (temAgente) {
+    row.type = 'button';
+    row.onclick = () => focarAgente(m.id);
+  }
 
   const h = document.createElement('span');
   h.className = 'log-hora';
@@ -1291,7 +1631,7 @@ $('ins-pedir').onclick = () => {
   agenteAlvoDireto = a.papel === 'codador' ? a.id : '';
   if ([...$('sala-alvo').options].some(o => o.value === a.sala)) $('sala-alvo').value = a.sala;
   $('cmd-titulo-txt').textContent = a.papel === 'codador' ? `Tarefa direta · ${a.nome}` : `${projetoAtivo()?.nome || ''} · Diretor Geral`;
-  $('t').focus();
+  focarCompositorChat();
 };
 
 // =========================================================================
@@ -1349,8 +1689,8 @@ function renderizarLotesCidadeSettings() {
   grp.innerHTML = '';
   const nomesPorte = { estudio: 'Estúdio (4 salas · 5 agentes)', agencia: 'Agência (6 salas · 9 agentes)', sede: 'Sede (10 salas · 14 agentes)' };
 
-  for (const lt of LOTES_CIDADE) {
-    const p = projetos.find(x => x.lote === lt.idx);
+  for (const lt of cidade.visiveis) {
+    const p = projetosPorLote.get(lt.idx);
     const r = document.createElement('div');
     r.className = 'cfg-row';
     if (p) {
@@ -1435,7 +1775,7 @@ function renderizarChecklist() {
 
   const itens = [
     { cat: 'PREPARAÇÃO', ok: Boolean(iaConectada), tit: 'Conectar primeiro motor de IA real', desc: 'Conecte uma CLI instalada, chave de API ou modelo local em Agentes.', pane: 'pane-motores', acao: 'Conectar IA' },
-    { cat: 'PREPARAÇÃO', ok: temProjeto, tit: 'Fundar primeiro projeto local', desc: temProjeto ? `${projetos.length} projeto(s) vinculado(s) a pastas reais no disco.` : 'Escolha um dos 6 lotes disponíveis e aponte para uma pasta local existente no seu computador.', pane: 'pane-workspaces', acao: 'Criar projeto' },
+    { cat: 'PREPARAÇÃO', ok: temProjeto, tit: 'Fundar primeiro projeto local', desc: temProjeto ? `${projetos.length} projeto(s) vinculado(s) a pastas reais no disco.` : 'Escolha um lote livre e aponte para uma pasta local existente no seu computador.', pane: 'pane-workspaces', acao: 'Criar projeto' },
     { cat: 'PREPARAÇÃO', ok: Boolean(p?.gitInicializado), tit: `Inicializar Git${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Habilita checkpoints reais, histórico de commits e reversão segura no repositório do projeto.', pane: 'pane-git', acao: 'Abrir Git' },
     { cat: 'MARCOS DA CIDADE', ok: temAgentesMd, tit: `Criar AGENTS.md${p ? ' em ' + p.nome : ' no projeto'}`, desc: 'Injeta diretrizes arquiteturais reais da pasta em todos os agentes da equipe.', pane: 'pane-skills', acao: 'Ir para Skills' },
     { cat: 'MARCOS DA CIDADE', ok: jaEntregou, tit: 'Concluir primeira entrega real', desc: 'Envie um pedido real ao Diretor Geral na tela Cidade e acompanhe a execução até a entrega.', pane: null, acao: 'Ir à Cidade' }
@@ -1473,7 +1813,7 @@ function renderizarChecklist() {
     const irParaPasso = () => {
       if (!it.pane) {
         alternarSuperficie('campus');
-        $('t')?.focus();
+        focarCompositorChat();
       } else {
         ativarPaneConfig(it.pane);
       }
@@ -1493,7 +1833,7 @@ function renderizarChecklist() {
       if (e.target.closest('button')) return;
       irParaPasso();
     };
-    card.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); irParaPasso(); } };
+    card.onkeydown = e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); irParaPasso(); } };
     card.querySelector('[data-ini-act]').onclick = e => {
       e.stopPropagation();
       irParaPasso();
@@ -1572,7 +1912,7 @@ function preencherCamposFixos() {
   $('ws-prefixo').value = rascunho.prefixoCommit || 'ayllu: ';
 
   $('orq-prompter').checked = o.usarPrompter !== false;
-  $('orq-revisao').checked = o.revisaoPadrao !== false;
+  $('orq-revisao').checked = Boolean(o.revisaoPadrao);
   $('orq-qa').checked = o.usarQA !== false;
   $('orq-fallback').checked = o.fallbackEntreSalas !== false;
   $('orq-ctxarqs').checked = o.incluirArquivosContexto !== false;
@@ -1954,7 +2294,7 @@ $('ag-open-mode-grid')?.addEventListener('click', e => {
 });
 
 $('btn-ag-scroll-cat')?.addEventListener('click', () => {
-  $('sec-cat-agentes')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('sec-cat-agentes')?.scrollIntoView({ behavior: movimentoReduzido.matches ? 'instant' : 'smooth', block: 'start' });
 });
 
 $('seg-ag-keepawake')?.addEventListener('click', e => {
@@ -1969,17 +2309,18 @@ $('seg-ag-keepawake')?.addEventListener('click', e => {
 
 $('inp-filtro-clis')?.addEventListener('input', () => renderizarClisDetectadas());
 
-function alternarCliComoConta(item, ativar) {
+function alternarCliComoConta(item, ativar, { onboarding = false } = {}) {
   if (!item || item.categoria !== 'agente-cli') return;
   const pref = obterPrefAgenteCli(item);
+  if (onboarding) pref.comando = item.comando;
   const calc = calcularComandoPreviewAgente(item, pref);
   const novaLista = obterContasOficiais().map(({ tokensUsados, chaveDefinida, pronta, ...c }) => structuredClone(c));
   const idx = novaLista.findIndex(c => contaCorrespondeCli(c, item, pref.comando));
   let agentePadrao = '';
 
   if (ativar) {
-    if (idx >= 0) return;
-    const idNovo = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !novaLista.some(c => c.id === l)) || ('X' + novaLista.length);
+    if (idx >= 0 && !onboarding) return;
+    const idNovo = novaLista[idx]?.id || [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !novaLista.some(c => c.id === l)) || ('X' + novaLista.length);
     const cor = CORES_CONTAS_IA[novaLista.length % CORES_CONTAS_IA.length];
     if (item.id === 'ollama') {
       novaLista.push({
@@ -1988,7 +2329,7 @@ function alternarCliComoConta(item, ativar) {
         comando: '', args: [], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
       });
     } else {
-      novaLista.push({
+      novaLista.splice(idx < 0 ? novaLista.length : idx, idx < 0 ? 0 : 1, {
         id: idNovo, cliId: item.id, nome: item.nome, subtitulo: `${item.nome} · CLI (${pref.comando})`, cor,
         adapter: 'cli', modelo: pref.modelo || `${pref.comando}-cli`, chaveEnv: '', url: '',
         comando: pref.comando, args: [...calc.allPreviewArgs, ...(calc.profile.promptFlag || ['-p'])], temperatura: 0.3, maxTokens: 8192, orcamentoTokens: 0
@@ -2002,7 +2343,7 @@ function alternarCliComoConta(item, ativar) {
     return;
   }
 
-  persistirContasIaImediato(novaLista, agentePadrao);
+  return persistirContasIaImediato(novaLista, agentePadrao, onboarding);
 }
 
 function conectarCliComoConta(item) {
@@ -3834,7 +4175,7 @@ function renderizarPipelineOrquestracao() {
   const o = rascunho.orquestracao || {}, fl = rascunho.fluxos || {};
   const etapas = [
     { nome: 'Prompt', ativa: o.usarPrompter !== false },
-    { nome: 'Aprovação', ativa: o.revisaoPadrao !== false },
+    { nome: 'Aprovação', ativa: Boolean(o.revisaoPadrao) },
     { nome: 'Codificação', ativa: true },
     { nome: 'QA', ativa: o.usarQA !== false },
     { nome: 'Validação', ativa: Boolean(fl.verificacaoPosEntrega) }
@@ -4429,30 +4770,69 @@ $('btn-buscar-sessoes')?.addEventListener('click', dispararBuscaSessoes);
 $('inp-busca-sessoes')?.addEventListener('keydown', e => { if (e.key === 'Enter') dispararBuscaSessoes(); });
 
 // Atalhos (Pesquisável — adapta ⌘/⌥ no macOS vs Ctrl/Alt no Windows e Linux)
-const EH_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+const EH_MAC = window.aylluBridge?.platform
+  ? window.aylluBridge.platform === 'darwin'
+  : /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent);
 const MOD_KEY = EH_MAC ? '⌘' : 'Ctrl';
 const ALT_KEY = EH_MAC ? '⌥' : 'Alt';
-if ($('t')) $('t').placeholder = `Descreva a tarefa para o Diretor Geral (${MOD_KEY}+Enter envia)`;
 document.querySelectorAll('[data-mod-key]').forEach(el => { el.textContent = MOD_KEY; });
 if ($('voz-ptt-kbd')) $('voz-ptt-kbd').textContent = `${ALT_KEY} Espaço`;
 
 const LISTA_ATALHOS = [
-  { keys: [MOD_KEY, 'K'], desc: 'Abrir Command Palette (projetos, telas, terminal e atalhos)', cat: 'Global' },
-  { keys: [MOD_KEY, 'Enter'], desc: 'Enviar pedido na Sala do Diretor Geral', cat: 'Cidade' },
-  { keys: ['/'], desc: 'Focar o campo de novo pedido no edifício ativo', cat: 'Cidade' },
-  { keys: ['P'], desc: 'Alternar visão panorâmica de todos os edifícios da cidade', cat: 'Cidade' },
-  { keys: ['1', '–', '6'], desc: 'Voar diretamente para o Lote 1 a 6 da cidade', cat: 'Cidade' },
-  { keys: [MOD_KEY, 'F'], desc: 'Pesquisar configurações (quando em Settings)', cat: 'Configurações' },
-  { keys: ['Esc'], desc: 'Fechar popover, modal ou voltar das Configurações para a Cidade', cat: 'Global' },
-  { keys: ['Scroll'], desc: 'Zoom progressivo no mapa urbano (abre/fecha telhados)', cat: 'Mapa' },
-  { keys: ['Arrastar'], desc: 'Mover câmera livremente entre os quarteirões da cidade', cat: 'Mapa' }
+  { id: 'ajuda', tecla: '/', keys: [MOD_KEY, '/'], alias: '?', desc: 'Abrir ou fechar atalhos', cat: 'Global', alvos: ['btn-ajuda'] },
+  { id: 'panoramica', tecla: 'p', keys: [MOD_KEY, ALT_KEY, 'P'], desc: 'Alternar Panorâmica', cat: 'Cidade', alvos: ['btn-visao-cidade'] },
+  { id: 'agentes', tecla: 'a', keys: [MOD_KEY, ALT_KEY, 'A'], desc: 'Buscar agentes', cat: 'Cidade', alvos: ['busca', 'btn-reabrir-esq'] },
+  { id: 'diretor', tecla: 'm', keys: [MOD_KEY, ALT_KEY, 'M'], desc: 'Focar o pedido ao Diretor Geral', cat: 'Cidade', alvos: ['t', 'btn-reabrir-chat'] },
+  { id: 'projeto', tecla: 'o', keys: [MOD_KEY, ALT_KEY, 'O'], desc: 'Trocar de projeto', cat: 'Cidade', alvos: ['sel-projeto-hud', 'sel-projeto-chat'] },
+  { id: 'enviar', tecla: 'Enter', keys: [MOD_KEY, 'Enter'], desc: 'Enviar pedido ao Diretor Geral', cat: 'Cidade', alvos: ['env', 'onboarding-texto'] },
+  { id: 'paleta', tecla: 'k', keys: [MOD_KEY, 'K'], desc: 'Abrir paleta de comandos', cat: 'Global' },
+  { id: 'config', tecla: 'f', keys: [MOD_KEY, 'F'], desc: 'Buscar nas Configurações', cat: 'Configurações', alvos: ['cfg-busca-input'] },
+  { id: 'fechar', keys: ['Esc'], desc: 'Fechar o modal ou voltar à Cidade', cat: 'Global', alvos: ['ajuda-fechar', 'btn-fechar-config'] }
 ];
+
+function correspondeAtalho(e, atalho) {
+  const semMod = !e.metaKey && !e.ctrlKey && !e.altKey;
+  if (atalho.alias && e.key === atalho.alias && semMod) return true;
+  const mod = EH_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  const usaAlt = atalho.keys.includes(ALT_KEY);
+  // Option muda o caractere digitado em alguns layouts do macOS.
+  const tecla = usaAlt && EH_MAC && e.code.startsWith('Key') ? e.code[3].toLowerCase() : e.key;
+  return mod && !e.shiftKey && e.altKey === usaAlt && tecla.toLowerCase() === atalho.tecla?.toLowerCase();
+}
+
+function emCampoEditavel(e) {
+  return e.composedPath().some(el => el instanceof HTMLElement &&
+    (el.matches('input, textarea, select') || el.isContentEditable));
+}
+
+function rotuloAtalho({ keys, alias }) {
+  return alias ? `${alias} ou ${keys.join('+')}` : keys.join('+');
+}
+
+function configurarAjudaAtalhos() {
+  const lista = $('ajuda-atalhos');
+  for (const atalho of LISTA_ATALHOS) {
+    const rotulo = rotuloAtalho(atalho);
+    const termo = document.createElement('dt');
+    termo.textContent = atalho.desc;
+    const definicao = document.createElement('dd');
+    const teclas = document.createElement('kbd');
+    teclas.textContent = rotulo;
+    definicao.append(teclas);
+    lista.append(termo, definicao);
+    const teclaAcessivel = atalho.keys.map(k => k === MOD_KEY ? (EH_MAC ? 'Meta' : 'Control') : k === ALT_KEY ? 'Alt' : k === 'Esc' ? 'Escape' : k).join('+');
+    for (const id of atalho.alvos || []) {
+      $(id).title = `${atalho.desc} (${rotulo})`;
+      $(id).setAttribute('aria-keyshortcuts', atalho.alias ? `${atalho.alias} ${teclaAcessivel}` : teclaAcessivel);
+    }
+  }
+}
 
 function renderizarAtalhos(filtro = '') {
   const grp = $('cfg-lista-atalhos');
   if (!grp) return;
   const q = filtro.toLowerCase().trim();
-  const lista = LISTA_ATALHOS.filter(a => !q || `${a.desc} ${a.cat} ${a.keys.join(' ')}`.toLowerCase().includes(q));
+  const lista = LISTA_ATALHOS.filter(a => !q || `${a.desc} ${a.cat} ${rotuloAtalho(a)}`.toLowerCase().includes(q));
   grp.innerHTML = '';
   if (!lista.length) {
     grp.innerHTML = '<div class="cfg-row"><div class="cfg-row-info"><div class="cfg-row-desc">Nenhum atalho corresponde ao filtro.</div></div></div>';
@@ -4466,8 +4846,8 @@ function renderizarAtalhos(filtro = '') {
         <div class="cfg-row-title">${esc(a.desc)}</div>
         <div class="cfg-row-desc">${esc(a.cat)}</div>
       </div>
-      <div class="cfg-row-ctrl" style="display:flex;gap:4px">
-        ${a.keys.map(k => `<span class="kbd-badge">${esc(k)}</span>`).join('')}
+      <div class="cfg-row-ctrl">
+        <kbd class="kbd-badge">${esc(rotuloAtalho(a))}</kbd>
       </div>
     `;
     grp.append(r);
@@ -4613,7 +4993,7 @@ function abrirEditorInlineProjeto(projId) {
     sw.append(b);
   }
   $('btn-prj-remover').style.display = projetos.length > 1 ? 'inline-flex' : 'none';
-  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  box.scrollIntoView({ behavior: movimentoReduzido.matches ? 'instant' : 'smooth', block: 'nearest' });
 }
 
 $('btn-prj-fechar-ed')?.addEventListener('click', () => {
@@ -5432,23 +5812,32 @@ function fwAplicarGeometria() {
     fwState.y = Math.max(54, Math.round((window.innerHeight - fwState.h) / 2));
     fwState.posInit = true;
   }
-  const maxX = Math.max(8, window.innerWidth - 120);
-  const maxY = Math.max(48, window.innerHeight - 60);
+  const largura = Math.min(fwState.w, Math.max(1, window.innerWidth - 16));
+  const altura = Math.min(fwState.h, Math.max(1, window.innerHeight - 56));
+  const maxX = Math.max(8, window.innerWidth - largura - 8);
+  const maxY = Math.max(48, window.innerHeight - altura - 8);
   fwState.x = Math.min(maxX, Math.max(8, fwState.x));
   fwState.y = Math.min(maxY, Math.max(48, fwState.y));
   win.style.left = `${fwState.x}px`;
   win.style.top = `${fwState.y}px`;
-  win.style.width = `${fwState.w}px`;
-  win.style.height = `${fwState.h}px`;
+  win.style.width = `${largura}px`;
+  win.style.height = `${altura}px`;
 }
+
+window.addEventListener('resize', () => {
+  if (fwState.aberta) fwAplicarGeometria();
+});
 
 function fwAbrirJanela(forcar = null) {
   const win = $('fw-window');
   if (!win) return;
   const abrir = forcar === null ? !fwState.aberta : Boolean(forcar);
+  const devolverFoco = !abrir && win.contains(document.activeElement);
   fwState.aberta = abrir;
   win.classList.toggle('aberta', abrir);
-  win.setAttribute('aria-hidden', abrir ? 'false' : 'true');
+  win.setAttribute('aria-hidden', String(!abrir));
+  $('btn-fw-toggle')?.setAttribute('aria-expanded', String(abrir));
+  if (devolverFoco) $('btn-fw-toggle')?.focus();
   if (abrir) {
     fwAplicarGeometria();
     if (!fwState.tabs.length) fwCriarAbaLauncher();
@@ -5629,18 +6018,39 @@ function fwReceberNotaSalva(m) {
 function fwRenderizarAbas() {
   const cont = $('fw-tabs');
   if (!cont) return;
+  const foco = cont.contains(document.activeElement) ? document.activeElement : null;
+  const idFocado = foco?.closest('[data-fw-tab]')?.dataset.fwTab;
+  const seletorFoco = foco?.classList.contains('fw-tab-x') ? '.fw-tab-x' : '.fw-tab';
   cont.innerHTML = '';
   for (const t of fwState.tabs) {
+    const ativa = t.id === fwState.ativaId;
+    const grupo = document.createElement('div');
+    grupo.className = 'fw-tab-group' + (ativa ? ' ativa' : '');
+    grupo.dataset.fwTab = t.id;
+
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'fw-tab' + (t.id === fwState.ativaId ? ' ativa' : '');
-    b.innerHTML = `${icone(fwIconeAba(t.tipo), 12)}<span class="fw-tab-lbl">${esc(t.titulo)}</span><span class="fw-tab-x" title="Fechar aba">×</span>`;
-    b.addEventListener('click', e => {
-      if (e.target.closest('.fw-tab-x')) { e.stopPropagation(); fwFecharAba(t.id); return; }
+    b.className = 'fw-tab';
+    b.setAttribute('aria-pressed', String(ativa));
+    b.innerHTML = `${icone(fwIconeAba(t.tipo), 12)}<span class="fw-tab-lbl">${esc(t.titulo)}</span>`;
+    b.onclick = () => {
       fwState.ativaId = t.id;
       fwRenderizarTudo();
-    });
-    cont.append(b);
+    };
+
+    const fechar = document.createElement('button');
+    fechar.type = 'button';
+    fechar.className = 'fw-tab-x';
+    fechar.title = 'Fechar aba';
+    fechar.setAttribute('aria-label', `Fechar aba ${t.titulo}`);
+    fechar.innerHTML = icone('close', 11);
+    fechar.onclick = () => fwFecharAba(t.id);
+    grupo.append(b, fechar);
+    cont.append(grupo);
+  }
+  if (idFocado) {
+    const mesmoControle = cont.querySelector(`[data-fw-tab="${CSS.escape(idFocado)}"] ${seletorFoco}`);
+    (mesmoControle || cont.querySelector('.ativa .fw-tab'))?.focus();
   }
   fwAtualizarFabBadge();
 }
@@ -5942,7 +6352,8 @@ window.addEventListener('mouseup', () => { fwDrag = null; fwResize = null; });
 
 // Atalhos de teclado da Janela Flutuante quando aberta (⌘ no macOS / Ctrl no Windows/Linux)
 document.addEventListener('keydown', e => {
-  if (!fwState.aberta) return;
+  if (!fwState.aberta || e.defaultPrevented || e.isComposing || emCampoEditavel(e) ||
+      document.querySelector('dialog[open]') || obterModalLegadoAberto()) return;
   const mod = EH_MAC ? e.metaKey : e.ctrlKey;
   if (!mod || e.shiftKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -5986,7 +6397,7 @@ function montarItensCommandPalette(filtro = '') {
         alternarSuperficie('campus');
         if (c.salaAlvo && [...$('sala-alvo').options].some(o => o.value === c.salaAlvo)) $('sala-alvo').value = c.salaAlvo;
         $('t').value = c.prompt || '';
-        $('t').focus();
+        focarCompositorChat();
       }
     });
   }
@@ -6070,7 +6481,7 @@ function destinoIdeal(a) {
   return a.mesa;
 }
 
-function passoAgente(a, t) {
+function passoAgente(a, t, reduzirMovimento) {
   if (a.wait && t < a.wait) { a.walk = 0; return; }
   a.wait = 0;
   let p = a.q[0];
@@ -6078,14 +6489,22 @@ function passoAgente(a, t) {
     const d = destinoIdeal(a);
     if (d && Math.hypot(d[0] - a.x, d[1] - a.y) > 4) {
       const proj = projetos.find(x => x.id === a.projetoId);
-      const geom = proj ? obterGeometriaPredio(proj.lote, proj.porte) : null;
+      const geom = proj ? geometriasPorLote.get(proj.lote) : null;
       a.q = calcularRotaNoPredio(a.x, a.y, d[0], d[1], geom);
       p = a.q[0];
     } else {
       a.walk = 0; a.carry = 0; return;
     }
   }
+  if (!p) return;
   if (p.w) { a.wait = t + p.w; a.q.shift(); a.carry = 0; return; }
+  if (reduzirMovimento) {
+    // Salta os pontos intermediários e mantém as pausas e o estado da tarefa.
+    while (a.q[1] && !a.q[1].w) a.q.shift();
+    [a.x, a.y] = a.q.shift();
+    a.walk = 0;
+    return;
+  }
   const multVel = Math.max(0.4, Number(configServidor.simulacao?.velocidadeBonecos ?? 1));
   const dx = p[0] - a.x, dy = p[1] - a.y, dist = Math.hypot(dx, dy);
   const vel = (a.carry === 2 ? 3.5 : 2.8) * multVel;
@@ -6150,6 +6569,21 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
 
   ctx.save();
   ctx.globalAlpha = alpha;
+  if (modoVisaoCidade) {
+    ctx.translate(cx, cy);
+    ctx.scale(1 / cam.z, 1 / cam.z);
+    ctx.font = '600 11px system-ui';
+    const w = Math.min(104, Math.ceil(ctx.measureText(proj.nome).width)) + 16;
+    ctx.fillStyle = '#182923';
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -11, w, 21, 4);
+    ctx.fill();
+    ctx.fillStyle = '#fff4d4';
+    ctx.textAlign = 'center';
+    ctx.fillText(proj.nome, 0, 4, w - 12);
+    ctx.restore();
+    return;
+  }
   const wCard = 360, hCard = 78;
   ctx.fillStyle = 'rgba(15, 18, 25, 0.94)';
   ctx.beginPath(); ctx.roundRect(cx - wCard / 2, cy - hCard / 2, wCard, hCard, 12); ctx.fill();
@@ -6160,7 +6594,7 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
   ctx.fillStyle = '#f8fafc';
   ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(proj.nome, cx, cy - 6);
+  ctx.fillText(proj.nome, cx, cy - 6, wCard - 24);
 
   ctx.fillStyle = prec > 0 ? '#fbbf24' : (trab > 0 ? '#34d399' : '#94a3b8');
   ctx.font = '600 13px "JetBrains Mono", monospace';
@@ -6169,34 +6603,37 @@ function desenharLetreiroTelhado(proj, geom, alpha) {
   ctx.restore();
 }
 
-function desenharTrafegoCidade(t, solar = null) {
+function desenharTrafegoCidade(t, solar, vista) {
   if (configServidor.simulacao?.mostrarCarros === false) return;
-  const night = solar?.night || 0;
-  const faixas = [
-    { y: 978, vel: 0.065, dir: 1, cor: '#9f2c3f', teto: '#d97789' },
-    { y: 1044, vel: 0.052, dir: -1, cor: '#2b548a', teto: '#6d98cf' },
-    { y: 2028, vel: 0.048, dir: 1, cor: '#a16220', teto: '#d9a45b' },
-    { y: 2068, vel: 0.041, dir: -1, cor: '#24665c', teto: '#5ea397' }
-  ];
+  const night = solar.night;
+  const faixas = cidade.viasHorizontais.flatMap(({ y, h }, i) => i % 2 === 0 ? [
+    { y: y + h * 0.2, vel: 0.065, dir: 1, cor: '#9f2c3f', teto: '#d97789' },
+    { y: y + h * 0.68, vel: 0.052, dir: -1, cor: '#2b548a', teto: '#6d98cf' }
+  ] : [
+    { y: y + h * 0.2, vel: 0.048, dir: 1, cor: '#a16220', teto: '#d9a45b' },
+    { y: y + h * 0.68, vel: 0.041, dir: -1, cor: '#24665c', teto: '#5ea397' }
+  ]);
   for (let i = 0; i < faixas.length; i++) {
     const f = faixas[i];
+    if (f.y + 32 < vista.y || f.y - 14 > vista.y + vista.h) continue;
     for (const defasagem of [0, 2200, 4400]) {
-      const pos = ((t * f.vel + defasagem + i * 700) % (CITY_W + 240)) - 120;
-      const cx = f.dir > 0 ? pos : (CITY_W - pos);
+      const pos = ((t * f.vel + defasagem + i * 700) % (cidade.largura + 240)) - 120;
+      const cx = f.dir > 0 ? pos : (cidade.largura - pos);
+      if (cx + 124 < vista.x || cx - 74 > vista.x + vista.w) continue;
       // Cones de farol branco/quente à frente no crepúsculo e à noite
       if (night > 0.06) {
         ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
         const fx = f.dir > 0 ? cx + 45 : cx + 1;
-        const reach = 74 * (0.4 + 0.6 * night);
+        const reach = 68 + 42 * night;
         const g = ctx.createLinearGradient(fx, f.y + 9, fx + f.dir * reach, f.y + 9);
-        g.addColorStop(0, `rgba(254, 249, 195, ${(0.42 * night).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(254, 249, 195, 0)');
+        g.addColorStop(0, solar.corLuz);
+        g.addColorStop(1, '#ffe0a300');
+        ctx.globalAlpha = .39 * night;
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.moveTo(fx, f.y + 2);
-        ctx.lineTo(fx + f.dir * reach, f.y - 14);
-        ctx.lineTo(fx + f.dir * reach, f.y + 32);
+        ctx.lineTo(fx + f.dir * reach, f.y - 8);
+        ctx.lineTo(fx + f.dir * reach, f.y + 26);
         ctx.lineTo(fx, f.y + 16);
         ctx.closePath();
         ctx.fill();
@@ -6252,6 +6689,11 @@ function desenharAgenteNoMundo(a, t) {
     ctx.fillRect(X + 9, Y - 19, 9, 11);
   }
 
+}
+
+function desenharPlaquetaAgente(a, t) {
+  const X = a.x, Y = a.y;
+  const deitado = a.estado === 'dormindo' && a.cama && Math.hypot(a.cama[0] - X, a.cama[1] - Y) < 6;
   const py = deitado ? Y - 28 : Y - 56;
   if (configServidor.simulacao?.mostrarPlaquetas !== false) {
     ctx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -6264,8 +6706,8 @@ function desenharAgenteNoMundo(a, t) {
     ctx.lineWidth = 1; ctx.stroke();
 
     ctx.fillStyle = contas[a.conta]?.cor || '#e07a38';
-    ctx.beginPath(); ctx.roundRect(px + 3, py + 2.5, 11, 11, 2.5); ctx.fill();
-    ctx.fillStyle = '#fff';
+    ctx.fillRect(px + 2, py + 3, 2, 10);
+    ctx.fillStyle = '#f1f5f9';
     ctx.font = '700 8px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(a.conta || 'A', px + 8.5, py + 10.8);
@@ -6300,134 +6742,202 @@ function desenharAgenteNoMundo(a, t) {
   }
 }
 
-function renderizarMinimapa(t) {
-  const W = miniCanvas.width, H = miniCanvas.height;
-  const sx = W / CITY_W, sy = H / CITY_H;
-  miniCtx.fillStyle = '#2d5222';
-  miniCtx.fillRect(0, 0, W, H);
-
-  // Avenidas no minimapa
-  miniCtx.fillStyle = '#272b33';
-  miniCtx.fillRect(0, 952 * sy, W, 136 * sy);
-  miniCtx.fillRect(2210 * sx, 0, 96 * sx, H);
-  miniCtx.fillRect(4436 * sx, 0, 96 * sx, H);
-
-  const pulso = (Math.sin(t / 220) + 1) / 2;
-
-  for (const lt of LOTES_CIDADE) {
-    const p = projetos.find(x => x.lote === lt.idx);
-    const lx = lt.x * sx, ly = lt.y * sy, lw = lt.w * sx, lh = lt.h * sy;
-    if (p) {
-      const geom = obterGeometriaPredio(p.lote, p.porte);
-      const pb = geom.predioBox;
-      const bx = pb.x * sx, by = pb.y * sy, bw = pb.w * sx, bh = pb.h * sy;
-      let cor = '#475569';
-      if (p.precisamDeVoce > 0) cor = pulso > 0.5 ? '#fbbf24' : '#d97706';
-      else if (p.trabalhandoQtd > 0) cor = pulso > 0.5 ? '#34d399' : '#059669';
-
-      miniCtx.fillStyle = cor;
-      miniCtx.fillRect(bx, by, bw, bh);
-      if (p.id === projetoAtivoId && !modoVisaoCidade) {
-        miniCtx.strokeStyle = '#ffffff';
-        miniCtx.lineWidth = 1.4;
-        miniCtx.strokeRect(bx - 1, by - 1, bw + 2, bh + 2);
-      }
-    } else {
-      miniCtx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
-      miniCtx.lineWidth = 1;
-      miniCtx.setLineDash([3, 3]);
-      miniCtx.strokeRect(lx + 4, ly + 3, lw - 8, lh - 6);
-      miniCtx.setLineDash([]);
-    }
-  }
-
-  // Retângulo da câmera atual
-  const r = palco.getBoundingClientRect();
-  const vx = (-cam.x / cam.z) * sx, vy = (-cam.y / cam.z) * sy;
-  const vw = (r.width / cam.z) * sx, vh = (r.height / cam.z) * sy;
-  miniCtx.strokeStyle = '#fde047';
-  miniCtx.lineWidth = 1.2;
-  miniCtx.strokeRect(vx, vy, vw, vh);
-  const pctZoom = `${Math.round(cam.z * 100)}%`;
-  if ($('mini-zoom-lbl')) $('mini-zoom-lbl').textContent = pctZoom;
-  if ($('top-zoom-pct')) $('top-zoom-pct').textContent = pctZoom;
+function obterProjecaoMinimapa() {
+  const w = miniCanvas.width / dprMapa, h = miniCanvas.height / dprMapa;
+  const escala = Math.min(w / cidade.largura, h / cidade.altura);
+  return { w, h, escala, x: (w - cidade.largura * escala) / 2, y: (h - cidade.altura * escala) / 2 };
 }
 
-miniCanvas.addEventListener('click', e => {
+let ultimaPorcentagemZoom;
+function renderizarMinimapa() {
+  // A animação da cidade não suja o minimapa enquanto a vista e os projetos não mudam.
+  if (estadoMinimapa && estadoMinimapa.x === cam.x && estadoMinimapa.y === cam.y &&
+      estadoMinimapa.z === cam.z && estadoMinimapa.area === areaMapa &&
+      estadoMinimapa.projetos === projetos && estadoMinimapa.ativo === projetoAtivoId) return;
+  estadoMinimapa = { ...cam, area: areaMapa, projetos, ativo: projetoAtivoId };
+
+  const { w, h, escala, x, y } = obterProjecaoMinimapa();
+  miniCtx.setTransform(dprMapa, 0, 0, dprMapa, 0, 0);
+  miniCtx.fillStyle = '#20391a';
+  miniCtx.fillRect(0, 0, w, h);
+  miniCtx.save();
+  miniCtx.translate(x, y);
+  miniCtx.beginPath();
+  miniCtx.rect(0, 0, cidade.largura * escala, cidade.altura * escala);
+  miniCtx.clip();
+  miniCtx.fillStyle = '#2d5222';
+  miniCtx.fillRect(0, 0, cidade.largura * escala, cidade.altura * escala);
+
+  miniCtx.fillStyle = '#272b33';
+  for (const via of cidade.viasHorizontais) miniCtx.fillRect(0, via.y * escala, cidade.largura * escala, via.h * escala);
+  for (const via of cidade.viasVerticais) miniCtx.fillRect(via.x * escala, 0, via.w * escala, cidade.altura * escala);
+  miniCtx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+  miniCtx.lineWidth = 1;
+  miniCtx.setLineDash([2, 2]);
+  for (const lt of cidade.visiveis) {
+    if (projetosPorLote.has(lt.idx)) continue;
+    const terreno = cidade.parcelas.get(lt.idx);
+    miniCtx.strokeRect(terreno.x * escala, terreno.y * escala, terreno.w * escala, terreno.h * escala);
+  }
+  miniCtx.setLineDash([]);
+
+  // Interseção da área visível da câmera com os limites do minimapa.
+  const vx = ((areaMapa.x - cam.x) / cam.z) * escala;
+  const vy = ((areaMapa.y - cam.y) / cam.z) * escala;
+  const vw = (areaMapa.w / cam.z) * escala, vh = (areaMapa.h / cam.z) * escala;
+  const inicioX = Math.max(0.6, vx), inicioY = Math.max(0.6, vy);
+  const fimX = Math.min(cidade.largura * escala - 0.6, vx + vw);
+  const fimY = Math.min(cidade.altura * escala - 0.6, vy + vh);
+  miniCtx.strokeStyle = '#fde047';
+  miniCtx.lineWidth = 1.2;
+  if (fimX > inicioX && fimY > inicioY) miniCtx.strokeRect(inicioX, inicioY, fimX - inicioX, fimY - inicioY);
+  // Os marcadores ficam acima do contorno da câmera e mantêm o tamanho em pixels CSS.
+  for (const p of projetos) {
+    if (p.id !== projetoAtivoId) desenharMarcadorProjeto(p, escala);
+  }
+  const ativo = projetoAtivo();
+  if (ativo) desenharMarcadorProjeto(ativo, escala);
+  miniCtx.restore();
+  const pctZoom = `${Math.round(cam.z * 100)}%`;
+  if (pctZoom !== ultimaPorcentagemZoom) {
+    if ($('mini-zoom-lbl')) $('mini-zoom-lbl').textContent = pctZoom;
+    if ($('top-zoom-pct')) $('top-zoom-pct').textContent = pctZoom;
+    ultimaPorcentagemZoom = pctZoom;
+  }
+}
+
+function posicaoMarcadorProjeto(lote, escala) {
+  return { x: (lote.x + lote.w / 2) * escala, y: (lote.y + lote.h / 2) * escala };
+}
+
+function desenharMarcadorProjeto(projeto, escala) {
+  const ativo = projeto.id === projetoAtivoId;
+  const { x, y } = posicaoMarcadorProjeto(cidade.lotes[projeto.lote], escala);
+  miniCtx.beginPath();
+  miniCtx.arc(x, y, ativo ? 5.5 : 4.5, 0, Math.PI * 2);
+  miniCtx.fillStyle = projeto.precisamDeVoce > 0 ? '#fbbf24' : projeto.trabalhandoQtd > 0 ? '#34d399' : '#bae6fd';
+  miniCtx.fill();
+  miniCtx.strokeStyle = '#172332';
+  miniCtx.lineWidth = 2;
+  miniCtx.stroke();
+  if (ativo) {
+    miniCtx.beginPath();
+    miniCtx.arc(x, y, 7, 0, Math.PI * 2);
+    miniCtx.strokeStyle = '#fff';
+    miniCtx.lineWidth = 1.4;
+    miniCtx.stroke();
+  }
+}
+
+function loteNoMinimapa(e) {
   const r = miniCanvas.getBoundingClientRect();
-  const wx = ((e.clientX - r.left) / r.width) * CITY_W;
-  const wy = ((e.clientY - r.top) / r.height) * CITY_H;
-  const lt = LOTES_CIDADE.find(l => wx >= l.x - 40 && wx <= l.x + l.w + 40 && wy >= l.y - 40 && wy <= l.y + l.h + 40);
+  const { x, y, escala } = obterProjecaoMinimapa();
+  if (escala <= 0) return;
+  const mx = e.clientX - r.left - miniCanvas.clientLeft - x;
+  const my = e.clientY - r.top - miniCanvas.clientTop - y;
+  let maisProximo, distancia = 11;
+  for (const projeto of projetos) {
+    const lote = cidade.lotes[projeto.lote];
+    const marcador = posicaoMarcadorProjeto(lote, escala);
+    const d = Math.hypot(mx - marcador.x, my - marcador.y);
+    if (d < distancia) {
+      maisProximo = lote;
+      distancia = d;
+    }
+  }
+  return maisProximo || obterLoteNoPonto(mx / escala, my / escala);
+}
+
+miniCanvas.addEventListener('pointermove', e => {
+  const lt = loteNoMinimapa(e);
+  miniCanvas.title = lt ? projetosPorLote.get(lt.idx)?.nome || `Fundar projeto no lote ${lt.idx + 1}` : '';
+});
+miniCanvas.addEventListener('click', e => {
+  const lt = loteNoMinimapa(e);
   if (!lt) return;
-  const p = projetos.find(x => x.lote === lt.idx);
+  const p = projetosPorLote.get(lt.idx);
   if (p) focarPredio(p.id, true);
   else abrirModalConstruirLote(lt.idx);
 });
 
+function obterLoteNoPonto(x, y) {
+  for (const terreno of cidade.parcelas.values()) {
+    if (x >= terreno.x && x <= terreno.x + terreno.w && y >= terreno.y && y <= terreno.y + terreno.h)
+      return cidade.lotes[terreno.idx];
+  }
+}
+
 function tick(t) {
-  Object.values(ag).forEach(a => passoAgente(a, t));
+  const reduzirMovimento = movimentoReduzido.matches;
+  const tempoAnimacao = reduzirMovimento ? 0 : t;
+  Object.values(ag).forEach(a => passoAgente(a, t, reduzirMovimento));
 
   if (!$('aba-config').classList.contains('aberta')) {
-    if (cam.alvoZ !== null) {
-      cam.z += (cam.alvoZ - cam.z) * 0.14;
-      cam.x += (cam.alvoX - cam.x) * 0.14;
-      cam.y += (cam.alvoY - cam.y) * 0.14;
-      if (Math.hypot(cam.alvoX - cam.x, cam.alvoY - cam.y) < 1 && Math.abs(cam.alvoZ - cam.z) < 0.004) {
-        cam.alvoX = cam.alvoY = cam.alvoZ = null;
-      }
-    }
+    if ((window.devicePixelRatio || 1) !== dprMapa) ajustarCanvas();
+    atualizarTransicaoCamera(t);
     limitarCamera();
 
-    const rPalco = palco.getBoundingClientRect();
-    const centroMundoX = (rPalco.width / 2 - cam.x) / cam.z;
-    const centroMundoY = (rPalco.height / 2 - cam.y) / cam.z;
+    const centroMundoX = (areaMapa.x + areaMapa.w / 2 - cam.x) / cam.z;
+    const centroMundoY = (areaMapa.y + areaMapa.h / 2 - cam.y) / cam.z;
+    const loteSobCamera = obterLoteNoPonto(centroMundoX, centroMundoY);
+    const vista = { x: -cam.x / cam.z, y: -cam.y / cam.z, w: telaMapa.width / cam.z, h: telaMapa.height / cam.z };
 
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = dprMapa;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#385d30';
+    ctx.fillStyle = '#47763a';
     ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
 
     ctx.save();
     ctx.translate(cam.x, cam.y);
     ctx.scale(cam.z, cam.z);
 
-    const solar = obterEstadoSolar(modoIluminacao);
+    const segundoSolar = Math.floor(Date.now() / 1000);
+    if (segundoSolar !== ultimoSegundoSolar) {
+      estadoSolar = obterEstadoSolar(modoIluminacao, new Date(segundoSolar * 1000));
+      ultimoSegundoSolar = segundoSolar;
+    }
+    const solar = estadoSolar;
+    const tema = document.documentElement.dataset.tema || 'ayllu';
+    const camadas = cacheMapa.obterCamadas(cidade, vista, cam.z * dpr, solar.night > 0.04, tema);
 
-    ctx.drawImage(entornoUrbano, -MAP_PAD_X, -MAP_PAD_Y, MAP_FULL_W, MAP_FULL_H);
-    ctx.drawImage(cidadeBase, 0, 0);
-    desenharSombrasDinamicasCidade(ctx, solar, projetos);
+    for (const tile of camadas.base) desenharCamadaMapa(ctx, tile, vista);
+    desenharSombrasDinamicasCidade(ctx, solar, camadas.meta.sombras, geometriasPorLote, vista);
+    const prediosVisiveis = [];
 
-    // Desenhar os 6 quarteirões: edifícios com Telhado Inteligente ou terrenos livres
-    for (const lt of LOTES_CIDADE) {
-      const proj = projetos.find(x => x.lote === lt.idx);
+    for (const lt of cidade.visiveis) {
+      const proj = projetosPorLote.get(lt.idx);
+      const visivel = lt.x <= vista.x + vista.w && lt.x + lt.w >= vista.x &&
+        lt.y <= vista.y + vista.h && lt.y + lt.h >= vista.y;
       if (!proj) {
-        desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx, cam.z, solar);
+        if (visivel) cacheMapa.desenharTerrenoDisponivel(ctx, lt, loteHoverIdx === lt.idx, cam.z, solar);
         continue;
       }
 
-      const geom = obterGeometriaPredio(proj.lote, proj.porte);
-      const cameraSobreEsteLote = centroMundoX >= lt.x && centroMundoX <= lt.x + lt.w && centroMundoY >= lt.y && centroMundoY <= lt.y + lt.h;
+      const cameraSobreEsteLote = loteSobCamera === lt;
 
       // Ao passear com zoom aberto para outro prédio, seleciona-o automaticamente!
-      if (!arrastando && cam.alvoZ === null && !modoVisaoCidade && cam.z >= 0.40 && cameraSobreEsteLote && projetoAtivoId !== proj.id) {
+      if (!arrastando && !transicaoCamera && !modoVisaoCidade && cam.z >= 0.40 && cameraSobreEsteLote && projetoAtivoId !== proj.id) {
         projetoAtivoId = proj.id;
-        $('sel-projeto-hud').value = proj.id;
         sincronizarContextoProjetoUI();
       }
 
-      const deveAbrirTelhado = !modoVisaoCidade && cam.z >= 0.32 && (proj.id === projetoAtivoId || (cam.z >= 0.38 && cameraSobreEsteLote));
+      const deveAbrirTelhado = !modoVisaoCidade && cam.z >= ZOOM_ABRIR_TELHADO && (proj.id === projetoAtivoId || (cam.z >= 0.38 && cameraSobreEsteLote));
       const alvoAlpha = deveAbrirTelhado ? 0 : 1;
       const atualAlpha = alphaTelhado[proj.id] ?? (proj.id === projetoAtivoId ? 0 : 1);
-      alphaTelhado[proj.id] = atualAlpha + (alvoAlpha - atualAlpha) * 0.16;
+      alphaTelhado[proj.id] = reduzirMovimento ? alvoAlpha : atualAlpha + (alvoAlpha - atualAlpha) * 0.16;
 
+      if (!visivel) continue;
+      const geom = geometriasPorLote.get(lt.idx);
+      const visivelAgora = { proj, geom, agentes: [] };
+      prediosVisiveis.push(visivelAgora);
       // Desenhar interior se o telhado não estiver 100% fechado
       if (alphaTelhado[proj.id] < 0.99) {
         ctx.drawImage(obterCanvasInteriorPredio(proj.porte), lt.x, lt.y);
         const agPredio = Object.values(ag).filter(a => a.projetoId === proj.id);
-        desenharDetalhesDinamicosPredio(ctx, t, geom, agPredio);
-        agPredio.sort((a, b) => a.y - b.y).forEach(a => desenharAgenteNoMundo(a, t));
-        desenharPlacasSalasPredio(proj, geom);
+        desenharDetalhesDinamicosPredio(ctx, tempoAnimacao, geom, agPredio);
+        agPredio.sort((a, b) => a.y - b.y).forEach(a => desenharAgenteNoMundo(a, tempoAnimacao));
+        visivelAgora.agentes = agPredio;
       }
 
       // Sobrepor Telhado Inteligente quando fechado ou em transição
@@ -6435,16 +6945,30 @@ function tick(t) {
         ctx.save();
         ctx.globalAlpha = Math.min(1, alphaTelhado[proj.id]);
         ctx.drawImage(obterCanvasTelhadoPredio(proj.porte), lt.x, lt.y);
-        desenharJanelasAcesasFachada(ctx, geom, proj.trabalhandoQtd || 0, t);
         ctx.restore();
-        if (alphaTelhado[proj.id] > 0.35) desenharLetreiroTelhado(proj, geom, alphaTelhado[proj.id]);
       }
     }
 
-    desenharTrafegoCidade(t, solar);
-    desenharIluminacaoEAnimacoesCidade(ctx, t, solar);
+    desenharIluminacaoEAnimacoesCidade(ctx, tempoAnimacao, solar, camadas, vista);
+    if (!reduzirMovimento) desenharTrafegoCidade(t, solar, vista);
+    // Sinalização e fontes emissivas são compostas após a atmosfera.
+    for (const { proj, geom, agentes } of prediosVisiveis) {
+      const telhado = alphaTelhado[proj.id];
+      if (telhado > .02 && solar.night > .04) {
+        ctx.save();
+        ctx.globalAlpha = telhado * solar.night * .86;
+        desenharJanelasAcesasFachada(ctx, geom, proj.trabalhandoQtd || 0, solar);
+        ctx.restore();
+      }
+      if (modoVisaoCidade || telhado > .35) {
+        desenharLetreiroTelhado(proj, geom, modoVisaoCidade ? 1 : telhado);
+      } else {
+        desenharPlacasSalasPredio(proj, geom);
+        for (const agente of agentes) desenharPlaquetaAgente(agente, tempoAnimacao);
+      }
+    }
     ctx.restore();
-    renderizarMinimapa(t);
+    renderizarMinimapa();
   }
   requestAnimationFrame(tick);
 }
@@ -6452,27 +6976,30 @@ function tick(t) {
 // Mouse Pan, Zoom, Hover de Terreno e Clique em Prédio/Agente
 palco.addEventListener('mousedown', e => {
   if (e.button !== 0) return;
-  arrastando = true; moveuDrag = false;
-  dragIniX = e.clientX - cam.x; dragIniY = e.clientY - cam.y;
-  cam.alvoX = cam.alvoY = cam.alvoZ = null;
+  arrastando = { x: e.clientX, y: e.clientY, camX: cam.x, camY: cam.y };
+  moveuDrag = false;
+  transicaoCamera = null;
   palco.classList.add('arrastando');
 });
 window.addEventListener('mousemove', e => {
   const r = palco.getBoundingClientRect();
   const wx = (e.clientX - r.left - cam.x) / cam.z;
   const wy = (e.clientY - r.top - cam.y) / cam.z;
-  const lt = LOTES_CIDADE.find(l => wx >= l.x && wx <= l.x + l.w && wy >= l.y && wy <= l.y + l.h);
+  const lt = obterLoteNoPonto(wx, wy);
   loteHoverIdx = lt ? lt.idx : -1;
 
   if (!arrastando) return;
-  const nx = e.clientX - dragIniX, ny = e.clientY - dragIniY;
-  if (Math.hypot(nx - cam.x, ny - cam.y) > 4) moveuDrag = true;
-  cam.x = nx; cam.y = ny;
+  const dx = e.clientX - arrastando.x, dy = e.clientY - arrastando.y;
+  if (!moveuDrag && Math.hypot(dx, dy) <= 4) return;
+  moveuDrag = true;
+  enquadramento = null;
+  cam.x = arrastando.camX + dx;
+  cam.y = arrastando.camY + dy;
   limitarCamera();
 });
 window.addEventListener('mouseup', e => {
   if (!arrastando) return;
-  arrastando = false;
+  arrastando = null;
   palco.classList.remove('arrastando');
   if (moveuDrag) return;
 
@@ -6481,9 +7008,9 @@ window.addEventListener('mouseup', e => {
   const wy = (e.clientY - r.top - cam.y) / cam.z;
 
   // 1. Verificar se clicou num lote
-  const lt = LOTES_CIDADE.find(l => wx >= l.x && wx <= l.x + l.w && wy >= l.y && wy <= l.y + l.h);
+  const lt = obterLoteNoPonto(wx, wy);
   if (lt) {
-    const proj = projetos.find(x => x.lote === lt.idx);
+    const proj = projetosPorLote.get(lt.idx);
     if (!proj) {
       abrirModalConstruirLote(lt.idx);
       return;
@@ -6504,7 +7031,6 @@ window.addEventListener('mouseup', e => {
   if (clicado) {
     if (clicado.projetoId !== projetoAtivoId) {
       projetoAtivoId = clicado.projetoId;
-      $('sel-projeto-hud').value = projetoAtivoId;
       sincronizarContextoProjetoUI();
     }
     selecionadoId = clicado.id;
@@ -6519,13 +7045,14 @@ window.addEventListener('mouseup', e => {
 
 palco.addEventListener('wheel', e => {
   e.preventDefault();
-  cam.alvoX = cam.alvoY = cam.alvoZ = null;
+  enquadramento = null;
+  transicaoCamera = null;
   const r = palco.getBoundingClientRect();
   const mx = e.clientX - r.left, my = e.clientY - r.top;
   const dy = e.deltaMode === 1 ? e.deltaY * 16 : (e.deltaMode === 2 ? e.deltaY * 120 : e.deltaY);
   const dyClamped = Math.max(-90, Math.min(90, dy));
   const fator = Math.exp(-dyClamped * (e.ctrlKey ? 0.0045 : 0.0014));
-  const novoZ = Math.min(2.2, Math.max(obterMinZoom(), cam.z * fator));
+  const novoZ = Math.min(ZOOM_MAX, Math.max(obterMinZoom(), cam.z * fator));
   if (novoZ >= 0.36 && modoVisaoCidade) {
     modoVisaoCidade = false;
     $('btn-visao-cidade').classList.remove('ativa');
@@ -6548,9 +7075,19 @@ function definirSidebarEsqRecolhida(recolher) {
   p.classList.toggle('recolhido', Boolean(recolher));
   document.body.classList.toggle('esq-recolhido', Boolean(recolher));
   if (btnReabrir) btnReabrir.style.display = recolher ? 'grid' : 'none';
+  medirAreaMapa();
+  reenquadrarMapa();
 }
-$('btn-toggle-esq').onclick = () => definirSidebarEsqRecolhida(true);
-$('btn-reabrir-esq')?.addEventListener('click', () => definirSidebarEsqRecolhida(false));
+$('btn-toggle-esq').onclick = e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirSidebarEsqRecolhida(true);
+  if (porTeclado) $('btn-reabrir-esq')?.focus();
+};
+$('btn-reabrir-esq')?.addEventListener('click', e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirSidebarEsqRecolhida(false);
+  if (porTeclado) $('btn-toggle-esq')?.focus();
+});
 
 function definirChatDirRecolhido(recolher) {
   const p = $('painel-cmd');
@@ -6560,9 +7097,19 @@ function definirChatDirRecolhido(recolher) {
   p.classList.toggle('recolhido', Boolean(recolher));
   document.body.classList.toggle('chat-recolhido', Boolean(recolher));
   if (btnReabrir) btnReabrir.style.display = recolher ? 'grid' : 'none';
+  medirAreaMapa();
+  reenquadrarMapa();
 }
-$('btn-toggle-chat')?.addEventListener('click', () => definirChatDirRecolhido(true));
-$('btn-reabrir-chat')?.addEventListener('click', () => definirChatDirRecolhido(false));
+$('btn-toggle-chat')?.addEventListener('click', e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirChatDirRecolhido(true);
+  if (porTeclado) $('btn-reabrir-chat')?.focus();
+});
+$('btn-reabrir-chat')?.addEventListener('click', e => {
+  const porTeclado = e.currentTarget.matches(':focus-visible');
+  definirChatDirRecolhido(false);
+  if (porTeclado) $('btn-toggle-chat')?.focus();
+});
 
 function ajustarAlturaPromptDiretor() {
   const ta = $('t');
@@ -6599,15 +7146,13 @@ function alternarExpandirPrompt(forcar = null) {
 $('t')?.addEventListener('input', ajustarAlturaPromptDiretor);
 $('btn-cmd-expandir')?.addEventListener('click', () => alternarExpandirPrompt());
 $('cmd-backdrop')?.addEventListener('click', () => alternarExpandirPrompt(false));
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && $('painel-cmd')?.classList.contains('expandido')) {
-    alternarExpandirPrompt(false);
-  }
-});
 $('ativ-toggle').onclick = () => {
   const p = $('painel-ativ');
-  p.classList.toggle('minimizado');
-  $('ativ-seta').innerHTML = icone(p.classList.contains('minimizado') ? 'chevronUp' : 'chevronDown', 14);
+  const minimizado = p.classList.toggle('minimizado');
+  $('ativ-toggle').setAttribute('aria-expanded', String(!minimizado));
+  $('ativ-seta').innerHTML = icone(minimizado ? 'chevronUp' : 'chevronDown', 14);
+  medirAreaMapa();
+  reenquadrarMapa();
 };
 $('btn-ativ-limpar')?.addEventListener('click', e => {
   e.stopPropagation();
@@ -6637,6 +7182,24 @@ $('filtros-bar').onclick = e => {
   renderizarSidebar();
 };
 
+$('modo-pedido').addEventListener('change', () => {
+  const conversa = $('modo-pedido').value === 'chat';
+  $('chat-revisao').hidden = conversa;
+  $('rev').disabled = conversa;
+  $('sala-alvo').disabled = conversa;
+});
+
+$('rev').addEventListener('change', () => {
+  const valor = $('rev').checked;
+  if (enviar({ t: 'definirRevisaoPadrao', valor })) {
+    if (rascunho?.orquestracao) rascunho.orquestracao.revisaoPadrao = valor;
+    $('orq-revisao').checked = valor;
+  } else {
+    $('rev').checked = !valor;
+    $('cmd-aviso-pronto').textContent = 'Reconectando ao servidor local. Tente novamente em instantes.';
+  }
+});
+
 const enviarPedido = async () => {
   const texto = $('t').value.trim();
   if (!texto) return;
@@ -6645,19 +7208,23 @@ const enviarPedido = async () => {
     if (ir) alternarSuperficie('config', 'pane-workspaces');
     return;
   }
-  if (!iaConectada) {
+  if (!motorIaConfigurado()) {
     const ir = await pedirConfirmacao('Nenhuma IA conectada', 'Conecte pelo menos uma IA real (CLI local, chave de API ou Ollama) antes de enviar pedidos ao Diretor Geral.\n\nDeseja abrir Motores IA agora?');
     if (ir) alternarSuperficie('config', 'pane-motores');
     return;
   }
-  enviar({
+  if (!enviar({
     t: 'comando',
     projetoId: projetoAtivoId,
     texto,
-    modo: $('rev').checked ? 'revisar' : 'auto',
+    modo: $('modo-pedido').value,
+    revisarPrompt: !$('rev').disabled && $('rev').checked,
     salaAlvo: $('sala-alvo').value,
     agenteAlvo: agenteAlvoDireto
-  });
+  })) {
+    $('cmd-aviso-pronto').textContent = 'Reconectando ao servidor local. Tente novamente em instantes.';
+    return;
+  }
   $('t').value = '';
   ajustarAlturaPromptDiretor();
   if ($('painel-cmd')?.classList.contains('expandido')) alternarExpandirPrompt(false);
@@ -6665,7 +7232,6 @@ const enviarPedido = async () => {
   $('cmd-titulo-txt').textContent = `${projetoAtivo()?.nome || ''} · Diretor Geral`;
 };
 $('env').onclick = enviarPedido;
-$('t').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) enviarPedido(); };
 
 $('btn-resetar-estado-limpo')?.addEventListener('click', async () => {
   const ok = await pedirConfirmacao(
@@ -6738,7 +7304,7 @@ function renderizarDockerProjeto(info) {
   atualizarBadgeDocker(st);
 
   if (!projetos.length || !dockerProjetoSelecionadoId) {
-    body.innerHTML = '<div class="dk-empty">Funde um projeto em um dos 6 quarteirões acima para detectar <code>docker-compose.yml</code>, gerar templates de PostgreSQL/Redis ou controlar containers locais.</div>';
+    body.innerHTML = '<div class="dk-empty">Funde um projeto em um lote livre para detectar <code>docker-compose.yml</code>, gerar templates de PostgreSQL/Redis ou controlar containers locais.</div>';
     return;
   }
 
@@ -6873,7 +7439,7 @@ function abrirDockerParaProjeto(projetoId, abrirConfig = true) {
   if (abrirConfig) alternarSuperficie('config', 'pane-workspaces');
   else carregarDockerProjeto();
   setTimeout(() => {
-    $('cfg-docker-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('cfg-docker-section')?.scrollIntoView({ behavior: movimentoReduzido.matches ? 'instant' : 'smooth', block: 'center' });
   }, 80);
 }
 
@@ -6943,45 +7509,90 @@ $('btn-arqs').onclick = () => {
   $('modal-arqs').style.display = 'grid';
 };
 
-$('btn-ajuda').onclick = () => { $('modal-ajuda').style.display = 'grid'; };
+const ajudaAtalhos = $('modal-ajuda');
+function alternarAjudaAtalhos() {
+  if (ajudaAtalhos.open) ajudaAtalhos.close();
+  else ajudaAtalhos.showModal();
+}
+
+$('btn-ajuda').onclick = alternarAjudaAtalhos;
+$('ajuda-fechar').onclick = () => ajudaAtalhos.close();
+$('ajuda-onboarding').onclick = () => {
+  ajudaAtalhos.close();
+  onboarding.abrir();
+};
+configurarAjudaAtalhos();
+
 document.querySelectorAll('[data-close]').forEach(b => {
   b.onclick = () => { $(b.dataset.close).style.display = 'none'; };
 });
 
+function obterModalLegadoAberto() {
+  if ($('modal-confirm').style.display === 'grid') return $('modal-confirm');
+  return [...document.querySelectorAll('.modal-bg')].findLast(m => m.style.display === 'grid');
+}
+
+function focarControleCidade(id) {
+  alternarSuperficie('campus');
+  voltarDaPanoramica();
+  if (id === 'busca') definirSidebarEsqRecolhida(false);
+  if (id === 't') return focarCompositorChat();
+  const controle = $(id);
+  controle.focus();
+  return controle;
+}
+
 window.addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault();
-    if ($('modal-cmdk')?.style.display === 'grid') $('modal-cmdk').style.display = 'none';
-    else abrirCommandPalette();
-    return;
-  }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && $('aba-config').classList.contains('aberta')) {
-    e.preventDefault();
-    $('cfg-busca-input').focus();
-    $('cfg-busca-input').select();
-    return;
-  }
+  if (e.defaultPrevented || e.isComposing || e.repeat) return;
+  const dialog = document.querySelector('dialog[open]');
+  const modal = obterModalLegadoAberto();
+  const configAberta = $('aba-config').classList.contains('aberta');
   if (e.key === 'Escape') {
-    if ($('modal-cmdk')?.style.display === 'grid') { $('modal-cmdk').style.display = 'none'; return; }
-    if (document.querySelector('.sb-popover.aberto, .topbar-ias-pop.aberto')) { fecharTodosPopovers(); return; }
-    if ($('modal-confirm').style.display === 'grid') { $('confirm-cancel').click(); return; }
-    if ($('modal-rev').style.display === 'grid') { tentarDescartarRevisao(); return; }
-    for (const mid of ['modal-mcp-editor', 'modal-ag-skills', 'modal-skill-editor', 'modal-novo-agente', 'modal-prompt-full', 'modal-lote', 'modal-arqs', 'modal-ajuda']) {
-      if ($(mid).style.display === 'grid') { $(mid).style.display = 'none'; return; }
-    }
-    if ($('aba-config').classList.contains('aberta')) alternarSuperficie('campus');
-  } else if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !$('aba-config').classList.contains('aberta')) {
-    if (e.key === '/') {
+    if (dialog) return; // O navegador fecha o dialog nativo ou envia o evento cancel.
+    if (modal?.id === 'modal-confirm') $('confirm-cancel').click();
+    else if (modal?.id === 'modal-rev') tentarDescartarRevisao();
+    else if (modal) modal.style.display = 'none';
+    else if (document.querySelector('.sb-popover.aberto, .topbar-ias-pop.aberto')) fecharTodosPopovers();
+    else if ($('painel-cmd').classList.contains('expandido')) alternarExpandirPrompt(false);
+    else if (configAberta) alternarSuperficie('campus');
+    else return;
+    e.preventDefault();
+    return;
+  }
+  if (e.key === 'Enter' && e.target === $('t') && !e.shiftKey && !e.altKey && !dialog && !modal) {
+    e.preventDefault();
+    enviarPedido();
+    return;
+  }
+  const atalho = LISTA_ATALHOS.find(a => correspondeAtalho(e, a));
+  if (!atalho) return;
+  if (atalho.id === 'enviar') {
+    if (e.target === $('onboarding-texto') && dialog?.id === 'modal-onboarding') {
       e.preventDefault();
+      $('onboarding-avancar').click();
+    }
+    return;
+  }
+  if (emCampoEditavel(e) || modal || (dialog && (dialog !== ajudaAtalhos || atalho.id !== 'ajuda'))) return;
+  if (atalho.id === 'config' && !configAberta) return;
+  e.preventDefault();
+  switch (atalho.id) {
+    case 'ajuda': alternarAjudaAtalhos(); break;
+    case 'paleta': abrirCommandPalette(); break;
+    case 'config':
+      $('cfg-busca-input').focus();
+      $('cfg-busca-input').select();
+      break;
+    case 'panoramica':
       alternarSuperficie('campus');
-      $('t').focus();
-    } else if (e.key.toLowerCase() === 'p') {
-      if (modoVisaoCidade) focarPredio(projetoAtivoId, true);
-      else mostrarVisaoPanoramicaCidade(true);
-    } else if (e.key >= '1' && e.key <= '6') {
-      const idx = Number(e.key) - 1;
-      const p = projetos.find(x => x.lote === idx);
-      if (p) focarPredio(p.id, true);
+      $('btn-visao-cidade').click();
+      break;
+    case 'agentes': focarControleCidade('busca'); break;
+    case 'diretor': focarControleCidade('t'); break;
+    case 'projeto': {
+      const seletor = focarControleCidade('sel-projeto-hud');
+      try { seletor.showPicker?.(); } catch { /* O foco permite trocar o projeto pelas setas. */ }
+      break;
     }
   }
 });

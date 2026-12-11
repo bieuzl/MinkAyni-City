@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { AGENT_PROFILES } from '../config/agent-profiles.js';
 import type { BancoAyllu } from '../db/database.js';
-import { Cancelado, Limite, type criarAdaptadoresIa } from './ai-adapters.js';
+import { sanitizarTexto } from '../logging/logger.js';
+import { Cancelado, Limite, type EventoCli, type criarAdaptadoresIa } from './ai-adapters.js';
+import type { criarServicoConexoes } from './connections.js';
 import type { criarExecutorCli } from './cli-runner.js';
 import { gitInicializado, type criarServicoGit } from './git.js';
 import { tokenizarComandoSeguro, type analisarComandoDestrutivo, type GerenciadorAprovacaoComandos } from '../security/commandGuard.js';
@@ -11,7 +15,7 @@ import {
   listarInstrucoesProjeto, mdProjeto, salvarArquivosProjeto
 } from './project-files.js';
 import { criarFilaProjeto, type PedidoProjeto } from './project-queue.js';
-import type { AgenteRuntime, ContaRuntime, EstatisticasProjetos, LogProjeto, McpConfig, ProjetoRuntime, Skill } from './project-runtime.js';
+import type { AgenteRuntime, ContaRuntime, EstatisticasProjetos, McpConfig, ProjetoRuntime, Skill } from './project-runtime.js';
 
 interface OpcoesOrquestracao {
   tetoTokensPadrao: number;
@@ -51,6 +55,7 @@ interface DependenciasOrquestrador {
   mcpsLista: () => McpConfig[];
   DIRETRIZES_SETOR: Readonly<Record<string, string>>;
   ad: ReturnType<typeof criarAdaptadoresIa>;
+  contaEstaPronta: ReturnType<typeof criarServicoConexoes>['contaEstaPronta'];
   git: ReturnType<typeof criarServicoGit>;
   sh: ReturnType<typeof criarExecutorCli>['executarCliTexto'];
   analisarComando: (comando: string) => ReturnType<typeof analisarComandoDestrutivo>;
@@ -67,9 +72,24 @@ function mensagemErro(erro: unknown) {
   return erro instanceof Error ? erro.message : String(erro);
 }
 
+const aberturaPedido = /^(?:(?:oi|opa|ola|bom dia|boa tarde|boa noite|hey|hi|hello|por favor|please|(?:voce )?(?:pode|poderia|consegue)|preciso que(?: voce)?|quero que(?: voce)?|precisamos|vamos|could you|can you|would you|(?:i )?need you to)[!,.?:\s]+)+/;
+const alteraProjeto = /^(?:implement(?:e|a|ar)?|corrij[ae]|corrigir|consert[ea]r?|ajust[ea]r?|cri[ea]r?|adicion[ea]r?|remov[ea]r?|alter[ea]r?|atualiz[ea]r?|edit[ea]r?|refator[ea]r?|configur[ea]r?|renome[ie]|renomear|delet[ea]r?|exclu[ai]|excluir|migr[ea]r?|instal[ea]r?|fix|create|add|remove|edit|change|update|refactor|rename|delete|migrate|install)\b/;
+const inspecionaProjeto = /^(?:rod[ea]r?|execut[ea]r?|test[ea]r?|investigue|investigar|revis[ea]r?|analis[ea]r?|verifique|verificar|explor[ea]r?|list[ea]r?|faca|fazer|run|test|review|check|explore|list)\b/;
+const alvoProjeto = /\b(?:projetos?|repos?(?:itorio)?s?|workspaces?|arquivos?|pastas?|codigo|code|files?|dirs?|functions?|fun(?:cao|coes)|componentes?|components?|modulos?|modules?|classes?|bugs?|tests?|testes?|specs?|suites?|lint|typecheck|build|scripts?|comandos?|commands?|pr|pull requests?|diff|commits?|branches?|logs?|pipeline|api|endpoints?|rotas?|readme|npm|pnpm|yarn|pytest|git)\b|\b[\w-]+\.[a-z]{1,8}\b|\b[\w.-]+\/[\w.-]+/;
+const pedidoDidatico = /^\S+\s+(?:(?:um|uma|uns|umas|o|a|os|as|an|some|the)\s+)?(?:exemplos?|examples?|demonstracao|demo|comparacao|comparison|resumo|summary|diferencas entre|differences between)\b/;
+const mencionaDestinoProjeto = /\b(?:no|na|em|in|into)\s+(?:(?:um|uma|the)\s+)?(?:arquivos?|pastas?|projetos?|repos?(?:itorio)?s?|files?|folders?|projects?|[\w-]+\.[a-z]{1,8})\b/;
+
+export function resolverModoPedido({ modo, texto, agenteAlvo }: Pick<PedidoProjeto, 'modo' | 'texto' | 'agenteAlvo'>) {
+  if (modo !== 'auto') return modo;
+  if (agenteAlvo) return 'tarefa';
+  const pedido = texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim().replace(aberturaPedido, '');
+  if (pedidoDidatico.test(pedido) && !mencionaDestinoProjeto.test(pedido)) return 'chat';
+  return alteraProjeto.test(pedido) || (inspecionaProjeto.test(pedido) && alvoProjeto.test(pedido)) ? 'tarefa' : 'chat';
+}
+
 export function criarOrquestradorProjetos({
   PROJETOS, CONTAS, obterConfig, orq, flux, seg, estatisticas, skillsLista, mcpsLista,
-  DIRETRIZES_SETOR, ad, git, sh, analisarComando, aprovacoesCmd, dataDir, blockedRoots,
+  DIRETRIZES_SETOR, ad, contaEstaPronta, git, sh, analisarComando, aprovacoesCmd, dataDir, blockedRoots,
   persistirConfigDisco, db, send, snap
 }: DependenciasOrquestrador) {
   let revSeq = 0;
@@ -125,6 +145,7 @@ export function criarOrquestradorProjetos({
       nome: rt.nome,
       cor: rt.cor,
       pasta: rt.pasta,
+      pastaValida: rt.pastaValida,
       porte: rt.porte,
       comandoSetup: rt.comandoSetup || '',
       comandoPosEntrega: rt.comandoPosEntrega || '',
@@ -147,7 +168,7 @@ export function criarOrquestradorProjetos({
     };
   }
 
-  function registrarAtividade(rt: ProjetoRuntime, msg: string, agId: string, tipo = 'info') {
+  function registrarAtividade(rt: ProjetoRuntime, msg: string, agId: string, tipo = 'info', chat?: { motor: string; execucaoId: string }) {
     const ag = rt.A[agId];
     const salaNome = ag ? (rt.SALAS[ag.sala]?.nome || ag.sala) : rt.nome;
     const item = {
@@ -156,11 +177,12 @@ export function criarOrquestradorProjetos({
       h: new Date().toLocaleTimeString('pt-BR'),
       ts: Date.now(),
       id: agId || 'sistema',
-      nome: ag ? ag.nome : (agId === 'voce' ? 'Você' : 'Sistema'),
+      nome: chat?.motor || (ag ? ag.nome : (agId === 'voce' ? 'Você' : 'Sistema')),
       conta: ag ? ag.conta : '',
       salaNome,
       tipo,
-      msg
+      msg,
+      ...(chat ? { execucaoId: chat.execucaoId } : {})
     };
     rt.logs.push(item);
     if (rt.logs.length > 180) rt.logs.shift();
@@ -236,8 +258,7 @@ export function criarOrquestradorProjetos({
     }
   }
 
-  const cfgEfetiva = (a: AgenteRuntime) => {
-    const c: Partial<ContaRuntime> = CONTAS[a.conta] || Object.values(CONTAS)[0] || {};
+  const instrucoesProjeto = (a: AgenteRuntime) => {
     const partes = [];
     if (a.promptSistema) partes.push(a.promptSistema.trim());
     const todasSkills = skillsLista();
@@ -260,7 +281,14 @@ export function criarOrquestradorProjetos({
     if (flux().injetarSkillsSetor !== false && diretriz) {
       partes.push(diretriz);
     }
-    const promptSis = partes.join('\n\n');
+    return { promptSistema: partes.join('\n\n'), mcpsAtivos };
+  };
+
+  const cfgEfetiva = (a: AgenteRuntime, conta?: ContaRuntime, conversa = false) => {
+    const c: Partial<ContaRuntime> = conta || CONTAS[a.conta] || Object.values(CONTAS)[0] || {};
+    const instrucoes = conversa
+      ? { promptSistema: 'Responda em poucas frases, no idioma do pedido, sem usar ferramentas.', mcpsAtivos: [] }
+      : instrucoesProjeto(a);
     const adEf = a.adapter || c.adapter || '';
     const urlPadrao = adEf === 'gemini'
       ? 'https://generativelanguage.googleapis.com/v1beta'
@@ -279,41 +307,55 @@ export function criarOrquestradorProjetos({
       args: a.args || c.args || [],
       temperatura: a.temperatura ?? c.temperatura ?? 0.3,
       maxTokens: a.maxTokens ?? c.maxTokens ?? 8192,
-      promptSistema: promptSis,
-      mcpsAtivos
+      ...instrucoes
     };
   };
 
-  async function rodaNoProjeto(rt: ProjetoRuntime, a: AgenteRuntime, p: string, descCurta: string, parentSig: AbortSignal) {
-    const limEf = limiteEfetivo(a);
-    if (limEf > 0 && energia(a) <= 0) {
-      dorme(rt, a, `atingiu o teto de segurança (${limEf.toLocaleString('pt-BR')} tok) e recolheu-se ao Dormitório`);
-      throw new Limite();
-    }
-    const contaObj = CONTAS[a.conta];
-    if (contaObj?.orcamentoTokens && contaObj.orcamentoTokens > 0 && contaObj.tokensUsados >= contaObj.orcamentoTokens) {
-      dorme(rt, a, `pausou pois o orçamento da ${contaObj.nome} esgotou`);
-      throw new Limite();
-    }
+  const motorDaConta = (ef: ReturnType<typeof cfgEfetiva>) => {
+    const perfil = ef.adapter === 'cli' ? (AGENT_PROFILES[ef.cliId] || AGENT_PROFILES[ef.comando]) : undefined;
+    return perfil?.nome || CONTAS[ef.contaId]?.nome || (ef.adapter === 'cli' ? ef.comando : ef.adapter) || 'Diretor Geral';
+  };
 
+  async function rodaNoProjeto(rt: ProjetoRuntime, a: AgenteRuntime, p: string, descCurta: string, parentSig: AbortSignal, {
+    exibirResposta = false, conversa = false, ef = cfgEfetiva(a)
+  } = {}) {
     const ctrl = new AbortController();
     const propaga = () => ctrl.abort(parentSig.reason ?? new Cancelado());
     if (parentSig.aborted) throw (parentSig.reason ?? new Cancelado());
     parentSig.addEventListener('abort', propaga, { once: true });
 
-    const timeoutMs = Math.max(15, Number(orq().timeoutExecucaoSeg || 180)) * 1000;
-    const timer = setTimeout(() => ctrl.abort(new Error(`Timeout (${orq().timeoutExecucaoSeg || 180}s)`)), timeoutMs);
+    const limiteSeg = Math.max(15, Number(orq().timeoutExecucaoSeg || 180));
+    const timeoutSeg = conversa ? Math.min(limiteSeg, 30) : limiteSeg;
+    const timer = setTimeout(() => ctrl.abort(new Error(`Tempo limite de execução excedido (${timeoutSeg}s).`)), timeoutSeg * 1000);
 
     a.ctrl = ctrl;
     const inicio = Date.now();
+    const execucaoId = randomUUID();
+    const motor = motorDaConta(ef);
+    const chat = { motor, execucaoId };
+    const meta = { t: 'execucaoIa', projetoId: rt.id, execucaoId, agente: conversa ? 'Diretor Geral' : a.nome,
+      motor, inicio, etapa: descCurta, exibirResposta };
+    const contaObj = CONTAS[ef.contaId];
+    send({ ...meta, tipo: 'inicio' });
     try {
-      const ef = cfgEfetiva(a);
+      const limEf = limiteEfetivo(a);
+      if (limEf > 0 && energia(a) <= 0) {
+        dorme(rt, a, `atingiu o teto de segurança (${limEf.toLocaleString('pt-BR')} tok) e recolheu-se ao Dormitório`);
+        throw new Limite(null, 'O agente atingiu o teto de tokens configurado.');
+      }
+      if (contaObj?.orcamentoTokens && contaObj.orcamentoTokens > 0 && contaObj.tokensUsados >= contaObj.orcamentoTokens) {
+        dorme(rt, a, `pausou pois o orçamento da ${contaObj.nome} esgotou`);
+        throw new Limite(null, 'A conta atingiu o orçamento de tokens configurado.');
+      }
       definirEstado(a, 'trabalhando', 'work', descCurta);
       registrarAtividade(rt, descCurta, a.id, 'work');
       snap();
       const fn = ad[ef.adapter];
       if (!fn) throw new Error('Nenhuma IA real configurada para esta conta. Conecte um motor em Motores IA.');
-      const r = await fn(p, ctrl.signal, ef, rt.WD);
+      const observar = (evento: EventoCli) => {
+        if (evento.tipo !== 'resposta' || exibirResposta) send({ ...meta, ...evento });
+      };
+      const r = await fn(p, ctrl.signal, { ...ef, conversa, observar }, rt.WD);
       ctrl.signal.throwIfAborted();
       a.usados += r.tokens;
       if (contaObj) contaObj.tokensUsados += r.tokens;
@@ -326,10 +368,17 @@ export function criarOrquestradorProjetos({
       a.ultimaEntrega = r.texto.slice(0, 1600);
       a.statusTipo = 'ok';
       a.statusTexto = `Concluiu em ${seg}s`;
+      if (exibirResposta) registrarAtividade(rt, sanitizarTexto(r.texto), a.id, 'chat-resposta', chat);
+      send({ ...meta, tipo: 'fim', estado: 'ok', ...(ef.adapter === 'cli' ? { codigo: 0 } : {}) });
       registrarAtividade(rt, `Concluiu em ${seg}s`, a.id, 'ok');
       return r.texto;
     } catch (e) {
-      const motivo: unknown = ctrl.signal.aborted ? (ctrl.signal.reason ?? new Cancelado()) : e;
+      const motivo: unknown = ctrl.signal.aborted && ef.adapter !== 'cli' ? (ctrl.signal.reason ?? new Cancelado()) : e;
+      const cancelado = motivo instanceof Cancelado;
+      const texto = sanitizarTexto(mensagemErro(motivo));
+      const codigo = motivo instanceof Error && 'codigo' in motivo ? motivo.codigo : undefined;
+      send({ ...meta, tipo: 'fim', estado: cancelado ? 'cancelado' : 'erro', texto, codigo });
+      if (!cancelado) registrarAtividade(rt, texto, a.id, 'chat-erro', chat);
       if (motivo instanceof Limite) {
         if (autoRateLimitEfetivo(a)) {
           dorme(rt, a, 'entrou em cooldown automático por rate limit / cota (429)', motivo.retryAfterMin);
@@ -365,9 +414,11 @@ export function criarOrquestradorProjetos({
   async function codarNoProjeto(rt: ProjetoRuntime, p: string, de: string, textoOriginal: string, opcoes: Pick<PedidoProjeto, 'salaAlvo' | 'agenteAlvo'>, sig: AbortSignal) {
     const salaPref = sugerirSalaProjeto(rt, textoOriginal, opcoes.salaAlvo);
     const limEx = Number(orq().limiarExausto ?? 20);
+    const tentados = new Set<string>();
+    let limite: Limite | undefined;
     for (;;) {
-      const disponiveis = Object.values(rt.A).filter(x => x.papel === 'codador' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
-      if (!disponiveis.length) throw new Error(`Todos os codadores de ${rt.nome} estão dormindo`);
+      const disponiveis = Object.values(rt.A).filter(x => x.papel === 'codador' && !tentados.has(x.id) && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
+      if (!disponiveis.length) throw limite || new Error(`Não há codadores disponíveis em ${rt.nome}`);
 
       let candidatos = opcoes.agenteAlvo ? disponiveis.filter(x => x.id === opcoes.agenteAlvo) : [];
       if (!candidatos.length) candidatos = disponiveis.filter(x => x.sala === salaPref);
@@ -395,79 +446,96 @@ export function criarOrquestradorProjetos({
       if (obterConfig().permitirEscritaApi !== false && ['gemini', 'openai', 'ollama'].includes(ef.adapter)) txt += INSTRUCAO_ARQ;
       rt.ultimoDev = a;
       try {
-        return { a, ef, texto: await rodaNoProjeto(rt, a, txt, `Trabalhando em: ${textoOriginal.slice(0, 48)}`, sig) };
+        return { a, ef, texto: await rodaNoProjeto(rt, a, txt, 'Executando no projeto', sig, { exibirResposta: true, ef }) };
       } catch (e) {
         if (!(e instanceof Limite)) throw e;
+        tentados.add(a.id);
+        limite = e;
       }
     }
   }
 
   async function executarPedidoProjeto(rt: ProjetoRuntime, item: PedidoProjeto, sig: AbortSignal) {
-    const { texto, modo, salaAlvo, agenteAlvo } = item;
+    const { texto, revisarPrompt, salaAlvo, agenteAlvo } = item;
+    const lider = Object.values(rt.A).find(x => x.papel === 'lider');
+    if (resolverModoPedido(item) === 'chat') {
+      const agente = lider || Object.values(rt.A)[0];
+      if (!agente) throw new Error('Este projeto ainda não possui agentes.');
+      const contas = Object.values(CONTAS);
+      const preferida = CONTAS[agente.conta];
+      const elegiveis = [...new Set([...(preferida ? [preferida] : []), ...contas])];
+      const conta = elegiveis.find(c => c.adapter === 'cli' && contaEstaPronta(c))
+        || elegiveis.find(contaEstaPronta) || elegiveis.find(c => c.adapter && c.adapter !== 'demo');
+      const base = cfgEfetiva(agente, conta, true);
+      const ef = {
+        ...base,
+        ...(conta && {
+          ...conta, contaId: conta.id, modelo: conta.modelo || '', cliId: conta.cliId || '',
+          comando: conta.comando || '', args: conta.args || [], apiKey: conta.apiKey || '',
+          chaveEnv: conta.chaveEnv || base.chaveEnv, url: conta.url || base.url
+        })
+      };
+      await rodaNoProjeto(rt, agente, texto, 'Respondendo', sig, { exibirResposta: true, conversa: true, ef });
+      return;
+    }
     const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const iniciadoEm = Date.now();
     const objAnt = rt.estado.objetivo, ultAnt = rt.estado.ultimo;
     if (!rt.estado.objetivo) rt.estado.objetivo = texto;
     rt.estado.ultimo = texto;
-    registrarAtividade(rt, `Pedido recebido: ${texto}`, 'voce', 'info');
     db.registrarExecucaoTarefa({ id: runId, projectId: rt.id, prompt: texto, status: 'running', createdAt: iniciadoEm });
 
-    const lider = Object.values(rt.A).find(x => x.papel === 'lider');
     if (lider) {
       lider.statusTipo = 'work';
       lider.statusTexto = `Coordenando: ${texto.slice(0, 38)}`;
       snap();
     }
 
-    let prompt = texto, autorPrompt = lider ? lider.id : 'lider';
-    if (orq().usarPrompter !== false) {
-      const prompters = Object.values(rt.A).filter(x => x.papel === 'engenheiro-de-prompt' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
-      for (const pe of prompters) {
-        send({ t: 'passagem', projetoId: rt.id, de: autorPrompt, para: pe.id });
-        try {
-          prompt = await rodaNoProjeto(rt, pe, `${mdProjeto(rt)}\n\nPedido: ${texto}`, `Refinando escopo: ${texto.slice(0, 38)}`, sig);
-          autorPrompt = pe.id;
-          break;
-        } catch (e) {
-          if (e instanceof Cancelado) {
-            if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; }
-            rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
-            throw e;
+    try {
+      let prompt = texto, autorPrompt = lider ? lider.id : 'lider';
+      if (revisarPrompt && orq().usarPrompter !== false) {
+        const prompters = Object.values(rt.A).filter(x => x.papel === 'engenheiro-de-prompt' && x.estado !== 'dormindo' && (!x.limite || energia(x) > 0));
+        for (const pe of prompters) {
+          send({ t: 'passagem', projetoId: rt.id, de: autorPrompt, para: pe.id });
+          try {
+            prompt = await rodaNoProjeto(rt, pe, `${mdProjeto(rt)}\n\nPedido: ${texto}`, 'Refinando escopo', sig);
+            autorPrompt = pe.id;
+            break;
+          } catch (e) {
+            if (e instanceof Cancelado) throw e;
+            registrarAtividade(rt, `Tentativa de refinamento com ${pe.nome} encerrada`, pe.id, 'warn');
           }
-          registrarAtividade(rt, `${pe.nome} indisponível; acionando alternativa`, pe.id, 'warn');
         }
       }
-    }
 
-    if (modo === 'revisar') {
-      const id = ++revSeq;
-      rt.revisaoAtiva = { id, projetoId: rt.id, projetoNome: rt.nome, prompt, pedidoOriginal: texto };
-      if (lider) { lider.statusTipo = 'warn'; lider.statusTexto = 'Aguardando sua aprovação executiva'; }
-      snap();
-      send({ t: 'revisar', ...rt.revisaoAtiva });
-      const cancelarRevisao = () => {
-        resolverRevisao(id, null);
+      if (revisarPrompt) {
+        const id = ++revSeq;
+        rt.revisaoAtiva = { id, projetoId: rt.id, projetoNome: rt.nome, prompt, pedidoOriginal: texto };
+        if (lider) { lider.statusTipo = 'warn'; lider.statusTexto = 'Aguardando sua aprovação executiva'; }
+        snap();
+        send({ t: 'revisar', ...rt.revisaoAtiva });
+        const cancelarRevisao = () => {
+          resolverRevisao(id, null);
+          rt.revisaoAtiva = null;
+        };
+        const resposta = await new Promise<string | null>(resolve => {
+          pend.set(id, resolve);
+          if (sig.aborted) cancelarRevisao();
+          else sig.addEventListener('abort', cancelarRevisao, { once: true });
+        });
+        sig.removeEventListener('abort', cancelarRevisao);
         rt.revisaoAtiva = null;
-      };
-      const resposta = await new Promise<string | null>(resolve => {
-        pend.set(id, resolve);
-        if (sig.aborted) cancelarRevisao();
-        else sig.addEventListener('abort', cancelarRevisao, { once: true });
-      });
-      sig.removeEventListener('abort', cancelarRevisao);
-      rt.revisaoAtiva = null;
-      snap();
-      if (resposta === null) {
-        rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
-        if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
-        db.registrarExecucaoTarefa({ id: runId, projectId: rt.id, prompt: texto, status: 'discarded', duracaoMs: Date.now() - iniciadoEm, createdAt: iniciadoEm, finishedAt: Date.now() });
-        if (!sig.aborted) registrarAtividade(rt, 'Prompt descartado pelo usuário', 'voce', 'warn');
-        return;
+        snap();
+        if (resposta === null) {
+          rt.estado.objetivo = objAnt; rt.estado.ultimo = ultAnt;
+          if (lider) { lider.statusTipo = 'idle'; lider.statusTexto = 'Aguardando instruções'; snap(); }
+          db.registrarExecucaoTarefa({ id: runId, projectId: rt.id, prompt: texto, status: 'discarded', duracaoMs: Date.now() - iniciadoEm, createdAt: iniciadoEm, finishedAt: Date.now() });
+          if (!sig.aborted) registrarAtividade(rt, 'Prompt descartado pelo usuário', 'voce', 'warn');
+          return;
+        }
+        prompt = resposta;
       }
-      prompt = resposta;
-    }
 
-    try {
       const r = await codarNoProjeto(rt, prompt, autorPrompt, texto, { salaAlvo, agenteAlvo }, sig);
       sig.throwIfAborted();
       const salvos = ['gemini', 'openai', 'ollama'].includes(r.ef.adapter) ? salvarArquivosProjeto(rt, r.texto, obterConfig().permitirEscritaApi, blockedRoots) : [];
@@ -536,8 +604,8 @@ export function criarOrquestradorProjetos({
         lider.statusTipo = 'ok';
         lider.statusTexto = `Recebeu entrega de ${r.a.nome}`;
       }
-      const extra = salvos.length ? ` · Arquivos: ${salvos.join(', ')}` : '';
-      registrarAtividade(rt, `Entregue ao Diretor (${r.a.nome})${extra}: ${r.texto.replace(/\s+/g, ' ').slice(0, 160)}`, r.a.id, 'ok');
+      const duracaoMs = Date.now() - iniciadoEm;
+      registrarAtividade(rt, `Entregue ao Diretor · Concluído em ${Math.max(1, Math.round(duracaoMs / 1000))}s`, r.a.id, 'ok');
       db.registrarExecucaoTarefa({
         id: runId,
         projectId: rt.id,
@@ -545,7 +613,7 @@ export function criarOrquestradorProjetos({
         status: 'completed',
         agenteId: r.a.id,
         agenteNome: r.a.nome,
-        duracaoMs: Date.now() - iniciadoEm,
+        duracaoMs,
         arquivos: salvos,
         entregaArquivo: nomeArtSalvo,
         createdAt: iniciadoEm,
@@ -582,7 +650,8 @@ export function criarOrquestradorProjetos({
   });
 
   function enfileirarPedidoProjeto(rt: ProjetoRuntime, item: PedidoProjeto) {
-    if (rt.rodando) registrarAtividade(rt, `Pedido na fila (${rt.fila.length + 1}): ${item.texto.slice(0, 60)}`, 'voce', 'info');
+    registrarAtividade(rt, item.texto, 'voce', 'chat-pedido');
+    if (rt.rodando) registrarAtividade(rt, `Pedido na fila (${rt.fila.length + 1})`, 'sistema', 'info');
     rt.fila.push(item);
     snap();
     return processarFilaProjeto(rt);

@@ -10,20 +10,29 @@ import { setTimeout as esperar } from 'node:timers/promises';
 import { test } from 'node:test';
 import { criarExecutorCli } from '../build-ts/src/services/cli-runner.js';
 
-const programaExecutor = new URL('../build-ts/src/services/cli-runner.js', import.meta.url).href;
-const programaArvore = `
-  const { spawn } = require('node:child_process');
-  const codigo = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('pronto');";
-  const neto = spawn(process.execPath, ['-e', codigo], { stdio: ['ignore', 'pipe', 'inherit'] });
-  neto.stdout.once('data', () => console.log(neto.pid));
-`;
+const programaRastreador = new URL('../build-ts/src/services/process-tracker.js', import.meta.url).href;
+function programaArvore(aoFicarPronta = 'console.log(neto.pid)') {
+  return `
+    const { spawn } = require('node:child_process');
+    const codigo = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('pronto');";
+    const neto = spawn(process.execPath, ['-e', codigo], { stdio: ['ignore', 'pipe', 'inherit'] });
+    neto.stdout.once('data', () => { ${aoFicarPronta} });
+  `;
+}
 
 function criarFixture(t) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ayllu-test-pids-'));
   const opcoes = { dataDir, homeDir: dataDir, obterExtraPath: () => '' };
   const executor = criarExecutorCli(opcoes);
   const pasta = path.join(dataDir, 'active-pids');
-  const arquivos = () => fs.readdirSync(pasta, { throwIfNoEntry: false }) ?? [];
+  const arquivos = () => {
+    try {
+      return fs.readdirSync(pasta);
+    } catch (erro) {
+      if (erro.code === 'ENOENT') return [];
+      throw erro;
+    }
+  };
   t.after(async () => {
     await executor.encerrarFilhos();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -87,7 +96,7 @@ test('registra o PID em memória e em disco e remove o registro ao finalizar', {
 test('encerra a árvore no cancelamento e aguarda a limpeza no shutdown', { timeout: 20000 }, async t => {
   const { executor, arquivos } = criarFixture(t);
   for (const acao of ['cancelar', 'shutdown']) {
-    const proc = executor.spawnSeguro(process.execPath, ['-e', programaArvore], {});
+    const proc = executor.spawnSeguro(process.execPath, ['-e', programaArvore()], {});
     protegerFixture(t, proc.pid);
     const [pidNeto] = await lerProntidao(proc);
     assert.ok(pidNeto > 1);
@@ -103,23 +112,51 @@ test('encerra a árvore no cancelamento e aguarda a limpeza no shutdown', { time
 
 test('recupera a árvore após crash e descarta registros sem identidade correspondente', { timeout: 20000 }, async t => {
   const { dataDir, executor, pasta, arquivos } = criarFixture(t);
-  const codigo = `
-    import { criarExecutorCli } from ${JSON.stringify(programaExecutor)};
-    const executor = criarExecutorCli({ dataDir: process.argv[1], homeDir: process.argv[1], obterExtraPath: () => '' });
-    const filho = executor.spawnSeguro(process.execPath, ['-e', ${JSON.stringify(programaArvore)}], {});
-    filho.stdout.once('data', dados => console.log(filho.pid, dados.toString().trim()));
-  `;
-  const servidor = spawn(process.execPath, ['--input-type=module', '-e', codigo, dataDir], {
-    stdio: ['ignore', 'pipe', 'inherit']
+  const caminhoFilho = path.join(dataDir, 'árvore com espaço.cjs');
+  const pronto = path.join(dataDir, 'pronto.json');
+  const caminhoServidor = path.join(dataDir, 'servidor de teste.mjs');
+  const argLiteral = String.raw`pasta com espaço\subpasta\ "aspas"`;
+  fs.writeFileSync(caminhoFilho, `
+    const fs = require('node:fs');
+    const assert = require('node:assert/strict');
+    assert.equal(process.argv[3], ${JSON.stringify(argLiteral)});
+    ${programaArvore(`
+      fs.writeFileSync(process.argv[2] + '.tmp', JSON.stringify([process.pid, neto.pid]));
+      fs.renameSync(process.argv[2] + '.tmp', process.argv[2]);
+    `)}
+  `);
+  fs.writeFileSync(caminhoServidor, `
+    import { spawn } from 'node:child_process';
+    import { criarRastreadorProcessos } from ${JSON.stringify(programaRastreador)};
+    const [dataDir, filho, pronto, literal] = process.argv.slice(2);
+    const rastreador = criarRastreadorProcessos(dataDir);
+    const { marcador, env } = rastreador.prepararAmbiente();
+    // Isola a árvore do console e dos pipes do servidor no Windows.
+    const proc = spawn(process.execPath, [filho, pronto, literal], {
+      detached: true, stdio: 'ignore', env
+    });
+    rastreador.registrar(proc, marcador, true);
+    proc.unref();
+    setInterval(() => {}, 1000);
+  `);
+  const servidor = spawn(process.execPath, [caminhoServidor, dataDir, caminhoFilho, pronto, argLiteral], {
+    stdio: ['ignore', 'ignore', 'inherit']
   });
   protegerFixture(t, servidor.pid);
-  const [pidFilho, pidNeto] = await lerProntidao(servidor);
+  const arvorePronta = () => fs.existsSync(pronto) && arquivos().some(nome => nome.endsWith('.json'));
+  for (let tentativa = 0; tentativa < 120 && !arvorePronta() && ativo(servidor.pid); tentativa++) {
+    await esperar(50);
+  }
+  assert.ok(arvorePronta(), 'A árvore de teste não sinalizou prontidão ou não foi registrada');
+  const [pidFilho, pidNeto] = JSON.parse(fs.readFileSync(pronto, 'utf8'));
   assert.ok(pidFilho > 1 && pidNeto > 1);
   protegerFixture(t, pidFilho);
   protegerFixture(t, pidNeto);
   const encerrado = once(servidor, 'close');
   servidor.kill('SIGKILL');
   await encerrado;
+  assert.equal(ativo(pidFilho), true, 'Somente o servidor deve morrer no crash simulado');
+  assert.equal(ativo(pidNeto), true);
   const caminho = path.join(pasta, arquivos()[0]);
   const estado = JSON.parse(fs.readFileSync(caminho, 'utf8'));
   fs.writeFileSync(caminho, JSON.stringify({
@@ -130,6 +167,18 @@ test('recupera a árvore após crash e descarta registros sem identidade corresp
   assert.equal(ativo(pidFilho), true);
   assert.equal(ativo(pidNeto), true);
   assert.deepEqual(arquivos(), []);
+
+  if (process.platform === 'win32') {
+    const [filho] = estado.filhos;
+    assert.match(filho.hashComando, /^[0-9a-f]{64}$/);
+    fs.writeFileSync(caminho, JSON.stringify({
+      ...estado, filhos: [{ ...filho, hashComando: '0'.repeat(64) }]
+    }));
+    await executor.recuperarOrfaos();
+    assert.equal(ativo(pidFilho), true);
+    assert.equal(ativo(pidNeto), true);
+    assert.deepEqual(arquivos(), []);
+  }
 
   fs.writeFileSync(caminho, JSON.stringify(estado));
   if (process.platform !== 'win32') {
